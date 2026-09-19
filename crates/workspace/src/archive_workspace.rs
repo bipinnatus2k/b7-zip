@@ -2216,25 +2216,11 @@ impl ArchiveWorkspace {
 
         Some(toolbar.into_any_element())
     }
-}
 
-impl Render for ArchiveWorkspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A hidden dock tab never renders, so this stamp is how the dock
-        // "Files" panel knows which archive is on screen.
-        if self.session.is_some() {
-            let entity = cx.entity();
-            globals::set_active_archive(cx, entity.downgrade());
-        }
-        let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
-        let changes = self.snapshot_changes();
-        let staged_count = changes.iter().filter(|row| row.staged).count();
-        let unstaged_count = changes.len() - staged_count;
-
-        // An explicit status message (operation result / hint) is rendered
-        // emphasized; the default line (entry/selection summary) stays muted.
-        let (status_line, status_emphasized): (SharedString, bool) = match &self.status {
+    /// This document's status line for the window status bar: an explicit
+    /// message (emphasized) or the default entry/selection summary (muted).
+    pub(crate) fn status_line(&self, cx: &App) -> (SharedString, bool) {
+        match &self.status {
             Some(message) => (message.clone(), true),
             None => {
                 let selection = self.explorer.read(cx).selected_rows(cx);
@@ -2251,7 +2237,23 @@ impl Render for ArchiveWorkspace {
                 };
                 (line, false)
             }
-        };
+        }
+    }
+}
+
+impl Render for ArchiveWorkspace {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A hidden dock tab never renders, so this stamp is how the dock
+        // "Files" panel knows which archive is on screen.
+        if self.session.is_some() {
+            let entity = cx.entity();
+            globals::set_active_archive(cx, entity.downgrade());
+        }
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let changes = self.snapshot_changes();
+        let staged_count = changes.iter().filter(|row| row.staged).count();
+        let unstaged_count = changes.len() - staged_count;
 
         // Inline password entry: rendered inside this panel (never a dialog),
         // so focus, typing, and dismissal all behave like any other control.
@@ -2441,33 +2443,6 @@ impl Render for ArchiveWorkspace {
             .flex_col()
             .children(password_row)
             .child(content)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .h(px(24.0))
-                    .flex_shrink_0()
-                    .border_t_1()
-                    .border_color(border)
-                    .text_xs()
-                    .text_color(if status_emphasized {
-                        cx.theme().foreground
-                    } else {
-                        muted
-                    })
-                    .when(status_emphasized, |el| {
-                        el.child(
-                            div()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(cx.theme().primary),
-                        )
-                    })
-                    .child(status_line),
-            )
     }
 }
 

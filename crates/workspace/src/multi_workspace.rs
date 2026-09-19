@@ -10,7 +10,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{ClosePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, ToggleZoom, panel_handle};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{IconName, Root, Sizable, TitleBar, WindowExt, h_flex};
+use gpui_kit::component::{ActiveTheme, IconName, Root, Sizable, TitleBar, WindowExt, h_flex};
 use multi_workspace_core::{Adapter, Core, RemovalIntent};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -137,6 +137,9 @@ pub struct MultiWorkspace {
     home: Entity<ArchiveWorkspace>,
     last_layout_state: Option<DockAreaState>,
     _save_layout_task: Option<Task<()>>,
+    /// Keeps the window shell repainting when any workspace changes (the
+    /// window toolbar and status line follow the active one).
+    _workspace_observers: Vec<gpui::Subscription>,
 }
 
 struct DockAreaTab {
@@ -312,6 +315,7 @@ impl MultiWorkspace {
         let workspaces = HashMap::from([(home_id, home.clone())]);
         let core = Core::new(home_id, true);
         let focus_handle = cx.focus_handle();
+        let home_observer = cx.observe(&home, |_, _, cx| cx.notify());
         let mut this = Self {
             focus_handle: focus_handle.clone(),
             dock_area,
@@ -322,6 +326,7 @@ impl MultiWorkspace {
             home,
             last_layout_state: None,
             _save_layout_task: None,
+            _workspace_observers: vec![home_observer],
         };
 
         // Actions (Ctrl+O, tab close, …) bubble from the focused element.
@@ -374,6 +379,8 @@ impl MultiWorkspace {
         self.adapter.keys.borrow_mut().insert(id, key);
         globals::register_workspace(cx, id.as_u64(), entity.downgrade());
         self.workspaces.insert(id, entity.clone());
+        self._workspace_observers
+            .push(cx.observe(&entity, |_, _, cx| cx.notify()));
         self.dock_area.update(cx, |area, cx| {
             // Hand the dock the presentation handle, so the tab draws the
             // panel's `title` (archive name + dirty dot) instead of the
@@ -742,45 +749,79 @@ impl Render for MultiWorkspace {
             )
             .when_some(toolbar, |this, toolbar| this.child(toolbar))
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
-            .child(
-                StatusBar::new()
-                    .left(
-                        Button::new("toggle-left-dock")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::PanelLeft)
-                            .tooltip("Toggle Left Dock")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.dock_area.update(cx, |area, cx| {
-                                    area.toggle_dock(DockPlacement::Left, window, cx);
-                                });
-                            })),
-                    )
-                    .left(
-                        Button::new("toggle-bottom-dock")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::PanelBottom)
-                            .tooltip("Toggle Bottom Dock")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.dock_area.update(cx, |area, cx| {
-                                    area.toggle_dock(DockPlacement::Bottom, window, cx);
-                                });
-                            })),
-                    )
-                    .child(
-                        Button::new("toggle-right-dock")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::PanelRight)
-                            .tooltip("Toggle Right Dock")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.dock_area.update(cx, |area, cx| {
-                                    area.toggle_dock(DockPlacement::Right, window, cx);
-                                });
-                            })),
-                    ),
-            )
+            .child({
+                // The merged status bar: the left half shows the focused
+                // workspace's status line (message / selection summary), the
+                // right half holds the dock visibility toggles.
+                let status = self
+                    .active_center_workspace(cx)
+                    .map(|workspace| workspace.read(cx).status_line(cx));
+                let (muted, primary) = (cx.theme().muted_foreground, cx.theme().primary);
+                let mut bar = StatusBar::new();
+                if let Some((line, emphasized)) = status {
+                    bar = bar.left(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_xs()
+                            .text_color(if emphasized {
+                                cx.theme().foreground
+                            } else {
+                                muted
+                            })
+                            .when(emphasized, |el| {
+                                el.child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(primary),
+                                )
+                            })
+                            .child(line),
+                    );
+                }
+                bar.right(
+                    Button::new("toggle-left-dock")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::PanelLeft)
+                        .tooltip("Toggle Left Dock")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.dock_area.update(cx, |area, cx| {
+                                area.toggle_dock(DockPlacement::Left, window, cx);
+                            });
+                        })),
+                )
+                .right(
+                    Button::new("toggle-bottom-dock")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::PanelBottom)
+                        .tooltip("Toggle Bottom Dock")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.dock_area.update(cx, |area, cx| {
+                                area.toggle_dock(DockPlacement::Bottom, window, cx);
+                            });
+                        })),
+                )
+                .right(
+                    Button::new("toggle-right-dock")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::PanelRight)
+                        .tooltip("Toggle Right Dock")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.dock_area.update(cx, |area, cx| {
+                                area.toggle_dock(DockPlacement::Right, window, cx);
+                            });
+                        })),
+                )
+            })
             .children(sheet_layer)
             .children(dialog_layer)
             .children(notification_layer)
