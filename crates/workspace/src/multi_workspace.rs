@@ -5,16 +5,21 @@ use crate::tab_bar;
 use crate::take_pending_open;
 use anyhow::Context as _;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{Anchor, div, px, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, StatefulInteractiveElement, Styled, Task, WeakEntity, Window};
+use gpui::{Anchor, div, px, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, StatefulInteractiveElement, Styled, Task, WeakEntity, Window};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{ClosePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, ToggleZoom, panel_handle};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::radio::Radio;
+use crate::archive_workspace::field_label as field_label_pub;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{ActiveTheme, IconName, Root, Sizable, TitleBar, WindowExt, h_flex};
 use multi_workspace_core::{Adapter, Core, RemovalIntent};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -204,6 +209,228 @@ impl MultiWorkspace {
     ) {
         let panel = cx.new(|cx| crate::settings_panel::SettingsPanel::new(window, cx));
         globals::open_center_panel(cx, panel, window);
+    }
+
+    /// New-archive dialog (folder mode): pick a folder, name the archive,
+    /// and compress it as one job.
+    fn on_new_archive_dialog(
+        &mut self,
+        _: &app_action::NewArchiveDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_new_archive_dialog(window, cx);
+    }
+
+    /// Creates a blank workspace-mode document in a new tab.
+    fn on_new_workspace_dialog(
+        &mut self,
+        _: &app_action::NewWorkspaceDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entity = ArchiveWorkspace::new_workspace("New Workspace".into(), window, cx);
+        self.attach_workspace(entity, window, cx);
+    }
+
+    /// Picks a saved workspace edit record and opens it into a new tab.
+    fn on_open_workspace_record(
+        &mut self,
+        _: &app_action::OpenWorkspaceRecord,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let Some(picked) = rfd::AsyncFileDialog::new()
+                .set_title("Open workspace edit record")
+                .add_filter("Workspace record", &["json"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let path = picked.path().to_path_buf();
+            let Some(window) = cx.update(|cx| globals::host_window(cx))
+            else {
+                return;
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                let entity = ArchiveWorkspace::open_edit_record(path, window, cx);
+                let _ = this.update(cx, |this, cx| {
+                    this.attach_workspace(entity, window, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Registers an already-built workspace entity as a new center tab and
+    /// activates it (the workspace-mode entry point shares open_archive's
+    /// bookkeeping).
+    fn attach_workspace(
+        &mut self,
+        entity: Entity<ArchiveWorkspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = entity.entity_id();
+        let key = format!("workspace:{id}");
+        self.adapter.keys.borrow_mut().insert(id, key);
+        globals::register_workspace(cx, id.as_u64(), entity.downgrade());
+        self.workspaces.insert(id, entity.clone());
+        self._workspace_observers
+            .push(cx.observe(&entity, |_, _, cx| cx.notify()));
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(panel_handle(entity), DockPlacement::Center, None, window, cx);
+        });
+        self.core.activate(id, None, &self.adapter);
+        cx.notify();
+    }
+
+    /// The new-archive dialog (folder mode): a source folder, the target
+    /// archive path, the format, and optional encryption. OK starts a
+    /// Compress job with the shared progress page.
+    fn open_new_archive_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(engine) = globals::engine(cx) else {
+            window.push_notification("7-Zip engine is not loaded", cx);
+            return;
+        };
+        let _ = engine;
+        let state = cx.new(|cx| NewArchiveDialogState::new(window, cx));
+        let window_handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                window.open_dialog(cx, move |dialog, _window, _cx| {
+                    let dialog_state = state.clone();
+                    dialog
+                        .title("New Archive")
+                        .w(px(440.0))
+                        .content(move |content, _window, cx| {
+                            let muted = cx.theme().muted_foreground;
+                            let state = dialog_state.read(cx);
+                            let state_entity = dialog_state.clone();
+                            content
+                                .child(field_label_pub("Source folder", muted))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            div().flex_1().min_w(px(0.0)).child(Input::new(&state.source)),
+                                        )
+                                        .child(
+                                            Button::new("browse-source")
+                                                .label("Browse…")
+                                                .ghost()
+                                                .xsmall()
+                                                .on_click({
+                                                    let state_entity = state_entity.clone();
+                                                    move |_, window, cx| {
+                                                        pick_source_folder(
+                                                            state_entity.clone(),
+                                                            window.window_handle(),
+                                                            cx,
+                                                        )
+                                                    }
+                                                }),
+                                        ),
+                                )
+                                .child(field_label_pub("Archive", muted))
+                                .child(div().w_full().child(Input::new(&state.target)))
+                                .child(field_label_pub("Format", muted))
+                                .child(h_flex().gap_3().children(
+                                    vec![
+                                        (task::FormatSpec::SevenZip, ".7z"),
+                                        (task::FormatSpec::Zip, ".zip"),
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(ix, (spec, label))| {
+                                        let state_entity = state_entity.clone();
+                                        Radio::new(("new-archive-format", ix))
+                                            .label(label.to_string())
+                                            .checked(state.format == spec)
+                                            .on_click(move |_, _, cx| {
+                                                state_entity.update(cx, |state, _| {
+                                                    state.format = spec;
+                                                });
+                                            })
+                                    }),
+                                ))
+                                .child(field_label_pub("Password", muted))
+                                .child(div().w(px(240.0)).child(Input::new(&state.password)))
+                                .child(
+                                    Checkbox::new("encrypt-headers")
+                                        .label("Encrypt file names")
+                                        .checked(state.encrypt_headers)
+                                        .on_click({
+                                            let state_entity = state_entity.clone();
+                                            move |checked, _, cx| {
+                                                state_entity.update(cx, |state, _| {
+                                                    state.encrypt_headers = *checked;
+                                                });
+                                            }
+                                        }),
+                                )
+                        })
+                        .on_ok({
+                            let dialog_state = state.clone();
+                            move |_, window, cx| {
+                                let (source, target, format, password_text, encrypt_headers) = {
+                                    let state = dialog_state.read(cx);
+                                    (
+                                        state.source.read(cx).value().to_string(),
+                                        state.target.read(cx).value().to_string(),
+                                        state.format,
+                                        state.password.read(cx).value().to_string(),
+                                        state.encrypt_headers,
+                                    )
+                                };
+                                let source = source.trim().to_string();
+                                let target = target.trim().to_string();
+                                if source.is_empty() || target.is_empty() {
+                                    return false; // keep the dialog open
+                                }
+                                let password = (!password_text.is_empty())
+                                    .then(|| password::Password::new(password_text));
+                                let spec = task::JobSpec::Compress {
+                                    inputs: vec![PathBuf::from(&source)],
+                                    target: PathBuf::from(&target),
+                                    format,
+                                    level: task::LevelSpec::default(),
+                                    solid: None,
+                                    volume: None,
+                                    threads: None,
+                                    encrypt_headers,
+                                    password_hint: password.is_some(),
+                                };
+                                let Some(engine) = globals::engine(cx) else {
+                                    return true;
+                                };
+                                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                let rx = task::TaskRunner::new(engine).run_with_controls(
+                                    spec,
+                                    password.as_ref(),
+                                    cancel.clone(),
+                                    pause.clone(),
+                                );
+                                let panel = cx.new(|cx| {
+                                    crate::progress_panel::ProgressPanel::new(
+                                        format!("Compressing to {target}"),
+                                        rx,
+                                        cancel,
+                                        pause,
+                                        cx,
+                                    )
+                                });
+                                globals::open_center_panel(cx, panel, window);
+                                true
+                            }
+                        })
+                });
+            });
+        })
+        .detach();
     }
 
     /// Shows the native open dialog and opens the chosen archive.
@@ -694,6 +921,62 @@ impl MultiWorkspace {
     }
 }
 
+/// Live inputs of the new-archive (folder mode) dialog.
+struct NewArchiveDialogState {
+    source: Entity<InputState>,
+    target: Entity<InputState>,
+    password: Entity<InputState>,
+    format: task::FormatSpec,
+    encrypt_headers: bool,
+}
+
+impl NewArchiveDialogState {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            source: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Folder to compress")
+            }),
+            target: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Archive path (.7z / .zip)")
+            }),
+            password: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Password (optional)")
+                    .masked(true)
+            }),
+            format: task::FormatSpec::SevenZip,
+            encrypt_headers: false,
+        }
+    }
+}
+
+/// Folder picker for the new-archive dialog's source field. Async rfd only:
+/// the synchronous API re-enters the message loop under an App borrow.
+fn pick_source_folder(
+    state: Entity<NewArchiveDialogState>,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx| {
+        let Some(picked) = rfd::AsyncFileDialog::new()
+            .set_title("Folder to compress")
+            .pick_folder()
+            .await
+        else {
+            return;
+        };
+        let path = picked.path().to_string_lossy().into_owned();
+        let _ = window.update(cx, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.source.update(cx, |input, cx| {
+                    input.set_value(path, window, cx);
+                });
+            });
+        });
+    })
+    .detach();
+}
+
 /// The app menu at the right end of the built-in title bar. Items carry the
 /// shared action vocabulary, so keybindings and handlers stay in one place.
 fn app_menu_button() -> impl IntoElement {
@@ -707,6 +990,19 @@ fn app_menu_button() -> impl IntoElement {
                 "Open Archive…",
                 Box::new(app_action::OpenArchiveDialog) as Box<dyn gpui::Action>,
             );
+            let menu = menu
+                .menu(
+                    "New Archive…",
+                    Box::new(app_action::NewArchiveDialog) as Box<dyn gpui::Action>,
+                )
+                .menu(
+                    "New Workspace",
+                    Box::new(app_action::NewWorkspaceDialog) as Box<dyn gpui::Action>,
+                )
+                .menu(
+                    "Open Workspace Record…",
+                    Box::new(app_action::OpenWorkspaceRecord) as Box<dyn gpui::Action>,
+                );
             #[cfg(debug_assertions)]
             let menu = menu.menu("Developer Tools", Box::new(app_action::ToggleDevTools));
             menu.menu("Settings", Box::new(app_action::ToggleSettings))
@@ -743,6 +1039,9 @@ impl Render for MultiWorkspace {
             .on_action(cx.listener(Self::on_open_archive_dialog))
             .on_action(cx.listener(Self::on_toggle_dev_tools))
             .on_action(cx.listener(Self::on_toggle_settings))
+            .on_action(cx.listener(Self::on_new_archive_dialog))
+            .on_action(cx.listener(Self::on_new_workspace_dialog))
+            .on_action(cx.listener(Self::on_open_workspace_record))
             .relative()
             .size_full()
             .flex()

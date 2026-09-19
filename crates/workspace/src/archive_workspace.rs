@@ -88,6 +88,10 @@ pub struct ArchiveWorkspace {
     status: Option<SharedString>,
     /// A failed open: the tab stays closable and shows a retry button.
     failed: bool,
+    /// Whether exporting the workspace keeps symbolic links as-is (the
+    /// workspace-mode document records the choice; export filters reparse
+    /// points when it is off).
+    keep_symlinks: bool,
     /// A content-encrypted archive opened without a password: extraction
     /// needs one before it can proceed.
     needs_password: bool,
@@ -213,6 +217,7 @@ impl ArchiveWorkspace {
             dirty: false,
             status: None,
             failed: false,
+            keep_symlinks: true,
             needs_password: false,
             password_entry: None,
             pending_open: None,
@@ -231,6 +236,138 @@ impl ArchiveWorkspace {
     /// that carry no window reference.
     pub fn set_window(&mut self, window: AnyWindowHandle) {
         self.window = Some(window);
+    }
+
+    /// A blank workspace-mode document ("new archive · workspace mode"):
+    /// entries are added from disk, rearranged in the tree, and written out
+    /// as a brand-new archive on export. `title` names the tab.
+    pub fn new_workspace(
+        title: SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let entity = cx.new(|cx| {
+            let (explorer, subscriptions) = Self::build_explorer(cx);
+            Self {
+                focus_handle: cx.focus_handle(),
+                explorer,
+                session: None,
+                archive_path: None,
+                title,
+                dirty: false,
+                status: None,
+                failed: false,
+                keep_symlinks: true,
+                needs_password: false,
+                password_entry: None,
+                pending_open: None,
+                changes_open: false,
+                changes_scroll: UniformListScrollHandle::new(),
+                changes_cache: Vec::new(),
+                tree_fingerprint: 0,
+                comment: None,
+                window: Some(window.window_handle()),
+                _subscriptions: subscriptions,
+                _watch: None,
+            }
+        });
+
+        let Some(engine) = globals::engine(cx) else {
+            let _ = entity.downgrade().update(cx, |this, cx| {
+                this.status = Some("7-Zip engine not loaded".into());
+                cx.notify();
+            });
+            return entity;
+        };
+        let id = next_archive_id();
+        match ArchiveSession::open_blank(id, engine) {
+            Ok(session) => {
+                let _ = entity.downgrade().update(cx, |this, cx| {
+                    this.bind_blank_session(Arc::new(Mutex::new(session)), cx);
+                });
+            }
+            Err(err) => {
+                let _ = entity.downgrade().update(cx, |this, cx| {
+                    this.status = Some(format!("Failed to create workspace: {err}").into());
+                    cx.notify();
+                });
+            }
+        }
+        entity
+    }
+
+    /// Opens a saved workspace edit record (JSON) into a blank workspace
+    /// tab, re-ingesting every recorded item that still exists on disk.
+    pub fn open_edit_record(
+        record_path: PathBuf,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let title: SharedString = record_path
+            .file_stem()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Workspace".into())
+            .into();
+        let entity = Self::new_workspace(title, window, cx);
+        let Ok(text) = std::fs::read_to_string(&record_path) else {
+            let _ = entity.downgrade().update(cx, |this, cx| {
+                this.status = Some("Failed to read the workspace record".into());
+                cx.notify();
+            });
+            return entity;
+        };
+        let Ok(record) = serde_json::from_str::<WorkspaceEditRecord>(&text) else {
+            let _ = entity.downgrade().update(cx, |this, cx| {
+                this.status = Some("Not a valid workspace edit record".into());
+                cx.notify();
+            });
+            return entity;
+        };
+        let missing = entity
+            .downgrade()
+            .update(cx, |this, cx| {
+            this.keep_symlinks = record.keep_symlinks;
+            let Some(session) = this.session.clone() else {
+                return 0usize;
+            };
+            let mut missing = 0usize;
+            {
+                let mut session = session.lock().expect("session lock poisoned");
+                for item in &record.items {
+                    if session.ingest_file(&item.fs_path, &item.archive_path).is_err() {
+                        missing += 1;
+                    }
+                }
+            }
+            this.refresh_dirty(cx);
+            cx.notify();
+            missing
+            })
+            .unwrap_or(0);
+        if missing > 0 {
+            let _ = entity.downgrade().update(cx, |this, cx| {
+                this.status = Some(format!("{missing} recorded items no longer exist").into());
+                cx.notify();
+            });
+        }
+        entity
+    }
+
+    /// Binds a blank (workspace-mode) session: no archive file and an empty
+    /// base tree — the work dir fills in as the user adds entries. Unlike
+    /// [`Self::bind_session`] it does not touch recents or the title.
+    fn bind_blank_session(
+        &mut self,
+        session: Arc<Mutex<ArchiveSession>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.status = None;
+        self.session = Some(session.clone());
+        self.refresh_dirty(cx);
+        self.explorer
+            .update(cx, |explorer, cx| explorer.set_session(session, cx));
+        self.start_watch_loop(cx);
+        cx.notify();
     }
 
     /// Creates the tab for `path` and loads its session in the background.
@@ -262,6 +399,7 @@ impl ArchiveWorkspace {
                 dirty: false,
                 status: Some("Opening…".into()),
                 failed: false,
+            keep_symlinks: true,
                 needs_password: false,
                 password_entry: None,
                 pending_open: None,
@@ -2220,7 +2358,11 @@ impl ArchiveWorkspace {
             .flex_shrink_0()
             .border_b_1()
             .border_color(border);
-        if self.session.is_some() {
+        let has_archive = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.lock().expect("session lock poisoned").has_archive());
+        if self.session.is_some() && has_archive {
             toolbar = toolbar
                 .child(
                     Button::new("extract")
@@ -2230,13 +2372,6 @@ impl ArchiveWorkspace {
                         .on_click(
                             cx.listener(|this, _, window, cx| this.extract_selected(window, cx)),
                         ),
-                )
-                .child(
-                    Button::new("add")
-                        .label("Add")
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| this.add_files(cx))),
                 )
                 .child(
                     Button::new("rename")
@@ -2274,6 +2409,16 @@ impl ArchiveWorkspace {
                         .ghost()
                         .xsmall()
                         .on_click(cx.listener(|this, _, window, cx| this.compare_with(window, cx))),
+                );
+        }
+        if self.session.is_some() {
+            toolbar = toolbar
+                .child(
+                    Button::new("add")
+                        .label("Add")
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| this.add_files(cx))),
                 )
                 .child(
                     Button::new("toggle-changes")
@@ -2291,6 +2436,17 @@ impl ArchiveWorkspace {
                         })),
                 );
         }
+        if self.session.is_some() && !has_archive {
+            toolbar = toolbar.child(
+                Button::new("save-record")
+                    .label("Save Edit Record…")
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.save_edit_record(window, cx)
+                    })),
+            );
+        }
         if self.needs_password {
             toolbar = toolbar.child(
                 Button::new("enter-password")
@@ -2304,14 +2460,22 @@ impl ArchiveWorkspace {
             toolbar = toolbar
                 .child(
                     Button::new("commit")
-                        .label(if staged_count > 0 {
+                        .label(if !has_archive {
+                            "Export…".into()
+                        } else if staged_count > 0 {
                             format!("Commit ({staged_count})")
                         } else {
                             "Commit".into()
                         })
                         .primary()
                         .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| this.commit_and_notify(cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if has_archive {
+                                this.commit_and_notify(cx);
+                            } else {
+                                this.open_export_dialog(window, cx);
+                            }
+                        })),
                 )
                 .child(
                     Button::new("discard")
@@ -2610,6 +2774,35 @@ fn open_with_association(path: &std::path::Path) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
+/// The JSON workspace edit record: the manifest of a workspace-mode
+/// document. Saving it materializes the current work-dir layout; opening
+/// one re-ingests every item that still exists.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct WorkspaceEditRecord {
+    version: u32,
+    keep_symlinks: bool,
+    items: Vec<RecordItem>,
+}
+
+/// One recorded entry: where it came from on disk and where it sits inside
+/// the workspace (forward slashes).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct RecordItem {
+    fs_path: PathBuf,
+    archive_path: String,
+}
+
+/// The record format this build writes and accepts.
+const WORKSPACE_RECORD_VERSION: u32 = 1;
+
+/// Live inputs of the workspace export dialog.
+struct ExportDialogState {
+    target: Entity<InputState>,
+    password: Entity<InputState>,
+    format: task::FormatSpec,
+    keep_symlinks: bool,
+}
+
 /// Live inputs of the extraction dialog, in an entity so the per-frame
 /// content builder and the OK handler share the same state.
 struct ExtractDialogState {
@@ -2630,7 +2823,7 @@ impl ExtractDialogState {
 }
 
 /// A small muted caption above a dialog field.
-fn field_label(text: &'static str, color: gpui::Hsla) -> Div {
+pub(crate) fn field_label(text: &'static str, color: gpui::Hsla) -> Div {
     div()
         .pt_2()
         .pb_1()
@@ -2642,6 +2835,243 @@ fn field_label(text: &'static str, color: gpui::Hsla) -> Div {
 /// Folder picker for the extraction dialog's destination field. Runs on the
 /// async rfd API: the synchronous one re-enters the message loop under an
 /// App borrow and crashes on the first timer tick.
+impl ArchiveWorkspace {
+    /// Opens the export dialog for a blank (workspace-mode) document:
+    /// target archive, format, optional password, and the keep-symlinks
+    /// choice. OK builds the manifest and runs the CompressItems job.
+    fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        let state = cx.new(|cx| {
+            let target = cx.new(|cx| {
+                let mut input = InputState::new(window, cx).placeholder("Archive path (.7z / .zip)");
+                input.set_value("workspace.7z", window, cx);
+                input
+            });
+            let password = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Password (optional)")
+                    .masked(true)
+            });
+            ExportDialogState {
+                target,
+                password,
+                format: task::FormatSpec::SevenZip,
+                keep_symlinks: self.keep_symlinks,
+            }
+        });
+
+        window.open_dialog(cx, move |dialog, _window, _cx| {
+            let dialog_state = state.clone();
+            dialog
+                .title("Export workspace")
+                .w(px(440.0))
+                .content(move |content, _window, cx| {
+                    let muted = cx.theme().muted_foreground;
+                    let state = dialog_state.read(cx);
+                    let state_entity = dialog_state.clone();
+                    let formats: Vec<(task::FormatSpec, &'static str)> = vec![
+                        (task::FormatSpec::SevenZip, ".7z"),
+                        (task::FormatSpec::Zip, ".zip"),
+                    ];
+                    content
+                        .child(field_label("Archive", muted))
+                        .child(div().w_full().child(Input::new(&state.target)))
+                        .child(field_label("Format", muted))
+                        .child(h_flex().gap_3().children(
+                            formats.into_iter().enumerate().map(|(ix, (spec, label))| {
+                                let state_entity = state_entity.clone();
+                                Radio::new(("export-format", ix))
+                                    .label(label.to_string())
+                                    .checked(state.format == spec)
+                                    .on_click(move |_, _, cx| {
+                                        state_entity.update(cx, |state, _| {
+                                            state.format = spec;
+                                        });
+                                    })
+                            }),
+                        ))
+                        .child(field_label("Password", muted))
+                        .child(div().w(px(240.0)).child(Input::new(&state.password)))
+                        .child(
+                            Checkbox::new("keep-symlinks")
+                                .label("Keep symbolic links")
+                                .checked(state.keep_symlinks)
+                                .on_click({
+                                    let state_entity = state_entity.clone();
+                                    move |checked, _, cx| {
+                                        state_entity.update(cx, |state, _| {
+                                            state.keep_symlinks = *checked;
+                                        });
+                                    }
+                                }),
+                        )
+                })
+                .on_ok({
+                    let state = state.clone();
+                    let weak = weak.clone();
+                    move |_, _, cx| {
+                        let (target, password_text, format, keep_symlinks) = {
+                            let state = state.read(cx);
+                            (
+                                state.target.read(cx).value().to_string(),
+                                state.password.read(cx).value().to_string(),
+                                state.format,
+                                state.keep_symlinks,
+                            )
+                        };
+                        let target = target.trim().to_string();
+                        if target.is_empty() {
+                            return false; // keep the dialog open
+                        }
+                        weak.update(cx, |this, cx| {
+                            this.keep_symlinks = keep_symlinks;
+                            this.export_to(target, format, password_text, cx);
+                        })
+                        .is_ok()
+                    }
+                })
+        });
+    }
+
+    /// Builds the work-dir manifest and starts the CompressItems job that
+    /// writes the new archive.
+    fn export_to(
+        &mut self,
+        target: String,
+        format: task::FormatSpec,
+        password_text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let items = {
+            let session = session.lock().expect("session lock poisoned");
+            collect_manifest(session.work_dir(), self.keep_symlinks)
+        };
+        if items.is_empty() {
+            self.status = Some("The workspace is empty — add files before exporting".into());
+            cx.notify();
+            return;
+        }
+        let password = (!password_text.is_empty())
+            .then(|| password::Password::new(password_text))
+            .or_else(|| {
+                let session = session.lock().expect("session lock poisoned");
+                session.password().cloned()
+            });
+        let target_path = PathBuf::from(&target);
+        let spec = JobSpec::CompressItems {
+            items: items
+                .into_iter()
+                .map(|(fs_path, archive_path)| task::AddItem {
+                    fs_path,
+                    archive_path,
+                })
+                .collect(),
+            target: target_path.clone(),
+            format,
+            level: task::LevelSpec::default(),
+            solid: None,
+            volume: None,
+            threads: None,
+            encrypt_headers: false,
+            password_hint: password.is_some(),
+        };
+        self.run_job(spec, password, cx);
+    }
+
+    /// Saves the workspace edit record (JSON manifest) through the async
+    /// save dialog.
+    fn save_edit_record(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let keep = self.keep_symlinks;
+        let items = {
+            let session = session.lock().expect("session lock poisoned");
+            collect_manifest(session.work_dir(), keep)
+        };
+        if items.is_empty() {
+            self.status = Some("The workspace is empty — nothing to record".into());
+            cx.notify();
+            return;
+        }
+        let record = WorkspaceEditRecord {
+            version: WORKSPACE_RECORD_VERSION,
+            keep_symlinks: keep,
+            items: items
+                .into_iter()
+                .map(|(fs_path, archive_path)| RecordItem {
+                    fs_path,
+                    archive_path,
+                })
+                .collect(),
+        };
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let Some(picked) = rfd::AsyncFileDialog::new()
+                .set_title("Save workspace edit record")
+                .add_filter("Workspace record", &["json"])
+                .set_file_name("workspace.b7ws.json")
+                .save_file()
+                .await
+            else {
+                return; // dialog dismissed
+            };
+            let path = picked.path().to_path_buf();
+            let json = serde_json::to_string_pretty(&record).unwrap_or_default();
+            let written = std::fs::write(&path, json).is_ok();
+            let _ = weak.update(cx, |this, cx| {
+                this.status = Some(if written {
+                    format!("Saved edit record to {}", path.display()).into()
+                } else {
+                    "Failed to write the edit record".into()
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// Walks the work directory into `(fs path, archive path)` pairs, skipping
+/// reparse points when `keep_symlinks` is off. Empty directories cannot be
+/// represented by the engine and are left out by construction.
+fn collect_manifest(
+    work_dir: &std::path::Path,
+    keep_symlinks: bool,
+) -> Vec<(PathBuf, String)> {
+    fn walk(dir: &std::path::Path, rel: &str, keep: bool, out: &mut Vec<(PathBuf, String)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child_rel = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() && !keep {
+                continue;
+            }
+            if meta.is_dir() {
+                walk(&path, &child_rel, keep, out);
+            } else if meta.is_file() {
+                out.push((path, child_rel));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(work_dir, "", keep_symlinks, &mut out);
+    out
+}
+
 fn browse_for_destination(
     state: Entity<ExtractDialogState>,
     window: AnyWindowHandle,

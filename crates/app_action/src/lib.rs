@@ -63,5 +63,11 @@ actions!(
         ToggleDevTools,
         /// Opens the settings panel.
         ToggleSettings,
+        /// Opens the new-archive dialog (folder mode).
+        NewArchiveDialog,
+        /// Creates a blank workspace-mode document.
+        NewWorkspaceDialog,
+        /// Opens a saved workspace edit record (JSON) into a new tab.
+        OpenWorkspaceRecord,
     ]
 );
