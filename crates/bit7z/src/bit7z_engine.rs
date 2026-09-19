@@ -682,7 +682,9 @@ impl ArchiveEngine for Bit7zEngine {
             writer.set_volume_size(volume);
         }
         if let Some(password) = &options.password {
-            writer.set_password_ex(password, options.encrypt_headers);
+            writer
+            .set_password_ex(password, options.encrypt_headers)
+            .map_err(ArchiveError::Engine)?;
         }
         let c_inputs: Vec<&str> = inputs
             .iter()

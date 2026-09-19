@@ -172,11 +172,12 @@ impl ArchiveWriter {
         }
     }
 
-    pub fn set_password(&self, password: &str) {
-        let c_pw = std::ffi::CString::new(password).unwrap();
+    pub fn set_password(&self, password: &str) -> Result<(), String> {
+        let c_pw = std::ffi::CString::new(password).map_err(|e| e.to_string())?;
         unsafe {
             bit7z_ffi::bit7z_writer_set_password(self.raw.as_ptr(), c_pw.as_ptr());
         }
+        Ok(())
     }
 
     pub fn set_update_mode(&self, mode: UpdateMode) {
@@ -196,10 +197,12 @@ impl ArchiveWriter {
     }
 
     pub fn add_files(&self, paths: &[&str]) -> Result<(), String> {
+        // A path containing an interior NUL must fail the whole call rather
+        // than silently shrink the parallel pointer array the FFI walks.
         let c_paths: Vec<std::ffi::CString> = paths
             .iter()
-            .filter_map(|p| std::ffi::CString::new(*p).ok())
-            .collect();
+            .map(|p| std::ffi::CString::new(*p).map_err(|e| e.to_string()))
+            .collect::<Result<_, _>>()?;
         let ptrs: Vec<*const std::ffi::c_char> = c_paths.iter().map(|s| s.as_ptr()).collect();
         let ret =
             unsafe { bit7z_writer_add_files(self.raw.as_ptr(), ptrs.as_ptr(), ptrs.len() as u32) };
@@ -306,8 +309,8 @@ impl ArchiveWriter {
         }
     }
 
-    pub fn set_password_ex(&self, password: &str, encrypt_header: bool) {
-        let c_pw = std::ffi::CString::new(password).unwrap();
+    pub fn set_password_ex(&self, password: &str, encrypt_header: bool) -> Result<(), String> {
+        let c_pw = std::ffi::CString::new(password).map_err(|e| e.to_string())?;
         unsafe {
             bit7z_ffi::bit7z_writer_set_password_ex(
                 self.raw.as_ptr(),
@@ -315,6 +318,7 @@ impl ArchiveWriter {
                 encrypt_header as i32,
             );
         }
+        Ok(())
     }
 
     pub fn set_store_timestamps(&self, modified: bool, created: bool, accessed: bool) {
@@ -354,14 +358,17 @@ impl ArchiveWriter {
     }
 
     pub fn add_items(&self, paths_and_names: &[(&str, &str)]) -> Result<(), String> {
+        // Both arrays must be built with the same map so a failure on either
+        // side fails the whole call: mismatched lengths would make the FFI
+        // read past the shorter one.
         let c_paths: Vec<std::ffi::CString> = paths_and_names
             .iter()
-            .filter_map(|(p, _)| std::ffi::CString::new(*p).ok())
-            .collect();
+            .map(|(p, _)| std::ffi::CString::new(*p).map_err(|e| e.to_string()))
+            .collect::<Result<_, _>>()?;
         let c_names: Vec<std::ffi::CString> = paths_and_names
             .iter()
-            .filter_map(|(_, n)| std::ffi::CString::new(*n).ok())
-            .collect();
+            .map(|(_, n)| std::ffi::CString::new(*n).map_err(|e| e.to_string()))
+            .collect::<Result<_, _>>()?;
         let path_ptrs: Vec<*const std::ffi::c_char> = c_paths.iter().map(|s| s.as_ptr()).collect();
         let name_ptrs: Vec<*const std::ffi::c_char> = c_names.iter().map(|s| s.as_ptr()).collect();
         let ret = unsafe {
