@@ -283,6 +283,7 @@ fn spec_title(spec: &JobSpec) -> SharedString {
     let title = match spec {
         JobSpec::Extract { archive, .. } => format!("Extracting {}", archive.display()),
         JobSpec::Compress { target, .. } => format!("Compressing to {}", target.display()),
+        JobSpec::CompressItems { target, .. } => format!("Compressing to {}", target.display()),
         JobSpec::Test { archive, .. } => format!("Testing {}", archive.display()),
         JobSpec::Add { archive, .. } => format!("Updating {}", archive.display()),
         JobSpec::Delete { archive, .. } => format!("Deleting from {}", archive.display()),

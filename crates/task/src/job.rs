@@ -155,6 +155,20 @@ pub enum JobSpec {
         encrypt_headers: bool,
         password_hint: bool,
     },
+    /// Creates a new archive from an explicit fs-path → archive-path item
+    /// list (the workspace-mode export; each item's name inside the archive
+    /// is chosen by the workspace, unlike `Compress`).
+    CompressItems {
+        items: Vec<AddItem>,
+        target: PathBuf,
+        format: FormatSpec,
+        level: LevelSpec,
+        solid: Option<bool>,
+        volume: Option<u64>,
+        threads: Option<u32>,
+        encrypt_headers: bool,
+        password_hint: bool,
+    },
     Test {
         archive: PathBuf,
         password_hint: bool,

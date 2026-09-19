@@ -323,6 +323,53 @@ fn run_job_with_pause(
             };
             engine.compress(inputs, target, &options)
         }
+        JobSpec::CompressItems {
+            items,
+            target,
+            format,
+            level,
+            solid,
+            volume,
+            threads,
+            encrypt_headers,
+            ..
+        } => {
+            let progress = {
+                let tx = tx.clone();
+                Arc::new(move |processed: u64, total: u64| {
+                    let _ = tx.send(TaskEvent::Progress { processed, total });
+                }) as Arc<dyn Fn(u64, u64) + Send + Sync>
+            };
+            let file = {
+                let tx = tx.clone();
+                Arc::new(move |path: &str| {
+                    let _ = tx.send(TaskEvent::FileStarted {
+                        path: path.to_string(),
+                    });
+                }) as Arc<dyn Fn(&str) + Send + Sync>
+            };
+            let options = CompressOptions {
+                format: (*format).into(),
+                level: (*level).into(),
+                method: None,
+                dictionary_size: None,
+                word_size: None,
+                solid: *solid,
+                volume_size: *volume,
+                threads: threads.unwrap_or(0),
+                password: password.map(|p| p.as_str().to_string()),
+                encrypt_headers: *encrypt_headers,
+                cancel: Some(cancel.clone()),
+                pause: Some(pause.clone()),
+                progress: Some(progress),
+                file: Some(file),
+            };
+            let items: Vec<(std::path::PathBuf, String)> = items
+                .iter()
+                .map(|item| (item.fs_path.clone(), item.archive_path.clone()))
+                .collect();
+            engine.compress_items(&items, target, &options)
+        }
         JobSpec::Test { archive, .. } => {
             let progress = {
                 let tx = tx.clone();

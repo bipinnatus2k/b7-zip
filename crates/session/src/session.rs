@@ -88,6 +88,39 @@ impl ArchiveSession {
         self.id
     }
 
+    /// Creates a session without a backing archive: an empty base tree and a
+    /// fresh working directory. This is the editing model behind the "new
+    /// archive · workspace mode" document — entries are ingested from disk,
+    /// rearranged, and written out on export.
+    pub fn open_blank(id: u64, engine: Arc<dyn ArchiveEngine>) -> Result<Self, SessionError> {
+        let overlay = Overlay::new(vfs::Tree::empty());
+
+        let work_dir = temp::session_dir(id);
+        let _ = std::fs::remove_dir_all(&work_dir);
+        std::fs::create_dir_all(&work_dir)?;
+
+        let fs_tree = FsTree::scan(&work_dir)?;
+        let watcher = FsWatcher::watch(work_dir.clone(), WatchConfig::default()).ok();
+
+        Ok(Self {
+            id,
+            archive_path: PathBuf::new(),
+            engine,
+            overlay,
+            fs_tree,
+            watcher,
+            work_dir,
+            password: None,
+            stale_indices: false,
+        })
+    }
+
+    /// Whether this session is backed by an archive file. Blank
+    /// (workspace-mode) sessions have none until they are exported.
+    pub fn has_archive(&self) -> bool {
+        !self.archive_path.as_os_str().is_empty()
+    }
+
     pub fn archive_path(&self) -> &Path {
         &self.archive_path
     }

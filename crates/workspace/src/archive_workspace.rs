@@ -2050,6 +2050,9 @@ impl ArchiveWorkspace {
             JobSpec::Compress { target, .. } => {
                 format!("Compressing to {}", target.display()).into()
             }
+            JobSpec::CompressItems { target, .. } => {
+                format!("Compressing to {}", target.display()).into()
+            }
             JobSpec::Test { archive, .. } => format!("Testing {}", archive.display()).into(),
             JobSpec::Add { archive, .. } => format!("Updating {}", archive.display()).into(),
             JobSpec::Delete { archive, .. } => {

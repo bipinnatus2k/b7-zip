@@ -18,6 +18,16 @@ impl Tree {
         }
     }
 
+    /// An empty tree with a synthesized root directory — the base of a
+    /// blank (workspace-mode) editing session.
+    pub fn empty() -> Self {
+        let root_id = next_vfs_id();
+        let mut tree = Tree::new(root_id);
+        tree.insert_node(VfsNode::new(root_id, None, "", true))
+            .expect("fresh tree accepts root");
+        tree
+    }
+
     pub fn root(&self) -> VfsNodeId {
         self.root
     }

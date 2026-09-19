@@ -449,6 +449,22 @@ pub trait ArchiveEngine: Send + Sync {
         options: &CompressOptions,
     ) -> Result<(), ArchiveError>;
 
+    /// Create a new archive at `target` from an explicit fs-path →
+    /// archive-path item list. Unlike [`ArchiveEngine::compress`], each
+    /// item's name inside the archive is chosen here — the workspace-mode
+    /// export path.
+    fn compress_items(
+        &self,
+        items: &[(PathBuf, String)],
+        target: &std::path::Path,
+        options: &CompressOptions,
+    ) -> Result<(), ArchiveError> {
+        let _ = (items, target, options);
+        Err(ArchiveError::UnsupportedOperation(
+            "compress_items is not implemented by this engine".into(),
+        ))
+    }
+
     /// Apply edit operations to an existing archive at `path`.
     fn update(
         &self,

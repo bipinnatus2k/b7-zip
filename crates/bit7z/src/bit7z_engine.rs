@@ -736,6 +736,93 @@ impl ArchiveEngine for Bit7zEngine {
         result
     }
 
+    fn compress_items(
+        &self,
+        items: &[(PathBuf, String)],
+        target: &Path,
+        options: &CompressOptions,
+    ) -> Result<(), ArchiveError> {
+        if items.is_empty() {
+            return Err(ArchiveError::Engine(
+                "refusing to create an empty archive".into(),
+            ));
+        }
+        let lib = self.lib.lock().unwrap();
+        let writer = ArchiveWriter::create(&lib, options.format).map_err(ArchiveError::Engine)?;
+        if options.threads > 0 {
+            writer.set_threads(options.threads);
+        }
+        writer.set_compression_level(options.level);
+        if let Some(method) = options.method {
+            writer.set_compression_method(method);
+        }
+        if let Some(size) = options.dictionary_size {
+            writer.set_dictionary_size(size);
+        }
+        if let Some(size) = options.word_size {
+            writer.set_word_size(size);
+        }
+        if let Some(solid) = options.solid {
+            writer.set_solid_mode(solid);
+        }
+        if let Some(volume) = options.volume_size {
+            writer.set_volume_size(volume);
+        }
+        if let Some(password) = &options.password {
+            writer
+                .set_password_ex(password, options.encrypt_headers)
+                .map_err(ArchiveError::Engine)?;
+        }
+        let pairs: Vec<(&str, &str)> = items
+            .iter()
+            .map(|(fs_path, archive_path)| {
+                let fs = fs_path
+                    .to_str()
+                    .ok_or_else(|| ArchiveError::Engine("item path not UTF-8".into()))?;
+                Ok((fs, archive_path.as_str()))
+            })
+            .collect::<Result<Vec<_>, ArchiveError>>()?;
+        writer.add_items(&pairs).map_err(ArchiveError::Engine)?;
+
+        let target_str = target
+            .to_str()
+            .ok_or_else(|| ArchiveError::Engine("target path not UTF-8".into()))?;
+        let with_callbacks = options.progress.is_some()
+            || options.file.is_some()
+            || options.cancel.is_some()
+            || options.pause.is_some();
+        let result = if with_callbacks {
+            let mut ctx = CallbackCtx {
+                progress: options.progress.clone(),
+                file: options.file.clone(),
+                cancel: options.cancel.clone(),
+                pause: options.pause.clone(),
+                conflict: None,
+                auto_rename: None,
+            };
+            // SAFETY: ctx outlives the synchronous compress call.
+            unsafe {
+                writer.compress_to_cb(
+                    target_str,
+                    &mut ctx as *mut CallbackCtx as *mut std::ffi::c_void,
+                    Some(progress_trampoline),
+                    Some(file_trampoline_writer),
+                )
+            }
+            .map_err(ArchiveError::Engine)
+        } else {
+            writer.compress_to(target_str).map_err(ArchiveError::Engine)
+        };
+        if options
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+        {
+            return Err(ArchiveError::Cancelled);
+        }
+        result
+    }
+
     fn update(
         &self,
         path: &Path,
