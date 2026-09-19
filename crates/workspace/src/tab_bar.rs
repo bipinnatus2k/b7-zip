@@ -153,12 +153,6 @@ impl TabGroupRenderer for TabBarGroupRenderer {
             return self.default.render_tab_bar(group, window, cx);
         }
 
-        let closable = group.is_closable();
-        let droppable = group.is_droppable();
-        let draggable = group.is_draggable();
-        let node = group.node();
-        let tabs_count = group.panels().len();
-
         // Collect visible panels first: the filter borrows `cx`, and the
         // tab builder below needs `&mut App` for the panels' own titles.
         let visible: Vec<(usize, Arc<dyn BasePanelView>)> = group
@@ -168,6 +162,19 @@ impl TabGroupRenderer for TabBarGroupRenderer {
             .filter(|(_, panel)| panel.visible(cx))
             .map(|(ix, panel)| (ix, panel.clone()))
             .collect();
+
+        // Sidebar tabs are fixed chrome: a group of tool panels can be
+        // neither dragged, dropped onto, closed, nor closed through the
+        // context menu. The center workspace tabs keep the full behavior.
+        let fixed_sidebar = !visible.is_empty()
+            && visible.iter().all(|(_, panel)| {
+                crate::panels::TOOL_PANELS.contains(&panel.panel_name(cx).as_ref())
+            });
+        let closable = group.is_closable() && !fixed_sidebar;
+        let droppable = group.is_droppable() && !fixed_sidebar;
+        let draggable = group.is_draggable() && !fixed_sidebar;
+        let node = group.node();
+        let tabs_count = group.panels().len();
 
         let tabs: Vec<AnyElement> = visible
             .into_iter()
@@ -237,17 +244,22 @@ impl TabGroupRenderer for TabBarGroupRenderer {
 
                 // The right-click menu rides on a wrapper: `ContextMenu`
                 // needs an element that is stateful, a parent, and styled,
-                // and `Stateful<Tab>` is not one.
-                div()
-                    .id(("dock-tab", ix as u64))
-                    .context_menu({
-                        let group = group.clone();
-                        move |menu, _, cx| {
-                            tab_menu(menu, &group, ix, panel_id, tab_closable, cx)
-                        }
-                    })
-                    .child(tab)
-                    .into_any_element()
+                // and `Stateful<Tab>` is not one. Fixed sidebar tabs offer
+                // no close actions at all, so they skip the menu entirely.
+                let wrapper = div().id(("dock-tab", ix as u64));
+                if fixed_sidebar {
+                    wrapper.child(tab).into_any_element()
+                } else {
+                    wrapper
+                        .context_menu({
+                            let group = group.clone();
+                            move |menu, _, cx| {
+                                tab_menu(menu, &group, ix, panel_id, tab_closable, cx)
+                            }
+                        })
+                        .child(tab)
+                        .into_any_element()
+                }
             })
             .collect();
 

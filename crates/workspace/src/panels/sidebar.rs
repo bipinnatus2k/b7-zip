@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use gpui::{
-    div, hsla, px, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    div, px, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
     Styled, Task, Window,
 };
@@ -39,8 +39,8 @@ fn kid_item(row: &TreeRow) -> TreeItem {
     item
 }
 
-/// The dock "Files" tab: the active archive's folder tree plus its comment.
-/// A pure view built on the gpui-kit tree. Directory levels are fetched
+/// The dock "Files" tab: the active archive's folder tree. A pure view built
+/// on the gpui-kit tree. Directory levels are fetched
 /// lazily from the active workspace as the user expands nodes — every node
 /// starts collapsed, so opening an archive only ever reads the root level.
 /// The panel mirrors the workspace's snapshot header on its own poll ticks
@@ -458,7 +458,7 @@ impl Focusable for FilesPanel {
 
 impl Render for FilesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(snapshot) = self.snapshot.clone() else {
+        if self.snapshot.is_none() {
             return div()
                 .id("files-panel")
                 .size_full()
@@ -469,13 +469,9 @@ impl Render for FilesPanel {
                         .text_color(cx.theme().muted_foreground)
                         .child("Open an archive to browse its folders"),
                 );
-        };
+        }
 
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let border = hsla(theme.border.h, theme.border.s, theme.border.l, 0.35);
-
-        let mut panel = div()
+        div()
             .id("files-panel")
             .size_full()
             .flex()
@@ -487,22 +483,92 @@ impl Render for FilesPanel {
                 })
                 .flex_1()
                 .min_h_0(),
-            );
-        if let Some(comment) = &snapshot.comment {
-            panel = panel.child(
-                div()
-                    .id("archive-comment")
-                    .flex_shrink_0()
-                    .max_h(px(180.0))
-                    .overflow_y_scroll()
-                    .border_t_1()
-                    .border_color(border)
-                    .p_2()
-                    .child(div().text_xs().text_color(muted).pb_1().child("Comment"))
-                    .child(div().text_xs().child(comment.clone())),
-            );
+            )
+    }
+}
+
+/// The dock "Comment" tab: the active archive's comment. The tab exists only
+/// while the archive actually carries a comment (`Panel::visible`), so it
+/// replaces the old always-present Outline placeholder without cluttering
+/// the sidebar for comment-less archives. Like the tree panel it mirrors the
+/// workspace's snapshot header on a poll tick and never touches the session
+/// mutex on the render path.
+pub(crate) struct CommentPanel {
+    focus_handle: FocusHandle,
+    comment: Option<String>,
+    _poll: Option<Task<()>>,
+}
+
+impl CommentPanel {
+    pub(crate) fn new(cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| {
+            let mut this = Self {
+                focus_handle: cx.focus_handle(),
+                comment: None,
+                _poll: None,
+            };
+            this.start_poll(cx);
+            this
+        })
+    }
+
+    fn start_poll(&mut self, cx: &mut Context<Self>) {
+        self._poll = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(POLL_INTERVAL).await;
+            if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                break;
+            }
+        }));
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let next = globals::active_archive(cx)
+            .and_then(|weak| weak.upgrade())
+            .and_then(|workspace| workspace.read(cx).tree_snapshot(cx))
+            .and_then(|snapshot| snapshot.comment);
+        if next != self.comment {
+            self.comment = next;
+            cx.notify();
         }
-        panel
+    }
+}
+
+impl BasePanel for CommentPanel {
+    fn panel_name(&self) -> &'static str {
+        "CommentPanel"
+    }
+
+    fn visible(&self, _: &App) -> bool {
+        self.comment.is_some()
+    }
+}
+
+impl Panel for CommentPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        panel_title(IconName::BookOpen, SharedString::from("Comment"))
+    }
+}
+
+impl EventEmitter<PanelEvent> for CommentPanel {}
+
+impl Focusable for CommentPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for CommentPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("comment-panel")
+            .size_full()
+            .overflow_y_scroll()
+            .p_2()
+            .child(
+                div()
+                    .text_xs()
+                    .child(self.comment.clone().unwrap_or_default()),
+            )
     }
 }
 
@@ -517,22 +583,6 @@ pub(crate) struct SidebarPanel {
 }
 
 impl SidebarPanel {
-    pub(crate) fn outline(cx: &mut App) -> Entity<Self> {
-        Self::build(
-            "OutlinePanel",
-            "Outline",
-            IconName::BookOpen,
-            vec![
-                "struct Workspace",
-                "impl Workspace",
-                "fn new",
-                "fn render",
-                "impl Panel",
-            ],
-            cx,
-        )
-    }
-
     pub(crate) fn output(cx: &mut App) -> Entity<Self> {
         Self::build(
             "OutputPanel",

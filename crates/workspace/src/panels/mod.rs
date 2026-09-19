@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::archive_workspace::ArchiveWorkspace;
 use crate::diff_panel::{self, DiffPanel};
 use crate::settings_panel::SettingsPanel;
-pub(crate) use crate::panels::sidebar::{FilesPanel, SidebarPanel};
+pub(crate) use crate::panels::sidebar::{CommentPanel, FilesPanel, SidebarPanel};
 
 pub mod sidebar;
 
@@ -15,10 +15,10 @@ pub mod sidebar;
 /// silently evicted by `enforce_zones`).
 ///
 /// * [`CENTER_PANELS`] open as center workspace tabs.
-/// * [`TOOL_PANELS`] live in the side/bottom docks.
+/// * [`TOOL_PANELS`] live in the side/bottom docks, as fixed tabs.
 pub(crate) const CENTER_PANELS: &[&str] =
     &["explorer", "diff", "progress", "settings", "devtools"];
-pub(crate) const TOOL_PANELS: &[&str] = &["FilesPanel", "OutlinePanel", "OutputPanel"];
+pub(crate) const TOOL_PANELS: &[&str] = &["FilesPanel", "CommentPanel", "OutputPanel"];
 
 /// Register every panel of this crate, so `DockArea::load` can rebuild a
 /// saved layout by looking `panel_name` up in this registry.
@@ -69,8 +69,8 @@ pub(crate) fn register_panels(cx: &mut App) {
     register_panel(cx, "FilesPanel", |_, _, cx| {
         panel_handle(FilesPanel::new(cx))
     });
-    register_panel(cx, "OutlinePanel", |_, _, cx| {
-        panel_handle(SidebarPanel::outline(cx))
+    register_panel(cx, "CommentPanel", |_, _, cx| {
+        panel_handle(CommentPanel::new(cx))
     });
     register_panel(cx, "OutputPanel", |_, _, cx| {
         panel_handle(SidebarPanel::output(cx))

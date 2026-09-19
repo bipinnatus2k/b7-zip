@@ -18,7 +18,7 @@ use std::time::Duration;
 
 /// Bump when the default layout changes; stale saved layouts then offer a
 /// reset instead of restoring something outdated.
-const DOCK_AREA_VERSION: usize = 1;
+const DOCK_AREA_VERSION: usize = 2;
 
 const MAIN_DOCK_AREA: DockAreaTab = DockAreaTab {
     id: "main-dock",
@@ -620,10 +620,11 @@ impl MultiWorkspace {
             .panel_view(panel_handle(home.clone()), cx)
             .active_index(0);
 
-        // The left dock holds its own tab group.
+        // The left dock holds its own tab group. The Comment tab only shows
+        // for archives that carry a comment (`Panel::visible`).
         let left = DockLayout::tabs()
             .panel_view(panel_handle(panels::FilesPanel::new(cx)), cx)
-            .panel_view(panel_handle(panels::SidebarPanel::outline(cx)), cx);
+            .panel_view(panel_handle(panels::CommentPanel::new(cx)), cx);
 
         let bottom = DockLayout::tabs().panel_view(panel_handle(panels::SidebarPanel::output(cx)), cx);
 
