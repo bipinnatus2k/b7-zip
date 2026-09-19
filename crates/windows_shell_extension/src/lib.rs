@@ -194,15 +194,25 @@ impl IShellExtInit_Impl for Bit7zMenu_Impl {
         pdtobj: Ref<'_, IDataObject>,
         _hkey_prog_id: windows::Win32::System::Registry::HKEY,
     ) -> windows::core::Result<()> {
-        let Some(data_object) = pdtobj.as_ref() else {
-            return Ok(());
-        };
-        let files = collect_files(data_object);
-        *self.get_impl().ctx.lock().unwrap() = Some(MenuContext {
-            files,
-            id_cmd_first: 0,
-        });
-        Ok(())
+        // A panic escaping an `extern "system"` method aborts Explorer
+        // outright; every interface method contains its own unwinds.
+        catch_unwind(AssertUnwindSafe(|| {
+            let Some(data_object) = pdtobj.as_ref() else {
+                return Ok(());
+            };
+            let files = collect_files(data_object);
+            let mut ctx = self
+                .get_impl()
+                .ctx
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *ctx = Some(MenuContext {
+                files,
+                id_cmd_first: 0,
+            });
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 }
 
@@ -221,51 +231,92 @@ impl IContextMenu_Impl for Bit7zMenu_Impl {
             return HRESULT(0);
         }
 
-        let files = self
-            .get_impl()
-            .ctx
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|c| c.files.clone())
-            .unwrap_or_default();
-        let settings = load_menu_settings();
-        let plan = build_menu_plan(&files, &settings);
-        if plan.is_empty() {
-            return HRESULT(0);
-        }
+        // Panics must not cross the `extern "system"` boundary (see
+        // `Initialize`); Explorer treats E_FAIL as "no menu from this DLL".
+        catch_unwind(AssertUnwindSafe(|| {
+            let files = self
+                .get_impl()
+                .ctx
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_ref()
+                .map(|c| c.files.clone())
+                .unwrap_or_default();
+            let settings = load_menu_settings();
+            let plan = build_menu_plan(&files, &settings);
+            if plan.is_empty() {
+                return HRESULT(0);
+            }
 
-        let inserted = if settings.cascaded {
-            insert_cascaded_menu(
-                hmenu,
-                index_menu,
-                id_cmd_first,
-                &settings.cascade_name,
-                &plan,
-            )
-        } else {
-            insert_flat_menu(hmenu, index_menu, id_cmd_first, &plan)
-        };
+            let inserted = if settings.cascaded {
+                insert_cascaded_menu(
+                    hmenu,
+                    index_menu,
+                    id_cmd_first,
+                    &settings.cascade_name,
+                    &plan,
+                )
+            } else {
+                insert_flat_menu(hmenu, index_menu, id_cmd_first, &plan)
+            };
 
-        if let Some(ctx) = self.get_impl().ctx.lock().unwrap().as_mut() {
-            ctx.id_cmd_first = id_cmd_first;
-        }
+            let mut ctx = self
+                .get_impl()
+                .ctx
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(context) = ctx.as_mut() {
+                context.id_cmd_first = id_cmd_first;
+            }
 
-        // Low 16 bits = largest command id offset assigned + 1 (MSDN).
-        let max_offset = plan
-            .iter()
-            .filter_map(|e| match e {
-                MenuEntry::Command { id, .. } => Some(*id),
-                _ => None,
-            })
-            .max()
-            .map(|id| id + 1)
-            .unwrap_or(0);
-        let _ = inserted;
-        HRESULT(max_offset as i32)
+            // Low 16 bits = largest command id offset assigned + 1 (MSDN).
+            let max_offset = plan
+                .iter()
+                .filter_map(|e| match e {
+                    MenuEntry::Command { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .max()
+                .map(|id| id + 1)
+                .unwrap_or(0);
+            let _ = inserted;
+            HRESULT(max_offset as i32)
+        }))
+        .unwrap_or(E_FAIL)
     }
 
     fn InvokeCommand(&self, pici: *const CMINVOKECOMMANDINFO) -> windows::core::Result<()> {
+        // Panics must not cross the `extern "system"` boundary (see
+        // `Initialize`).
+        catch_unwind(AssertUnwindSafe(|| self.invoke_command_inner(pici)))
+            .unwrap_or_else(|_| Err(E_FAIL.into()))
+    }
+
+    fn GetCommandString(
+        &self,
+        id_cmd: usize,
+        u_type: u32,
+        _p_reserved: *const u32,
+        psz_name: windows::core::PSTR,
+        cch_max: u32,
+    ) -> windows::core::Result<()> {
+        // Panics must not cross the `extern "system"` boundary (see
+        // `Initialize`).
+        catch_unwind(AssertUnwindSafe(|| {
+            self.get_command_string_inner(id_cmd, u_type, psz_name, cch_max)
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
+    }
+}
+
+impl Bit7zMenu_Impl {
+    /// Body of [`IContextMenu_Impl::InvokeCommand`], split out so the trait
+    /// method can contain its unwinds (helper fns cannot live in a trait
+    /// impl).
+    fn invoke_command_inner(
+        &self,
+        pici: *const CMINVOKECOMMANDINFO,
+    ) -> windows::core::Result<()> {
         if pici.is_null() {
             return Ok(());
         }
@@ -301,7 +352,12 @@ impl IContextMenu_Impl for Bit7zMenu_Impl {
             verb_ptr as u32
         };
 
-        let context = self.get_impl().ctx.lock().unwrap().take();
+        let context = self
+            .get_impl()
+            .ctx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
         let Some(context) = context else {
             return Ok(());
         };
@@ -321,11 +377,12 @@ impl IContextMenu_Impl for Bit7zMenu_Impl {
         Ok(())
     }
 
-    fn GetCommandString(
+    /// Body of [`IContextMenu_Impl::GetCommandString`]; see
+    /// [`Self::invoke_command_inner`].
+    fn get_command_string_inner(
         &self,
         id_cmd: usize,
         u_type: u32,
-        _p_reserved: *const u32,
         psz_name: windows::core::PSTR,
         cch_max: u32,
     ) -> windows::core::Result<()> {
@@ -996,27 +1053,32 @@ impl IClassFactory_Impl for Bit7zClassFactory_Impl {
         riid: *const GUID,
         ppv_object: *mut *mut c_void,
     ) -> windows::core::Result<()> {
-        if ppv_object.is_null() {
-            return Err(windows::core::Error::from_hresult(HRESULT(
-                0x8000_4003u32 as i32,
-            ))); // E_POINTER
-        }
-        unsafe {
-            *ppv_object = std::ptr::null_mut();
-        }
-        if riid.is_null() {
-            return Err(windows::core::Error::from_hresult(HRESULT(
-                0x8000_4003u32 as i32,
-            ))); // E_POINTER
-        }
-        if !punk_outer.is_null() {
-            return Err(windows::core::Error::from_hresult(HRESULT(
-                0x8004_0110u32 as i32,
-            ))); // CLASS_E_NOAGGREGATION
-        }
-        let menu: IContextMenu = Bit7zMenu::new().into();
-        unsafe { menu.query(riid, ppv_object) }.ok()?;
-        Ok(())
+        // Panics must not cross the `extern "system"` boundary (see
+        // `Initialize`).
+        catch_unwind(AssertUnwindSafe(|| {
+            if ppv_object.is_null() {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x8000_4003u32 as i32,
+                ))); // E_POINTER
+            }
+            unsafe {
+                *ppv_object = std::ptr::null_mut();
+            }
+            if riid.is_null() {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x8000_4003u32 as i32,
+                ))); // E_POINTER
+            }
+            if !punk_outer.is_null() {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x8004_0110u32 as i32,
+                ))); // CLASS_E_NOAGGREGATION
+            }
+            let menu: IContextMenu = Bit7zMenu::new().into();
+            unsafe { menu.query(riid, ppv_object) }.ok()?;
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(windows::core::Error::from_hresult(E_FAIL)))
     }
 
     fn LockServer(&self, _f_lock: BOOL) -> windows::core::Result<()> {

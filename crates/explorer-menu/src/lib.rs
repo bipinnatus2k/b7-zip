@@ -18,6 +18,7 @@
 
 use std::cell::Cell;
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -262,20 +263,27 @@ pub unsafe fn dll_get_class_object(
     riid: *const GUID,
     object: *mut *mut c_void,
 ) -> HRESULT {
-    if rclsid.is_null() || riid.is_null() || object.is_null() {
-        return E_POINTER;
-    }
-    *object = std::ptr::null_mut();
+    // A panic crossing the COM boundary would abort Explorer outright;
+    // containment is this DLL's whole safety model.
+    catch_unwind(AssertUnwindSafe(|| {
+        if rclsid.is_null() || riid.is_null() || object.is_null() {
+            return E_POINTER;
+        }
+        unsafe {
+            *object = std::ptr::null_mut();
+        }
 
-    let registration = match REGISTRATION.get() {
-        Some(registration) => registration,
-        None => return CLASS_E_CLASSNOTAVAILABLE,
-    };
+        let registration = match REGISTRATION.get() {
+            Some(registration) => registration,
+            None => return CLASS_E_CLASSNOTAVAILABLE,
+        };
 
-    match registration.factory_for(&*rclsid) {
-        Some(factory) => factory.query(riid, object).ok().into(),
-        None => CLASS_E_CLASSNOTAVAILABLE,
-    }
+        match registration.factory_for(unsafe { &*rclsid }) {
+            Some(factory) => unsafe { factory.query(riid, object) }.ok().into(),
+            None => CLASS_E_CLASSNOTAVAILABLE,
+        }
+    }))
+    .unwrap_or(E_FAIL)
 }
 
 /// Implementation of the host DLL's `DllCanUnloadNow` export.
@@ -380,21 +388,29 @@ struct RootImpl {
 }
 
 impl IExplorerCommand_Impl for RootImpl_Impl {
-    fn GetTitle(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows::core::Result<PWSTR> {
-        alloc_pwstr(&self.root.title)
+    fn GetTitle(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        // Panics must not cross the COM boundary (see `dll_get_class_object`).
+        catch_unwind(AssertUnwindSafe(|| alloc_pwstr(&self.root.title)))
+            .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
-    fn GetIcon(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows::core::Result<PWSTR> {
-        resolve_icon(MODULE_PATH.get().map(PathBuf::as_path), self.root.icon.as_deref())
-            .and_then(|path| path.to_str().map(alloc_pwstr))
-            .unwrap_or_else(|| Err(E_NOTIMPL.into()))
+    fn GetIcon(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        catch_unwind(AssertUnwindSafe(|| {
+            resolve_icon(MODULE_PATH.get().map(PathBuf::as_path), self.root.icon.as_deref())
+                .and_then(|path| path.to_str().map(alloc_pwstr))
+                .unwrap_or_else(|| Err(E_NOTIMPL.into()))
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
-    fn GetToolTip(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows::core::Result<PWSTR> {
-        alloc_pwstr(self.root.tooltip.as_deref().unwrap_or(&self.root.title))
+    fn GetToolTip(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        catch_unwind(AssertUnwindSafe(|| {
+            alloc_pwstr(self.root.tooltip.as_deref().unwrap_or(&self.root.title))
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
-    fn GetCanonicalName(&self) -> windows::core::Result<GUID> {
+    fn GetCanonicalName(&self) -> windows_core::Result<GUID> {
         Ok(self.root.clsid)
     }
 
@@ -402,7 +418,7 @@ impl IExplorerCommand_Impl for RootImpl_Impl {
         &self,
         _items: windows_core::Ref<'_, IShellItemArray>,
         _ok_to_be_slow: BOOL,
-    ) -> windows::core::Result<u32> {
+    ) -> windows_core::Result<u32> {
         Ok(ECS_ENABLED.0 as u32)
     }
 
@@ -410,24 +426,28 @@ impl IExplorerCommand_Impl for RootImpl_Impl {
         &self,
         _items: windows_core::Ref<'_, IShellItemArray>,
         _bind_ctx: windows_core::Ref<'_, IBindCtx>,
-    ) -> windows::core::Result<()> {
+    ) -> windows_core::Result<()> {
         Ok(())
     }
 
-    fn GetFlags(&self) -> windows::core::Result<u32> {
+    fn GetFlags(&self) -> windows_core::Result<u32> {
         Ok(ECF_DEFAULT.0 as u32 | ECF_HASSUBCOMMANDS.0 as u32)
     }
 
-    fn EnumSubCommands(&self) -> windows::core::Result<IEnumExplorerCommand> {
-        let commands: Vec<IExplorerCommand> = (self.root.build_actions)()
-            .into_iter()
-            .map(|action| ActionImpl { action }.into())
-            .collect();
-        Ok(CommandEnum {
-            commands,
-            index: Cell::new(0),
-        }
-        .into())
+    fn EnumSubCommands(&self) -> windows_core::Result<IEnumExplorerCommand> {
+        // `build_actions` is host-provided code running inside Explorer.
+        catch_unwind(AssertUnwindSafe(|| {
+            let commands: Vec<IExplorerCommand> = (self.root.build_actions)()
+                .into_iter()
+                .map(|action| ActionImpl { action }.into())
+                .collect();
+            Ok(CommandEnum {
+                commands,
+                index: Cell::new(0),
+            }
+            .into())
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 }
 
@@ -437,30 +457,41 @@ struct ActionImpl {
 }
 
 impl IExplorerCommand_Impl for ActionImpl_Impl {
-    fn GetTitle(&self, items: windows_core::Ref<'_, IShellItemArray>) -> windows::core::Result<PWSTR> {
-        let selection = extract_selection(items.as_ref()).unwrap_or(None);
-        alloc_pwstr(&self.action.title(selection.as_ref()))
+    fn GetTitle(&self, items: windows_core::Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        // Panics must not cross the COM boundary (see `dll_get_class_object`);
+        // `title` is host-provided code running inside Explorer.
+        catch_unwind(AssertUnwindSafe(|| {
+            let selection = extract_selection(items.as_ref()).unwrap_or(None);
+            alloc_pwstr(&self.action.title(selection.as_ref()))
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
-    fn GetIcon(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows::core::Result<PWSTR> {
-        resolve_icon(
-            MODULE_PATH.get().map(PathBuf::as_path),
-            self.action.icon().as_deref(),
-        )
-        .and_then(|path| path.to_str().map(alloc_pwstr))
-        .unwrap_or_else(|| Err(E_NOTIMPL.into()))
+    fn GetIcon(&self, _items: windows_core::Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        catch_unwind(AssertUnwindSafe(|| {
+            resolve_icon(
+                MODULE_PATH.get().map(PathBuf::as_path),
+                self.action.icon().as_deref(),
+            )
+            .and_then(|path| path.to_str().map(alloc_pwstr))
+            .unwrap_or_else(|| Err(E_NOTIMPL.into()))
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
-    fn GetToolTip(&self, items: windows_core::Ref<'_, IShellItemArray>) -> windows::core::Result<PWSTR> {
-        let selection = extract_selection(items.as_ref()).unwrap_or(None);
-        let tooltip = self
-            .action
-            .tooltip(selection.as_ref())
-            .unwrap_or_else(|| self.action.title(selection.as_ref()));
-        alloc_pwstr(&tooltip)
+    fn GetToolTip(&self, items: windows_core::Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        catch_unwind(AssertUnwindSafe(|| {
+            let selection = extract_selection(items.as_ref()).unwrap_or(None);
+            let tooltip = self
+                .action
+                .tooltip(selection.as_ref())
+                .unwrap_or_else(|| self.action.title(selection.as_ref()));
+            alloc_pwstr(&tooltip)
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
-    fn GetCanonicalName(&self) -> windows::core::Result<GUID> {
+    fn GetCanonicalName(&self) -> windows_core::Result<GUID> {
         self.action
             .canonical_name()
             .map(Ok)
@@ -471,31 +502,37 @@ impl IExplorerCommand_Impl for ActionImpl_Impl {
         &self,
         items: windows_core::Ref<'_, IShellItemArray>,
         _ok_to_be_slow: BOOL,
-    ) -> windows::core::Result<u32> {
-        let selection = extract_selection(items.as_ref()).unwrap_or(None);
-        Ok(self.action.state(selection.as_ref()).to_raw())
+    ) -> windows_core::Result<u32> {
+        catch_unwind(AssertUnwindSafe(|| {
+            let selection = extract_selection(items.as_ref()).unwrap_or(None);
+            Ok(self.action.state(selection.as_ref()).to_raw())
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
     fn Invoke(
         &self,
         items: windows_core::Ref<'_, IShellItemArray>,
         _bind_ctx: windows_core::Ref<'_, IBindCtx>,
-    ) -> windows::core::Result<()> {
-        let result = match extract_selection(items.as_ref()) {
-            Ok(selection) => self.action.invoke(selection.as_ref()),
-            Err(err) => Err(err),
-        };
-        result.map_err(|err| {
-            show_error_box(&self.action.title(None), &err);
-            E_FAIL.into()
-        })
+    ) -> windows_core::Result<()> {
+        catch_unwind(AssertUnwindSafe(|| {
+            let result = match extract_selection(items.as_ref()) {
+                Ok(selection) => self.action.invoke(selection.as_ref()),
+                Err(err) => Err(err),
+            };
+            result.map_err(|err| {
+                show_error_box(&self.action.title(None), &err);
+                E_FAIL.into()
+            })
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
-    fn GetFlags(&self) -> windows::core::Result<u32> {
+    fn GetFlags(&self) -> windows_core::Result<u32> {
         Ok(ECF_DEFAULT.0 as u32)
     }
 
-    fn EnumSubCommands(&self) -> windows::core::Result<IEnumExplorerCommand> {
+    fn EnumSubCommands(&self) -> windows_core::Result<IEnumExplorerCommand> {
         Err(E_NOTIMPL.into())
     }
 }
@@ -580,31 +617,35 @@ impl IClassFactory_Impl for ClassFactory_Impl {
         outer: windows_core::Ref<'_, windows::core::IUnknown>,
         riid: *const GUID,
         object: *mut *mut c_void,
-    ) -> windows::core::Result<()> {
-        if outer.is_some() {
-            return Err(CLASS_E_NOAGGREGATION.into());
-        }
-        if object.is_null() || riid.is_null() {
-            return Err(E_POINTER.into());
-        }
-        unsafe {
-            *object = std::ptr::null_mut();
-        }
+    ) -> windows_core::Result<()> {
+        // Panics must not cross the COM boundary (see `dll_get_class_object`).
+        catch_unwind(AssertUnwindSafe(|| {
+            if outer.is_some() {
+                return Err(CLASS_E_NOAGGREGATION.into());
+            }
+            if object.is_null() || riid.is_null() {
+                return Err(E_POINTER.into());
+            }
+            unsafe {
+                *object = std::ptr::null_mut();
+            }
 
-        let command: IExplorerCommand = match &self.content {
-            FactoryContent::Root(root) => RootImpl {
-                root: Arc::clone(root),
+            let command: IExplorerCommand = match &self.content {
+                FactoryContent::Root(root) => RootImpl {
+                    root: Arc::clone(root),
+                }
+                .into(),
+                FactoryContent::Action(action) => ActionImpl {
+                    action: Arc::clone(action),
+                }
+                .into(),
+            };
+            unsafe {
+                command.query(riid, object).ok()?;
             }
-            .into(),
-            FactoryContent::Action(action) => ActionImpl {
-                action: Arc::clone(action),
-            }
-            .into(),
-        };
-        unsafe {
-            command.query(riid, object).ok()?;
-        }
-        Ok(())
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
     fn LockServer(&self, _lock: BOOL) -> windows::core::Result<()> {

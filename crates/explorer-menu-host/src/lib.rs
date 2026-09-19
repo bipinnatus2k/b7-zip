@@ -387,7 +387,9 @@ pub unsafe extern "system" fn DllGetClassObject(
     riid: *const GUID,
     object: *mut *mut core::ffi::c_void,
 ) -> i32 {
-    explorer_menu::dll_get_class_object(rclsid, riid, object).0
+    // The engine's implementation contains its own unwinds; the call itself
+    // is the only unsafe op here (edition 2024 requires the explicit block).
+    unsafe { explorer_menu::dll_get_class_object(rclsid, riid, object) }.0
 }
 
 /// Kept loaded inside Explorer to avoid reload churn.
