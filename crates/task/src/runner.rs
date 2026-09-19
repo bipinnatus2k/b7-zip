@@ -271,6 +271,12 @@ fn run_job_with_pause(
             } else {
                 items.clone()
             };
+            // An empty archive has nothing to extract ("Extract Here" on it
+            // should succeed as a no-op, not surface the engine's confusing
+            // "extraction index list is empty").
+            if indices.is_empty() {
+                return Ok(());
+            }
             engine.extract(archive, &indices, target, password, &options)
         }
         JobSpec::Compress {
