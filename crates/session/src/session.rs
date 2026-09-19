@@ -422,6 +422,10 @@ impl ArchiveSession {
             .list(&self.archive_path, self.password.as_ref())?;
         let tree = archive_vfs_crate::build_tree(&entries);
         self.overlay = Overlay::new(tree);
+        // The overlay was replaced wholesale: bump its revision so caches
+        // keyed on it (the sidebar tree, for one) rebuild even though the
+        // fresh overlay's counter starts at zero again.
+        self.overlay.invalidate();
         self.stale_indices = false;
         self.fs_tree = FsTree::scan(&self.work_dir)?;
         // Re-apply local files from the working directory onto the fresh

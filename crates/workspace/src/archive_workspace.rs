@@ -49,15 +49,17 @@ const CHECKSUM_ALGORITHMS: [checksum::ChecksumAlgorithm; 6] = [
     checksum::ChecksumAlgorithm::Sha512,
 ];
 
-/// Cheap digest of the overlay's change state: working-tree size, staged
-/// count, and an order-independent fold over the dirty map (HashMap iteration
-/// order must not move the digest). Any add/delete/rename/stage/commit
-/// changes it, so the sidebar tree cache rebuilds only when the overlay
-/// actually changed instead of on every watch tick.
+/// Cheap digest of the overlay's change state: the overlay's structural
+/// revision (bumped on every observable mutation — including renames and
+/// wholesale reloads, which the dirty map alone cannot see), the working-tree
+/// size, the staged count, and an order-independent fold over the dirty map
+/// (HashMap iteration order must not move the digest). The sidebar tree cache
+/// rebuilds only when this changes instead of on every watch tick.
 fn overlay_fingerprint(session: &ArchiveSession) -> u64 {
     use std::hash::{Hash, Hasher};
     let overlay = session.overlay();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    overlay.revision().hash(&mut hasher);
     overlay.working().len().hash(&mut hasher);
     overlay.staged().len().hash(&mut hasher);
     let mut folded: u64 = 0;

@@ -30,6 +30,11 @@ pub struct Overlay {
     /// the dirty keys; an empty set means "nothing staged yet" and a full
     /// commit stages everything implicitly.
     staged: HashSet<NodeId>,
+    /// Bumped whenever the working view, the dirty map, or the base tree
+    /// changes in a way a view could observe (structure, names, badges).
+    /// Lets hosts cache derived views off a single O(1) number instead of
+    /// folding over the whole tree every poll tick.
+    revision: u64,
 }
 
 impl Overlay {
@@ -41,7 +46,25 @@ impl Overlay {
             working,
             dirty: HashMap::new(),
             staged: HashSet::new(),
+            revision: 0,
         }
+    }
+
+    /// Monotonic (wrapping) counter of observable overlay mutations.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bump(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Forces the revision to change without a specific mutation. Used when
+    /// the whole overlay is replaced wholesale (e.g. a session reload) so
+    /// revision-keyed caches rebuild even though the new overlay's own
+    /// counter restarted at zero.
+    pub fn invalidate(&mut self) {
+        self.bump();
     }
 
     pub fn base(&self) -> &Tree {
@@ -70,27 +93,39 @@ impl Overlay {
 
     /// Mark a node dirty (or replace its state).
     pub fn mark(&mut self, id: NodeId, state: DirtyState) {
-        self.dirty.insert(id, state);
+        if self.dirty.get(&id) != Some(&state) {
+            self.dirty.insert(id, state);
+            self.bump();
+        }
     }
 
     /// Clear a node's dirty state.
     pub fn clear(&mut self, id: NodeId) {
-        self.dirty.remove(&id);
-        self.staged.remove(&id);
+        if self.dirty.remove(&id).is_some() || self.staged.remove(&id) {
+            self.bump();
+        }
     }
 
     /// Discard all pending changes: working tree reverts to base.
     pub fn discard_pending(&mut self) {
+        if self.dirty.is_empty() {
+            return;
+        }
         self.working = self.base.clone();
         self.dirty.clear();
         self.staged.clear();
+        self.bump();
     }
 
     /// After a successful commit: base becomes working, dirty is cleared.
     pub fn on_commit_success(&mut self) {
+        if self.dirty.is_empty() {
+            return;
+        }
         self.base = self.working.clone();
         self.dirty.clear();
         self.staged.clear();
+        self.bump();
     }
 
     // ----------------------------------------------------------------------
@@ -218,6 +253,7 @@ impl Overlay {
             self.dirty.remove(id);
         }
         self.staged.clear();
+        self.bump();
     }
 
     /// Reverts every unstaged change in the working view: added nodes are
@@ -227,6 +263,9 @@ impl Overlay {
     /// next watcher event may re-report diverging files.
     pub fn discard_unstaged(&mut self) {
         let unstaged: Vec<(NodeId, DirtyState)> = self.unstaged_view().into_iter().collect();
+        if unstaged.is_empty() {
+            return;
+        }
         for (id, state) in unstaged {
             match state {
                 DirtyState::Added => {
@@ -254,6 +293,7 @@ impl Overlay {
             }
             self.dirty.remove(&id);
         }
+        self.bump();
     }
 
     /// Re-attaches `id`'s base subtree into the working view at the same
@@ -336,11 +376,13 @@ impl Overlay {
     pub fn sync_from(&mut self, source: &Tree) {
         let mut pending: Vec<VfsNode> = Vec::new();
         collect_all(source, source.root(), &mut pending);
+        let mut touched = false;
         for node in pending {
             let path = source.path_of(node.id).unwrap_or_default();
             if let Some(existing_id) = self.working.resolve_path(&path) {
                 let changed = apply_source_attrs(&mut self.working, existing_id, &node);
                 if changed {
+                    touched = true;
                     match self.dirty.get(&existing_id).copied() {
                         Some(DirtyState::Added | DirtyState::Renamed) => {}
                         Some(DirtyState::Deleted) => {
@@ -361,6 +403,7 @@ impl Overlay {
                 && let Some(new_node) = self.make_working_copy(&node, Some(parent_id))
             {
                 if self.working.insert_node(new_node.clone()).is_ok() {
+                    touched = true;
                     self.dirty.insert(new_node.id, DirtyState::Added);
                 }
             } else {
@@ -371,9 +414,13 @@ impl Overlay {
                     .unwrap();
                 new_node.name = path;
                 if self.working.insert_node(new_node.clone()).is_ok() {
+                    touched = true;
                     self.dirty.insert(new_node.id, DirtyState::Added);
                 }
             }
+        }
+        if touched {
+            self.bump();
         }
     }
 
@@ -393,6 +440,7 @@ impl Overlay {
                 self.dirty.remove(&id);
                 self.staged.remove(&id);
             }
+            self.bump();
             return true;
         }
         false
@@ -427,6 +475,7 @@ impl Overlay {
         if self.dirty.get(&id) != Some(&DirtyState::Added) {
             self.dirty.insert(id, DirtyState::Renamed);
         }
+        self.bump();
         Ok(())
     }
 
@@ -533,6 +582,27 @@ mod tests {
         let overlay = Overlay::new(sample_base());
         assert!(!overlay.has_changes());
         assert_eq!(overlay.working().len(), overlay.base().len());
+    }
+
+    #[test]
+    fn revision_tracks_observable_mutations_only() {
+        let mut overlay = Overlay::new(sample_base());
+        let start = overlay.revision();
+
+        // A no-op sync (identical tree) must not move the revision.
+        let snapshot = overlay.working().clone();
+        overlay.sync_from(&snapshot);
+        assert_eq!(overlay.revision(), start);
+
+        // A rename is observable even with no other dirty state.
+        overlay.rename_path("dir", "docs").unwrap();
+        assert_ne!(overlay.revision(), start);
+        let after_rename = overlay.revision();
+
+        // A no-op discard (nothing pending) must not move it either.
+        overlay.rename_path("docs", "dir").unwrap();
+        overlay.discard_pending();
+        assert_ne!(overlay.revision(), after_rename);
     }
 
     #[test]
