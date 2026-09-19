@@ -9,6 +9,7 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+app_constants.workspace = true
 thiserror.workspace = true
 
 [lints]

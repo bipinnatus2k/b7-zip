@@ -1,9 +1,10 @@
 //! Temp directory management.
 //!
-//! A tiny, dependency-free component that resolves the application's temp
-//! root. The root defaults to the system temp directory
-//! ([`std::env::temp_dir`]) and can be replaced at runtime via
-//! [`register_temp_root`] — for example when the user changes the temp
+//! A tiny component that resolves the application's temp root. The root
+//! defaults to an app-namespaced subdirectory of the system temp directory
+//! (`%TEMP%\bit7zfm`) so job/session paths cannot collide with unrelated
+//! software using generic names like `jobs`. It can be replaced at runtime
+//! via [`register_temp_root`] — for example when the user changes the temp
 //! location in settings. Newly created sessions/jobs use the current root;
 //! existing ones are not migrated.
 //!
@@ -20,18 +21,26 @@ pub enum TempError {
     CreateRoot { path: PathBuf, source: std::io::Error },
 }
 
-/// Global temp-root state. `None` means "use the system temp directory".
+/// Global temp-root state. `None` means "use the system temp directory
+/// under the app's own namespace".
 static ROOT: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// The default temp root when none is registered: the system temp directory
+/// namespaced by the app name, so `jobs`/`sessions` never collide with
+/// unrelated software and are not guessable quite as generically.
+fn default_temp_root() -> PathBuf {
+    std::env::temp_dir().join(app_constants::APP_NAME_LOWERCASE)
+}
 
 /// The current temp root.
 ///
-/// Returns the registered root if one was set, otherwise the system temp
-/// directory ([`std::env::temp_dir`]).
+/// Returns the registered root if one was set, otherwise
+/// [`default_temp_root`].
 pub fn temp_root() -> PathBuf {
     ROOT.read()
         .ok()
         .and_then(|guard| guard.clone())
-        .unwrap_or_else(std::env::temp_dir)
+        .unwrap_or_else(default_temp_root)
 }
 
 /// Whether a custom temp root has been registered.
@@ -131,11 +140,11 @@ mod tests {
     static ROOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
-    fn defaults_to_system_temp() {
+    fn defaults_to_app_namespaced_system_temp() {
         let _root = ROOT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         unregister_temp_root();
         assert!(!is_registered());
-        assert_eq!(temp_root(), std::env::temp_dir());
+        assert_eq!(temp_root(), default_temp_root());
     }
 
     #[test]
@@ -150,7 +159,7 @@ mod tests {
 
         unregister_temp_root();
         assert!(!is_registered());
-        assert_eq!(temp_root(), std::env::temp_dir());
+        assert_eq!(temp_root(), default_temp_root());
     }
 
     #[test]
