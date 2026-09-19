@@ -14,42 +14,43 @@
 | P5 | explorer-menu（Win11 稀疏 MSIX `IExplorerCommand`）、task::launch、CLI 注册/卸载 | 2026-09-18 |
 | P6 | settings crate、Sentry opt-in 上报、DevTools 面板 | 2026-09-18 |
 | P7 | Explorer 右键菜单、动作词汇表、Checksum GUI、托盘进度联动、拖入、最近打开、属性对话框、侧边栏目录树 + 归档注释、guise TableView 移植（列宽/排序/显隐/重排） | 2026-09-18 ~ 19 |
+| P8 | 2026-09-20 待办清单全部落地（见下），含 Test 进度核实、面包屑、侧边栏注释 Tab、全属性列、窗口布局重排、预览栏、后台通知联动、解压配置窗口、新建压缩文件两模式、change list 重构 | 2026-09-20 |
 
 期间另修复平台级问题：Windows 主线程栈溢出（`/STACK`）、引擎测试跨进程并发互踩（文件锁）、rfd 同步对话框重入崩溃（全面改异步）、解压进度恒 0（改文件级累计）、gpui div block 高度塌陷等。
 
-## 待办功能方向
+## 待办功能方向（2026-09-20 全部完成）
 
-> 2026-09-20 用户指定，按主题分组；实现顺序未定。完成后请移入「已完成阶段」或标注完成日期。
+> 2026-09-20 用户指定，当日全部实现并逐项提交（P8）。各项落点：
 
-### A. 归档编辑模型
+### A. 归档编辑模型 ✅ 2026-09-20
 
-- **新建压缩文件（两种模式）**
-  - 选择文件夹模式：对标 WinRAR，选定文件夹即创建压缩包。
-  - 工作区模式：创建空白工作区，允许用户添加文件/文件夹，调整内部目录层级，排除条目，设置是否保留链接；整个编辑可保存为 JSON 格式的工作区编辑记录文件，支持二次编辑。
-- **修改模式重构（change list）**
-  - 现行 Git 式 stash/unstash（条目级暂存）过于繁琐，弃用；改为更贴合数据模型（vfs `Overlay`/`Changeset`）的 change list 形式。
-  - 设计时考虑与「新建压缩文件 · 工作区模式」整合为同一套编辑模型。
-  - 本条推翻 2026-09-16「Git 式修改区采用条目级暂存」的旧决策。
+- **新建压缩文件（两种模式）**（81bb7405、271749f9）
+  - 选择文件夹模式：应用菜单/首页「New Archive…」对话框——源文件夹（异步 Browse）、目标路径、7z/zip、可选密码与头加密，走 `JobSpec::Compress`。
+  - 工作区模式：「New Workspace」空白文档（`ArchiveSession::open_blank`），添加/重命名/删除即编辑，Export 对话框从工作目录生成清单经 `ArchiveEngine::compress_items`（新增）写出；可选保留符号链接；编辑状态可保存为 JSON 工作区记录（`WorkspaceEditRecord`）并二次打开（缺失条目跳过并提示）。
+- **修改模式重构（change list）**（954d4e87）
+  - 弃用条目级暂存：`Overlay` 移除 staged 集合，`commit` 一次写入整个 `Changeset`；每行自带 Discard（`Overlay::discard_one` + `ArchiveSession::discard_change`，后台恢复工作目录）。
+  - 与工作区模式共用同一套 change list，两种新建模式统一到同一编辑模型。
+  - 推翻 2026-09-16「条目级暂存」决策，本条为准。
 
-### B. 窗口布局重排
+### B. 窗口布局重排 ✅ 2026-09-20
 
-- **标题栏**：隐藏系统标题栏，只保留内置标题栏；内置标题栏右侧添加菜单按钮，点击显示应用菜单。
-- **工具栏**：移到标题栏下方，并根据当前文档（激活 tab 的类型）切换内容。
-- **状态栏合并**：explorer 内部的状态栏合并进窗口底部状态栏，内容随焦点所在 workspace 自动切换。
-- **底栏控显按钮**：底栏的面板显隐切换按钮统一合并到状态栏右侧，其余原位置控件删除。
+- **标题栏**（0d739970）：`TitleBar::window_options()` 隐藏系统标题栏，内置标题栏右侧新增应用菜单按钮（Open Archive / New Archive / New Workspace / Open Workspace Record / DevTools / Settings / Quit）。
+- **工具栏**（0d739970）：`ArchiveWorkspace::render_toolbar` 移到窗口壳内、标题栏之下，内容随激活中央 tab 的文档类型切换（无文档则整行不显示）。
+- **状态栏合并**（99f79ed3）：tab 内 24px 状态行删除，窗口状态栏左半区显示焦点 workspace 的状态行（显式消息加圆点强调，否则条目/选择摘要），MultiWorkspace 观察 workspace 变化自动重绘。
+- **底栏控显按钮**（99f79ed3）：三个 dock 显隐按钮统一移至状态栏右侧，tab 底栏其余控件随状态行一并删除。
 
-### C. 浏览与展示
+### C. 浏览与展示 ✅ 2026-09-20
 
-- **当前目录导航**：压缩包当前目录的展示由字符串改为 gpui-kit 组件（面包屑式），实现导航位置功能（点任一级跳转）。
-- **侧边栏 Tab**：Tab 不可由用户编辑，使用内置皮肤固定；左侧边栏的 Outline（目录树）Tab 改为注释展示，仅当归档有注释时才显示该 Tab。
-- **Explorer 列扩展**：可展示列扩展到引擎能读到的全部属性（FFI/bit7z 层可见者皆可上表）。
-- **预览栏**：Output 底栏改为文件预览栏——图片 ≤ 5 MB、纯文本文档 ≤ 500 KB 可预览；只读内存、不落盘；LRU 只保留 10 条；预览内容在后台任务中加载，避免卡住 UI；加载期间以 loading 态告知用户。
+- **当前目录导航**（85d2a783）：工具栏路径改为 gpui-kit `Breadcrumb`，根与任一级均可点击跳转。
+- **侧边栏 Tab**（b009d54a）：工具面板组 tab 固定（不可拖拽/放置/关闭/右键菜单）；Outline 占位 Tab 移除，改为 Comment Tab（`Panel::visible` 控制，仅归档有注释时显示）。
+- **Explorer 列扩展**（029fd761）：list() 补接 comment/user/group/hardlink 的 FFI 读取并入 VFS 属性；表格新增 Created/Accessed/Host OS/User/Group/Posix/Hardlink/Comment/Extension 列，追加在规范序末尾保持列身份稳定；七个逐列 toggle 动作合并为一个 `ToggleColumn(ColumnKind)`。
+- **预览栏**（2f84f984）：Output 底栏改为 Preview 面板——图片 ≤5 MB（`image` 解码渲染）、文本 ≤500 KB；只读内存（extract-to-buffer）；LRU 10 条；后台加载 + loading 态；选择变化作废在途加载。注册名保持 `OutputPanel`，旧布局无缝迁移。
 
-### D. 作业与系统集成
+### D. 作业与系统集成 ✅ 2026-09-20
 
-- **进度最小化联动**：进度窗口最小化（Background）时，托盘按钮与系统通知同时显示；系统通知使用 gpui 已有接口。
-- **解压配置窗口**：解压前先弹出配置对话框（对标 WinRAR），暴露 FFI 接口中全部可指定项（输出路径、模式、密码、覆盖策略等）供用户配置。
-- **Test 进度**：测试归档完整性作为 heavy job 必须显示进度。2026-09-18 已将 FFI 进度事件接入 TaskRunner，动工前先核实是未接 ProgressPanel 还是回归。
+- **进度最小化联动**（6884ed08）：Background 按钮最小化窗口的同时经 `show_system_notification` 发系统通知（带 Restore 动作，激活即还原窗口）；托盘 tooltip 持续镜像进度；后台任务落地后追加完成/失败通知。
+- **解压配置窗口**（f3296af3）：解压先弹配置对话框——目标目录（默认归档所在目录、异步 Browse）、覆盖策略四项（Ask/Overwrite/Skip/AutoRename）、可选密码（覆盖已存密码）、选择区/整个归档；OK 经既有 TaskRunner 链路执行。
+- **Test 进度**：核实为已完整接通（runner Test 分支将 progress/file 回调传入 `TestOptions`，GUI 经 ProgressPanel 以 "Testing …" 标题显示），非回归；`progress_flow::test_emits_progress_events` 固化该链路，全绿。
 
 ## 实施提示
 
