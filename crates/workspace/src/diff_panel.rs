@@ -3,6 +3,8 @@
 //! snapshot — entries and content are computed when the panel is opened, so
 //! it stays valid even if the source workspace changes underneath.
 
+use std::rc::Rc;
+
 use compare::{
     BlobInfo, ContentDiff, DiffEntry, DiffKind, DiffLine, DiffReport, LineKind, compare_bytes,
 };
@@ -57,7 +59,7 @@ pub enum Side {
 
 /// The loaded content view for the selected entry.
 enum ContentView {
-    Text { rows: Vec<DiffLine> },
+    Text { rows: Rc<[DiffLine]> },
     Binary { base: BlobInfo, working: BlobInfo },
     Unavailable(String),
 }
@@ -161,7 +163,7 @@ fn build_content_view(
     };
     match compare_bytes(&base, &working) {
         ContentDiff::Same => ContentView::Unavailable("contents are identical".into()),
-        ContentDiff::Text(rows) => ContentView::Text { rows },
+        ContentDiff::Text(rows) => ContentView::Text { rows: Rc::from(rows) },
         ContentDiff::Binary { base, working } => ContentView::Binary { base, working },
     }
 }
@@ -232,8 +234,7 @@ impl Render for DiffPanel {
                 binary_card(base, working, muted, border, success, danger)
             }
             Some(ContentView::Text { rows }) => {
-                let rows = rows.clone();
-                text_rows(&rows, fg, muted, border, success, danger, &self.rows_scroll)
+                text_rows(Rc::clone(&rows), fg, muted, border, success, danger, &self.rows_scroll)
             }
         };
 
@@ -417,7 +418,7 @@ fn binary_card(
 }
 
 fn text_rows(
-    rows: &[DiffLine],
+    rows: Rc<[DiffLine]>,
     fg: Hsla,
     muted: Hsla,
     border: Hsla,
@@ -426,7 +427,7 @@ fn text_rows(
     scroll: &UniformListScrollHandle,
 ) -> Div {
     let row_count = rows.len();
-    let snapshot: Vec<DiffLine> = rows.to_vec();
+    let snapshot = rows;
     let added_bg = hsla(success.h, success.s, success.l, 0.12);
     let removed_bg = hsla(danger.h, danger.s, danger.l, 0.12);
     let changed_bg = hsla(0.11, 0.85, 0.5, 0.10);
