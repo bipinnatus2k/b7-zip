@@ -927,6 +927,9 @@ impl ArchiveWorkspace {
                 }
             }
             ExplorerEvent::SelectionChanged(_) => cx.notify(),
+            // Repaint the surfaces that read explorer state (breadcrumb,
+            // status bar): the explorer's own notify only reaches its entity.
+            ExplorerEvent::Navigated(_) => cx.notify(),
             ExplorerEvent::Command(ExplorerCommand::Delete) => self.delete_selected(cx),
             ExplorerEvent::Command(ExplorerCommand::Rename) => self.rename_selected(cx),
         }

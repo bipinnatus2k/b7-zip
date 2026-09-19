@@ -49,6 +49,11 @@ pub enum ExplorerEvent {
     /// A file entry was activated (double click / Enter).
     Activated(usize),
     SelectionChanged(Vec<usize>),
+    /// The current directory changed (navigate / navigate up / new session).
+    /// The host must repaint surfaces that read explorer state (breadcrumb,
+    /// status bar): explorer's own `cx.notify` only reaches its own entity.
+    /// Emitted unconditionally, even when the selection was empty before.
+    Navigated(String),
     /// Keyboard commands the host must perform (they need the engine).
     Command(ExplorerCommand),
 }
@@ -225,6 +230,7 @@ impl ArchiveExplorer {
         self.current_path.clear();
         self.clear_table_selection(cx);
         self.refresh(cx);
+        cx.emit(ExplorerEvent::Navigated(self.current_path.clone()));
     }
 
     pub fn session(&self) -> Option<&Arc<Mutex<ArchiveSession>>> {
@@ -243,6 +249,7 @@ impl ArchiveExplorer {
             self.current_path = path.to_string();
             self.clear_table_selection(cx);
             self.refresh(cx);
+            cx.emit(ExplorerEvent::Navigated(self.current_path.clone()));
         }
     }
 
@@ -257,6 +264,7 @@ impl ArchiveExplorer {
         };
         self.clear_table_selection(cx);
         self.refresh(cx);
+        cx.emit(ExplorerEvent::Navigated(self.current_path.clone()));
     }
 
     pub fn current_path(&self) -> &str {
