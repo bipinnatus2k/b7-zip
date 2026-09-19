@@ -27,7 +27,7 @@ use gpui::{
     App, AppContext, Application, AsyncApp, Bounds, PromptButton, QuitMode, SharedString, TaskExt,
     TitlebarOptions, WindowBounds, WindowOptions, block_on, px, size,
 };
-use gpui_kit::component::Root;
+use gpui_kit::component::{Root, TitleBar};
 use gpui_platform;
 use release_channel::{AppCommitSha, AppVersion};
 use smol::future::poll_once;
@@ -377,15 +377,20 @@ fn main() {
         gpui_router::init(cx);
 
         let bounds = Bounds::centered(None, size(px(640.0), px(480.0)), cx);
+        // The built-in TitleBar owns the whole chrome: the system caption is
+        // hidden (`appears_transparent`) and the bar itself handles dragging
+        // (`app_owns_titlebar_drag`), per TitleBar's compatibility options.
+        let window_options = {
+            let mut options = TitleBar::window_options();
+            options.window_bounds = Some(WindowBounds::Windowed(bounds));
+            options.titlebar = Some(TitlebarOptions {
+                title: Some(SharedString::new_static("Bit7zFM")),
+                ..TitleBar::title_bar_options()
+            });
+            options
+        };
         cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(SharedString::new_static("Bit7zFM")),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
+            window_options,
             move |window, cx| {
                 let view = cx.new(|cx| MultiWorkspace::new(window, cx));
                 cx.new(|cx| Root::new(view, window, cx))

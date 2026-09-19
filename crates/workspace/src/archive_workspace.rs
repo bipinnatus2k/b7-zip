@@ -2053,16 +2053,19 @@ impl ArchiveWorkspace {
     }
 }
 
-impl Render for ArchiveWorkspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A hidden dock tab never renders, so this stamp is how the dock
-        // "Files" panel knows which archive is on screen.
-        if self.session.is_some() {
-            let entity = cx.entity();
-            globals::set_active_archive(cx, entity.downgrade());
-        }
-        let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+impl ArchiveWorkspace {
+    /// The toolbar row for this document, rendered by the host shell
+    /// (MultiWorkspace) between the title bar and the dock area so its
+    /// content switches with the active tab's document type. `None` when no
+    /// archive is bound — the home tab and non-document panels show no
+    /// toolbar at all.
+    pub(crate) fn render_toolbar(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.session.as_ref()?;
+        let border = cx.theme().border;
         let changes = self.snapshot_changes();
         let staged_count = changes.iter().filter(|row| row.staged).count();
         let unstaged_count = changes.len() - staged_count;
@@ -2182,46 +2185,52 @@ impl Render for ArchiveWorkspace {
         // Breadcrumb navigation: the root and every path segment jump to that
         // level on click. Navigation happens on the explorer, whose
         // Navigated event already repaints this workspace.
-        let breadcrumb_area: AnyElement = match &self.session {
-            Some(_) => {
-                let current = self.explorer.read(cx).current_path().to_string();
-                let mut items = Vec::new();
-                let root_explorer = self.explorer.downgrade();
-                items.push(BreadcrumbItem::new("/").on_click(move |_, _, cx| {
-                    root_explorer.update(cx, |ex, cx| ex.navigate("", cx));
-                }));
-                let mut prefix = String::new();
-                for segment in current.split('/').filter(|s| !s.is_empty()) {
-                    prefix = if prefix.is_empty() {
-                        segment.to_string()
-                    } else {
-                        format!("{prefix}/{segment}")
-                    };
-                    let explorer = self.explorer.downgrade();
-                    let target = prefix.clone();
-                    items.push(
-                        BreadcrumbItem::new(segment.to_string()).on_click(move |_, _, cx| {
-                            explorer.update(cx, |ex, cx| ex.navigate(&target, cx));
-                        }),
-                    );
-                }
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(Breadcrumb::new().children(items))
-                    .into_any_element()
-            }
-            None => div()
+        let current = self.explorer.read(cx).current_path().to_string();
+        let mut items = Vec::new();
+        let root_explorer = self.explorer.downgrade();
+        items.push(BreadcrumbItem::new("/").on_click(move |_, _, cx| {
+            root_explorer.update(cx, |ex, cx| ex.navigate("", cx));
+        }));
+        let mut prefix = String::new();
+        for segment in current.split('/').filter(|s| !s.is_empty()) {
+            prefix = if prefix.is_empty() {
+                segment.to_string()
+            } else {
+                format!("{prefix}/{segment}")
+            };
+            let explorer = self.explorer.downgrade();
+            let target = prefix.clone();
+            items.push(
+                BreadcrumbItem::new(segment.to_string()).on_click(move |_, _, cx| {
+                    explorer.update(cx, |ex, cx| ex.navigate(&target, cx));
+                }),
+            );
+        }
+        let toolbar = toolbar.child(
+            div()
                 .flex_1()
                 .min_w(px(0.0))
-                .truncate()
-                .text_sm()
-                .text_color(muted)
-                .child("Open an archive to begin")
-                .into_any_element(),
-        };
-        let toolbar = toolbar.child(breadcrumb_area);
+                .overflow_hidden()
+                .child(Breadcrumb::new().children(items)),
+        );
+
+        Some(toolbar.into_any_element())
+    }
+}
+
+impl Render for ArchiveWorkspace {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A hidden dock tab never renders, so this stamp is how the dock
+        // "Files" panel knows which archive is on screen.
+        if self.session.is_some() {
+            let entity = cx.entity();
+            globals::set_active_archive(cx, entity.downgrade());
+        }
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let changes = self.snapshot_changes();
+        let staged_count = changes.iter().filter(|row| row.staged).count();
+        let unstaged_count = changes.len() - staged_count;
 
         // An explicit status message (operation result / hint) is rendered
         // emphasized; the default line (entry/selection summary) stays muted.
@@ -2430,7 +2439,6 @@ impl Render for ArchiveWorkspace {
             .size_full()
             .flex()
             .flex_col()
-            .child(toolbar)
             .children(password_row)
             .child(content)
             .child(

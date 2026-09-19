@@ -4,11 +4,13 @@ use crate::panels;
 use crate::tab_bar;
 use crate::take_pending_open;
 use anyhow::Context as _;
-use gpui::{div, px, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, StatefulInteractiveElement, Styled, Task, WeakEntity, Window};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{Anchor, div, px, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, StatefulInteractiveElement, Styled, Task, WeakEntity, Window};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{ClosePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, ToggleZoom, panel_handle};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{IconName, Root, Sizable, TitleBar, WindowExt};
+use gpui_kit::component::{IconName, Root, Sizable, TitleBar, WindowExt, h_flex};
 use multi_workspace_core::{Adapter, Core, RemovalIntent};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -643,6 +645,59 @@ impl MultiWorkspace {
     }
 }
 
+impl MultiWorkspace {
+    /// The archive workspace whose document is on screen: the center dock's
+    /// active tab. The window-level toolbar and status line follow it, so
+    /// their content switches with the active document's type.
+    fn active_center_workspace(&self, cx: &App) -> Option<Entity<ArchiveWorkspace>> {
+        let area = self.dock_area.read(cx);
+        let tree = area.layout(DockPlacement::Center)?;
+        for node_id in tree.node_ids() {
+            let Some(node) = tree.find_node(node_id) else {
+                continue;
+            };
+            let PaneRef::Tabs { panels, active_ix } = node.kind() else {
+                continue;
+            };
+            let Some(panel_id) = panels.get(active_ix).copied() else {
+                continue;
+            };
+            let Some(panel) = area.panel(panel_id) else {
+                continue;
+            };
+            if panel.panel_name(cx) != "explorer" {
+                return None;
+            }
+            return cx
+                .try_global::<globals::WorkspaceRegistry>()
+                .and_then(|registry| registry.get(panel_id.as_u64()))
+                .and_then(|workspace| workspace.upgrade());
+        }
+        None
+    }
+}
+
+/// The app menu at the right end of the built-in title bar. Items carry the
+/// shared action vocabulary, so keybindings and handlers stay in one place.
+fn app_menu_button() -> impl IntoElement {
+    Button::new("app-menu")
+        .ghost()
+        .xsmall()
+        .icon(IconName::Menu)
+        .tooltip("Menu")
+        .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
+            let menu = menu.menu(
+                "Open Archive…",
+                Box::new(app_action::OpenArchiveDialog) as Box<dyn gpui::Action>,
+            );
+            #[cfg(debug_assertions)]
+            let menu = menu.menu("Developer Tools", Box::new(app_action::ToggleDevTools));
+            menu.menu("Settings", Box::new(app_action::ToggleSettings))
+                .separator()
+                .item(PopupMenuItem::new("Quit").on_click(|_, _, cx| cx.quit()))
+        })
+}
+
 impl Focusable for MultiWorkspace {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -655,6 +710,16 @@ impl Render for MultiWorkspace {
         let dialog_layer = Root::render_dialog_layer(window, cx);
         let notification_layer = Root::render_notification_layer(window, cx);
 
+        // The toolbar follows the document on screen: the active center
+        // tab's workspace draws it. `None` (home tab, settings, diff, …)
+        // means no row at all — the dock simply moves up.
+        let toolbar = self
+            .active_center_workspace(cx)
+            .map(|workspace| {
+                workspace.update(cx, |workspace, cx| workspace.render_toolbar(window, cx))
+            })
+            .flatten();
+
         div()
             .id("story-workspace")
             .track_focus(&self.focus_handle)
@@ -665,7 +730,17 @@ impl Render for MultiWorkspace {
             .size_full()
             .flex()
             .flex_col()
-            .child(TitleBar::new())
+            .child(
+                TitleBar::new().child(
+                    h_flex()
+                        .flex_1()
+                        .h_full()
+                        .justify_end()
+                        .pr_2()
+                        .child(app_menu_button()),
+                ),
+            )
+            .when_some(toolbar, |this, toolbar| this.child(toolbar))
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(
                 StatusBar::new()
