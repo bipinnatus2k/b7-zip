@@ -9,7 +9,7 @@
 use crate::changeset::Changeset;
 use crate::node::{NodeId, VfsNode, next_node_id};
 use crate::tree::Tree;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// How a node changed relative to the base tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,10 +26,6 @@ pub struct Overlay {
     base: Tree,
     working: Tree,
     dirty: HashMap<NodeId, DirtyState>,
-    /// Dirty nodes selected for the next partial commit. Always a subset of
-    /// the dirty keys; an empty set means "nothing staged yet" and a full
-    /// commit stages everything implicitly.
-    staged: HashSet<NodeId>,
     /// Bumped whenever the working view, the dirty map, or the base tree
     /// changes in a way a view could observe (structure, names, badges).
     /// Lets hosts cache derived views off a single O(1) number instead of
@@ -45,7 +41,6 @@ impl Overlay {
             base,
             working,
             dirty: HashMap::new(),
-            staged: HashSet::new(),
             revision: 0,
         }
     }
@@ -101,7 +96,7 @@ impl Overlay {
 
     /// Clear a node's dirty state.
     pub fn clear(&mut self, id: NodeId) {
-        if self.dirty.remove(&id).is_some() || self.staged.remove(&id) {
+        if self.dirty.remove(&id).is_some() {
             self.bump();
         }
     }
@@ -113,7 +108,6 @@ impl Overlay {
         }
         self.working = self.base.clone();
         self.dirty.clear();
-        self.staged.clear();
         self.bump();
     }
 
@@ -124,60 +118,7 @@ impl Overlay {
         }
         self.base = self.working.clone();
         self.dirty.clear();
-        self.staged.clear();
         self.bump();
-    }
-
-    // ----------------------------------------------------------------------
-    // Staging: which dirty nodes take part in the next (partial) commit.
-    // ----------------------------------------------------------------------
-
-    pub fn stage(&mut self, ids: impl IntoIterator<Item = NodeId>) {
-        for id in ids {
-            if self.dirty.contains_key(&id) {
-                self.staged.insert(id);
-            }
-        }
-    }
-
-    pub fn unstage(&mut self, ids: impl IntoIterator<Item = NodeId>) {
-        for id in ids {
-            self.staged.remove(&id);
-        }
-    }
-
-    pub fn stage_all(&mut self) {
-        self.staged.extend(self.dirty.keys().copied());
-    }
-
-    pub fn unstage_all(&mut self) {
-        self.staged.clear();
-    }
-
-    pub fn staged(&self) -> &HashSet<NodeId> {
-        &self.staged
-    }
-
-    pub fn is_staged(&self, id: NodeId) -> bool {
-        self.staged.contains(&id)
-    }
-
-    /// The dirty entries selected for commit.
-    pub fn staged_view(&self) -> HashMap<NodeId, DirtyState> {
-        self.dirty
-            .iter()
-            .filter(|(id, _)| self.staged.contains(id))
-            .map(|(id, state)| (*id, *state))
-            .collect()
-    }
-
-    /// The dirty entries left out of the next commit.
-    pub fn unstaged_view(&self) -> HashMap<NodeId, DirtyState> {
-        self.dirty
-            .iter()
-            .filter(|(id, _)| !self.staged.contains(id))
-            .map(|(id, state)| (*id, *state))
-            .collect()
     }
 
     /// The commit-ready changeset over the whole dirty set.
@@ -185,21 +126,11 @@ impl Overlay {
         crate::diff::build_changeset(&self.base, &self.working, &self.dirty)
     }
 
-    /// The changeset over the staged subset only.
-    pub fn staged_changeset(&self) -> Changeset {
-        crate::diff::build_changeset(&self.base, &self.working, &self.staged_view())
-    }
-
-    /// The changeset over the unstaged subset only.
-    pub fn unstaged_changeset(&self) -> Changeset {
-        crate::diff::build_changeset(&self.base, &self.working, &self.unstaged_view())
-    }
-
     /// Applies a successfully committed changeset to the base tree only,
-    /// then drops the committed nodes' dirty and staged entries. The working
-    /// tree and unstaged entries are untouched — an unstaged delete keeps
-    /// its base node, so its `archive_index` still resolves on a later
-    /// commit. Committed additions are applied parents-first.
+    /// then drops the committed nodes' dirty entries. Committed additions
+    /// are applied parents-first. (The change-list model only ever commits
+    /// the whole dirty set; the fold still clears exactly the committed
+    /// nodes so the bookkeeping stays honest.)
     pub fn apply_committed(&mut self, committed: &Changeset) {
         let mut additions: Vec<&crate::changeset::AddOp> = committed.additions.iter().collect();
         additions.sort_by_key(|op| op.archive_path.matches('/').count());
@@ -237,6 +168,7 @@ impl Overlay {
         for op in &committed.deletions {
             if let Some(base_id) = self.find_by_archive_index(op.archive_index) {
                 let _ = self.base.remove_node(base_id);
+                self.dirty.remove(&base_id);
             }
         }
 
@@ -246,54 +178,60 @@ impl Overlay {
                 let parent = parent_of(&op.new_path)
                     .and_then(|parent_path| self.base.resolve_path(&parent_path));
                 let _ = self.base.reparent_node(base_id, parent, name);
+                self.dirty.remove(&base_id);
             }
         }
 
-        for id in &self.staged {
-            self.dirty.remove(id);
+        for op in &committed.additions {
+            if let Some(id) = self.working.resolve_path(&op.archive_path) {
+                self.dirty.remove(&id);
+            }
         }
-        self.staged.clear();
+        for op in &committed.modifications {
+            if let Some(id) = self.working.resolve_path(&op.archive_path) {
+                self.dirty.remove(&id);
+            }
+        }
         self.bump();
     }
 
-    /// Reverts every unstaged change in the working view: added nodes are
-    /// removed, deleted nodes are re-attached from base, modified nodes get
-    /// base attributes back, renames move back. The work directory on disk
-    /// is not touched here — matching [`Overlay::discard_pending`] — so the
-    /// next watcher event may re-report diverging files.
-    pub fn discard_unstaged(&mut self) {
-        let unstaged: Vec<(NodeId, DirtyState)> = self.unstaged_view().into_iter().collect();
-        if unstaged.is_empty() {
-            return;
-        }
-        for (id, state) in unstaged {
-            match state {
-                DirtyState::Added => {
-                    let _ = self.working.remove_node(id);
-                }
-                DirtyState::Deleted => {
-                    self.restore_base_subtree(id);
-                }
-                DirtyState::Modified => {
-                    if let Some(base_node) = self.base.node(id).cloned()
-                        && let Some(dst) = self.working.node_mut(id)
-                    {
-                        dst.attrs = base_node.attrs;
-                    }
-                }
-                DirtyState::Renamed => {
-                    if let Some(base_node) = self.base.node(id).cloned() {
-                        let base_path = self.base.path_of(id).unwrap_or(base_node.name.clone());
-                        let name = base_path.rsplit('/').next().unwrap_or(&base_path).to_string();
-                        let parent = parent_of(&base_path)
-                            .and_then(|parent_path| self.working.resolve_path(&parent_path));
-                        let _ = self.working.reparent_node(id, parent, &name);
-                    }
+    /// Reverts one change in the working view (the change list's per-row
+    /// discard): added nodes are removed, deleted nodes re-attach from base,
+    /// modified nodes get base attributes back, renames move back. Returns
+    /// true when the entry was dirty and has been reverted. The work
+    /// directory on disk is not touched here — matching
+    /// [`Overlay::discard_pending`] — so callers restore the file side.
+    pub fn discard_one(&mut self, id: NodeId) -> bool {
+        let Some(state) = self.dirty.get(&id).copied() else {
+            return false;
+        };
+        match state {
+            DirtyState::Added => {
+                let _ = self.working.remove_node(id);
+            }
+            DirtyState::Deleted => {
+                self.restore_base_subtree(id);
+            }
+            DirtyState::Modified => {
+                if let Some(base_node) = self.base.node(id).cloned()
+                    && let Some(dst) = self.working.node_mut(id)
+                {
+                    dst.attrs = base_node.attrs;
                 }
             }
-            self.dirty.remove(&id);
+            DirtyState::Renamed => {
+                if let Some(base_node) = self.base.node(id).cloned() {
+                    let base_path = self.base.path_of(id).unwrap_or(base_node.name.clone());
+                    let name = base_path.rsplit('/').next().unwrap_or(&base_path).to_string();
+                    let parent = parent_of(&base_path)
+                        .and_then(|parent_path| self.working.resolve_path(&parent_path));
+                    let _ = self.working.reparent_node(id, parent, &name);
+                }
+            }
         }
+        self.dirty.remove(&id);
         self.bump();
+        true
     }
 
     /// Re-attaches `id`'s base subtree into the working view at the same
@@ -438,7 +376,6 @@ impl Overlay {
                 // Removing a node that was added in this overlay cancels the
                 // addition instead of producing an un-mappable Delete op.
                 self.dirty.remove(&id);
-                self.staged.remove(&id);
             }
             self.bump();
             return true;
@@ -748,9 +685,9 @@ mod tests {
     }
 
     #[test]
-    fn staging_splits_the_dirty_map() {
+    fn discard_one_reverts_a_single_entry() {
         let mut overlay = Overlay::new(sample_base());
-        overlay.remove_path("dir/b.txt"); // deleted, will stay unstaged
+        overlay.remove_path("dir/b.txt"); // deleted
 
         let mut fs_tree = Tree::new(next_node_id());
         let root = fs_tree.root();
@@ -762,17 +699,18 @@ mod tests {
         fs_tree.insert_node(extra).unwrap();
         overlay.sync_from(&fs_tree);
         let extra_id = overlay.working().resolve_path("extra.txt").unwrap();
-
         assert_eq!(overlay.dirty().len(), 2);
-        overlay.stage([extra_id]);
-        assert_eq!(overlay.staged_view().len(), 1);
-        assert_eq!(overlay.unstaged_view().len(), 1);
-        assert!(overlay.is_staged(extra_id));
 
-        overlay.unstage_all();
-        assert!(overlay.staged_view().is_empty());
-        overlay.stage_all();
-        assert_eq!(overlay.staged_view().len(), 2);
+        // Discarding the addition leaves the deletion pending.
+        assert!(overlay.discard_one(extra_id));
+        assert!(overlay.working().resolve_path("extra.txt").is_none());
+        assert_eq!(overlay.dirty().len(), 1);
+
+        // Discarding the deletion restores the base node.
+        let deleted = *overlay.dirty().keys().next().unwrap();
+        assert!(overlay.discard_one(deleted));
+        assert!(overlay.working().resolve_path("dir/b.txt").is_some());
+        assert!(!overlay.has_changes());
     }
 
     #[test]
@@ -790,16 +728,10 @@ mod tests {
         overlay.sync_from(&fs_tree);
         let a_id = overlay.working().resolve_path("a.txt").unwrap();
         assert_eq!(overlay.dirty_state(a_id), Some(DirtyState::Modified));
-        overlay.stage([a_id]);
 
-        overlay.remove_path("dir/b.txt"); // unstaged delete
+        overlay.remove_path("dir/b.txt");
 
-        let committed = crate::diff::build_changeset(
-            overlay.base(),
-            overlay.working(),
-            &overlay.staged_view(),
-        );
-        assert_eq!(committed.modifications.len(), 1);
+        let committed = overlay.changeset();
         overlay.apply_committed(&committed);
 
         // The committed change is folded into base and no longer dirty.
@@ -813,17 +745,10 @@ mod tests {
                 .and_then(|v| v.as_u64()),
             Some(200)
         );
-        // The unstaged delete survives with a resolvable base node.
-        let b_id = overlay.working().resolve_path("dir/b.txt");
-        assert!(b_id.is_none());
-        let deleted = overlay
-            .dirty()
-            .iter()
-            .find(|(_, state)| **state == DirtyState::Deleted)
-            .map(|(id, _)| *id)
-            .expect("unstaged delete kept");
-        assert!(overlay.base().node(deleted).is_some());
-        assert_eq!(overlay.unstaged_view().len(), 1);
+        // The whole dirty set folded: the delete is no longer pending and
+        // its base node is gone.
+        assert!(!overlay.has_changes());
+        assert!(overlay.base().resolve_path("dir/b.txt").is_none());
     }
 
     #[test]
@@ -861,26 +786,14 @@ mod tests {
     }
 
     #[test]
-    fn discard_unstaged_reverts_the_working_view() {
+    fn apply_committed_renames_follow_the_new_path() {
         let mut overlay = Overlay::new(sample_base());
-        let mut fs_tree = Tree::new(next_node_id());
-        let root = fs_tree.root();
-        fs_tree
-            .insert_node(VfsNode::new(root, None, "", true))
-            .unwrap();
-        let mut modified = VfsNode::new(next_node_id(), Some(root), "a.txt", false);
-        modified.set_attr(attr::SIZE, AttrValue::UInt(200));
-        fs_tree.insert_node(modified).unwrap();
-        overlay.sync_from(&fs_tree);
-        let a_id = overlay.working().resolve_path("a.txt").unwrap();
-        overlay.stage([a_id]); // a.txt staged; dir/b.txt delete will be unstaged
-        overlay.remove_path("dir/b.txt");
-
-        overlay.discard_unstaged();
-        assert!(overlay.working().resolve_path("dir/b.txt").is_some());
-        let b_id = overlay.working().resolve_path("dir/b.txt").unwrap();
-        assert!(overlay.dirty_state(b_id).is_none());
-        assert_eq!(overlay.dirty().len(), 1, "only the staged entry remains");
-        assert!(overlay.is_staged(a_id));
+        overlay.rename_path("a.txt", "moved.txt").unwrap();
+        let committed = overlay.changeset();
+        assert_eq!(committed.renames.len(), 1);
+        overlay.apply_committed(&committed);
+        assert!(!overlay.has_changes());
+        assert!(overlay.base().resolve_path("moved.txt").is_some());
+        assert!(overlay.base().resolve_path("a.txt").is_none());
     }
 }

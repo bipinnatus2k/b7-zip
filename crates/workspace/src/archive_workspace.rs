@@ -5,16 +5,14 @@
 use crate::diff_panel::{DiffContentProvider, DiffPanel, Side};
 use crate::globals;
 use app_action::{
-    AddFiles, ChecksumSelected, CommitStaged, CopySelectedPaths, DeleteSelected, DiffWithBase,
-    DiffWorkspaces, DiscardUnstaged, ExtractSelected, NavigateUp, OpenSelected, RenameEntry,
-    SelectAllEntries, ShowProperties, StageSelected, TestActiveArchive, ToggleChanges,
-    UnstageSelected,
+    AddFiles, ChecksumSelected, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces,
+    ExtractSelected, NavigateUp, OpenSelected, RenameEntry, SelectAllEntries, ShowProperties,
+    TestActiveArchive, ToggleChanges,
 };
 use compare::tree_vs_tree;
 use explorer::explorer::{ArchiveExplorer, ExplorerCommand, ExplorerEvent};
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Action as _, AnyElement, AnyWindowHandle, App, AppContext, ClipboardItem, Context, Div, Entity,
+    AnyElement, AnyWindowHandle, App, AppContext, ClipboardItem, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
     PromptLevel, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
     UniformListScrollHandle, WeakEntity, Window, div, hsla, px, uniform_list,
@@ -56,7 +54,7 @@ const CHECKSUM_ALGORITHMS: [checksum::ChecksumAlgorithm; 6] = [
 /// Cheap digest of the overlay's change state: the overlay's structural
 /// revision (bumped on every observable mutation — including renames and
 /// wholesale reloads, which the dirty map alone cannot see), the working-tree
-/// size, the staged count, and an order-independent fold over the dirty map
+/// size, and an order-independent fold over the dirty map
 /// (HashMap iteration order must not move the digest). The sidebar tree cache
 /// rebuilds only when this changes instead of on every watch tick.
 fn overlay_fingerprint(session: &ArchiveSession) -> u64 {
@@ -65,7 +63,6 @@ fn overlay_fingerprint(session: &ArchiveSession) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     overlay.revision().hash(&mut hasher);
     overlay.working().len().hash(&mut hasher);
-    overlay.staged().len().hash(&mut hasher);
     let mut folded: u64 = 0;
     for (&id, &state) in overlay.dirty() {
         let mut entry = std::collections::hash_map::DefaultHasher::new();
@@ -708,27 +705,17 @@ impl ArchiveWorkspace {
         Some((self.title.to_string(), self.session.clone()?))
     }
 
-    /// Commits the staged subset in the background. When nothing is staged
-    /// but the tree is dirty, everything is staged first — the plain "hit
-    /// commit" path behaves like a full commit.
+    /// Commits every pending change in the background (the change-list
+    /// model: the whole dirty set is the next commit).
     pub fn commit(&mut self, cx: &mut Context<Self>) -> Task<Result<(), String>> {
         let Some(session) = self.session.clone() else {
             return Task::ready(Ok(()));
         };
-        {
-            let mut session = session.lock().expect("session lock poisoned");
-            if session.staged_changeset().is_empty() {
-                session.stage_all();
-            }
-        }
         self.status = Some("Committing…".into());
         cx.notify();
         cx.background_spawn(async move {
             let mut session = session.lock().expect("session lock poisoned");
-            session
-                .commit_staged()
-                .map(|_| ())
-                .map_err(|err| err.to_string())
+            session.commit().map(|_| ()).map_err(|err| err.to_string())
         })
     }
 
@@ -765,48 +752,33 @@ impl ArchiveWorkspace {
         self.changes_cache.clone()
     }
 
-    fn toggle_stage(&mut self, id: vfs::NodeId, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
+    /// Reverts one change list entry. The work-dir restore can re-extract
+    /// from the archive, so it runs off the UI thread.
+    fn discard_change(&mut self, id: vfs::NodeId, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
             return;
         };
-        {
-            let mut session = session.lock().expect("session lock poisoned");
-            if session.overlay().is_staged(id) {
-                session.unstage([id]);
-            } else {
-                session.stage([id]);
-            }
-        }
-        self.refresh_dirty(cx);
-        cx.notify();
-    }
-
-    fn stage_all(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            session.lock().expect("session lock poisoned").stage_all();
-        }
-        self.refresh_dirty(cx);
-        cx.notify();
-    }
-
-    fn unstage_all(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            session.lock().expect("session lock poisoned").unstage_all();
-        }
-        cx.notify();
-    }
-
-    fn discard_unstaged_changes(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            session
-                .lock()
-                .expect("session lock poisoned")
-                .discard_unstaged();
-        }
-        self.refresh_dirty(cx);
-        self.explorer
-            .update(cx, |explorer, cx| explorer.refresh(cx));
-        cx.notify();
+        let weak = cx.weak_entity();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut session = session.lock().expect("session lock poisoned");
+                    session.discard_change(id)
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.status = Some("Change discarded".into()),
+                    Err(err) => this.status = Some(format!("Discard failed: {err}").into()),
+                }
+                this.refresh_dirty(cx);
+                this.explorer
+                    .update(cx, |explorer, cx| explorer.refresh(cx));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn after_write(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
@@ -904,8 +876,7 @@ impl ArchiveWorkspace {
     fn render_changes_strip(
         &mut self,
         changes: &[ChangeEntry],
-        staged_count: usize,
-        unstaged_count: usize,
+        has_archive: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme();
@@ -931,7 +902,10 @@ impl ArchiveWorkspace {
             "No changes — the working tree matches the archive".to_string()
         } else {
             format!(
-                "{staged_count} staged, {unstaged_count} unstaged — click an entry to toggle staging"
+                "{} pending change{} — Discard reverts an entry, {} writes them all",
+                changes.len(),
+                if changes.len() == 1 { "" } else { "s" },
+                if has_archive { "Commit" } else { "Export" },
             )
         };
 
@@ -955,37 +929,30 @@ impl ArchiveWorkspace {
                     .child(summary),
             )
             .child(
-                Button::new("stage-all")
-                    .label("Stage all")
+                Button::new("discard-all")
+                    .label("Discard all")
                     .ghost()
                     .xsmall()
-                    .disabled(unstaged_count == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.stage_all(cx))),
+                    .disabled(changes.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
             )
-            .child(
-                Button::new("unstage-all")
-                    .label("Unstage all")
-                    .ghost()
-                    .xsmall()
-                    .disabled(staged_count == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.unstage_all(cx))),
-            )
-            .child(
-                Button::new("discard-unstaged")
-                    .label("Discard unstaged")
-                    .ghost()
-                    .xsmall()
-                    .disabled(unstaged_count == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.discard_unstaged_changes(cx))),
-            )
-            .child(
-                Button::new("commit-staged")
-                    .label(format!("Commit staged ({staged_count})"))
+            .child(if has_archive {
+                Button::new("commit-all")
+                    .label(format!("Commit ({})", changes.len()))
                     .primary()
                     .xsmall()
-                    .disabled(staged_count == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.commit_and_notify(cx))),
-            );
+                    .disabled(changes.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.commit_and_notify(cx)))
+            } else {
+                Button::new("export-all")
+                    .label("Export…")
+                    .primary()
+                    .xsmall()
+                    .disabled(changes.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_export_dialog(window, cx)
+                    }))
+            });
 
         div()
             .id("changes-strip")
@@ -1021,12 +988,7 @@ impl ArchiveWorkspace {
                                 .items_center()
                                 .gap_2()
                                 .px_2()
-                                .when(entry.staged, |el| el.bg(selected_bg))
-                                .when(!entry.staged, |el| el.hover(|el| el.bg(secondary)))
-                                .on_click(move |_, _, cx| {
-                                    weak.update(cx, |this, cx| this.toggle_stage(entry.id, cx))
-                                        .ok();
-                                })
+                                .hover(|el| el.bg(secondary))
                                 .child(div().w(px(12.0)).text_xs().text_color(color).child(letter))
                                 .child(
                                     div()
@@ -1037,10 +999,16 @@ impl ArchiveWorkspace {
                                         .child(SharedString::from(entry.path.clone())),
                                 )
                                 .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(if entry.staged { success } else { muted })
-                                        .child(if entry.staged { "staged" } else { "unstaged" }),
+                                    Button::new(("discard-change", ix as u64))
+                                        .label("Discard")
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            weak.update(cx, |this, cx| {
+                                                this.discard_change(entry.id, cx)
+                                            })
+                                            .ok();
+                                        }),
                                 )
                         })
                         .collect()
@@ -1152,26 +1120,6 @@ impl ArchiveWorkspace {
         }
     }
 
-    fn on_commit_staged(&mut self, _: &CommitStaged, _: &mut Window, cx: &mut Context<Self>) {
-        if self.dirty {
-            self.commit_and_notify(cx);
-        }
-    }
-
-    fn on_discard_unstaged(&mut self, _: &DiscardUnstaged, _: &mut Window, cx: &mut Context<Self>) {
-        if self.dirty {
-            self.discard_unstaged_changes(cx);
-        }
-    }
-
-    fn on_stage_selected(&mut self, _: &StageSelected, _: &mut Window, cx: &mut Context<Self>) {
-        self.stage_selected(true, cx);
-    }
-
-    fn on_unstage_selected(&mut self, _: &UnstageSelected, _: &mut Window, cx: &mut Context<Self>) {
-        self.stage_selected(false, cx);
-    }
-
     fn on_diff_with_base(&mut self, _: &DiffWithBase, window: &mut Window, cx: &mut Context<Self>) {
         self.open_diff_panel(window, cx);
     }
@@ -1213,32 +1161,6 @@ impl ArchiveWorkspace {
     }
 
     /// Stages (or unstages) the selected rows' subtrees.
-    fn stage_selected(&mut self, stage: bool, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
-            return;
-        };
-        let ids: Vec<vfs::NodeId> = self
-            .explorer
-            .read(cx)
-            .selected_rows(cx)
-            .iter()
-            .map(|row| row.id)
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
-        {
-            let mut session = session.lock().expect("session lock poisoned");
-            if stage {
-                session.stage(ids);
-            } else {
-                session.unstage(ids);
-            }
-        }
-        self.refresh_dirty(cx);
-        cx.notify();
-    }
-
     fn copy_selected_paths(&mut self, cx: &mut Context<Self>) {
         let rows = self.explorer.read(cx).selected_rows(cx);
         if rows.is_empty() {
@@ -2345,8 +2267,7 @@ impl ArchiveWorkspace {
         self.session.as_ref()?;
         let border = cx.theme().border;
         let changes = self.snapshot_changes();
-        let staged_count = changes.iter().filter(|row| row.staged).count();
-        let unstaged_count = changes.len() - staged_count;
+        let changes_count = changes.len();
 
         let mut toolbar = div()
             .flex()
@@ -2422,8 +2343,8 @@ impl ArchiveWorkspace {
                 )
                 .child(
                     Button::new("toggle-changes")
-                        .label(if self.changes_open || self.dirty {
-                            format!("Changes ({staged_count})")
+                        .label(if self.changes_open || self.dirty && changes_count > 0 {
+                            format!("Changes ({changes_count})")
                         } else {
                             "Changes".into()
                         })
@@ -2462,8 +2383,8 @@ impl ArchiveWorkspace {
                     Button::new("commit")
                         .label(if !has_archive {
                             "Export…".into()
-                        } else if staged_count > 0 {
-                            format!("Commit ({staged_count})")
+                        } else if changes_count > 0 {
+                            format!("Commit ({changes_count})")
                         } else {
                             "Commit".into()
                         })
@@ -2567,8 +2488,7 @@ impl Render for ArchiveWorkspace {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let changes = self.snapshot_changes();
-        let staged_count = changes.iter().filter(|row| row.staged).count();
-        let unstaged_count = changes.len() - staged_count;
+        let changes_count = changes.len();
 
         // Inline password entry: rendered inside this panel (never a dialog),
         // so focus, typing, and dismissal all behave like any other control.
@@ -2719,7 +2639,13 @@ impl Render for ArchiveWorkspace {
         } else {
             let table = div().flex_1().min_h_0().child(self.explorer.clone());
             if self.dirty || self.changes_open {
-                let strip = self.render_changes_strip(&changes, staged_count, unstaged_count, cx);
+                let has_archive = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| {
+                        session.lock().expect("session lock poisoned").has_archive()
+                    });
+                let strip = self.render_changes_strip(&changes, has_archive, cx);
                 div()
                     .flex_1()
                     .min_h_0()
@@ -2744,10 +2670,6 @@ impl Render for ArchiveWorkspace {
             .on_action(cx.listener(Self::on_open_selected))
             .on_action(cx.listener(Self::on_select_all_entries))
             .on_action(cx.listener(Self::on_toggle_changes))
-            .on_action(cx.listener(Self::on_commit_staged))
-            .on_action(cx.listener(Self::on_discard_unstaged))
-            .on_action(cx.listener(Self::on_stage_selected))
-            .on_action(cx.listener(Self::on_unstage_selected))
             .on_action(cx.listener(Self::on_diff_with_base))
             .on_action(cx.listener(Self::on_diff_workspaces))
             .on_action(cx.listener(Self::on_show_properties))

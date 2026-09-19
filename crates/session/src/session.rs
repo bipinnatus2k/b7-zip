@@ -23,6 +23,8 @@ use vfs::{Changeset, DirtyState, NodeId, Overlay};
 
 /// One row of the staging (changes) view: a dirty node with its path and
 /// whether it takes part in the next commit.
+/// One row of the change list: a dirty node with its archive-relative
+/// path and how it changed.
 #[derive(Debug, Clone)]
 pub struct ChangeEntry {
     pub id: NodeId,
@@ -30,7 +32,6 @@ pub struct ChangeEntry {
     /// path, for everything else the working path.
     pub path: String,
     pub state: DirtyState,
-    pub staged: bool,
 }
 
 /// A live archive editing session.
@@ -342,23 +343,8 @@ impl ArchiveSession {
     // Staging: Git-style partial commits over the dirty set.
     // ------------------------------------------------------------------
 
-    pub fn stage(&mut self, ids: impl IntoIterator<Item = NodeId>) {
-        self.overlay.stage(ids);
-    }
-
-    pub fn unstage(&mut self, ids: impl IntoIterator<Item = NodeId>) {
-        self.overlay.unstage(ids);
-    }
-
-    pub fn stage_all(&mut self) {
-        self.overlay.stage_all();
-    }
-
-    pub fn unstage_all(&mut self) {
-        self.overlay.unstage_all();
-    }
-
-    /// The staging view rows, sorted by path.
+    /// The change list rows, sorted by path: every dirty entry takes part
+    /// in the next commit (the change-list model has no staging split).
     pub fn changes(&self) -> Vec<ChangeEntry> {
         let mut rows: Vec<ChangeEntry> = self
             .overlay
@@ -373,34 +359,50 @@ impl ArchiveSession {
                     .or_else(|| self.overlay.base().path_of(*id))
                     .unwrap_or_default(),
                 state: *state,
-                staged: self.overlay.is_staged(*id),
             })
             .collect();
         rows.sort_by(|a, b| a.path.cmp(&b.path));
         rows
     }
 
-    pub fn staged_changeset(&self) -> Changeset {
-        self.overlay.staged_changeset()
-    }
-
-    pub fn unstaged_changeset(&self) -> Changeset {
-        self.overlay.unstaged_changeset()
-    }
-
-    /// Commits only the staged subset and folds the committed ops into the
-    /// base tree; unstaged entries stay dirty for a later commit.
-    pub fn commit_staged(&mut self) -> Result<Changeset, SessionError> {
-        let committed = self.overlay.staged_changeset();
-        self.commit_changeset(&committed, |overlay| overlay.apply_committed(&committed))?;
-        Ok(committed)
-    }
-
-    /// Reverts every unstaged change in the working view. The work directory
-    /// on disk is not rewritten (matching [`Self::discard`]); a later watcher
-    /// event may re-report files that still differ from base.
-    pub fn discard_unstaged(&mut self) {
-        self.overlay.discard_unstaged();
+    /// Reverts one change list entry: the overlay goes back to base and the
+    /// work directory is restored to match — added files are deleted,
+    /// modified and deleted entries are re-extracted from the archive, and
+    /// renamed entries move back under their base path.
+    pub fn discard_change(&mut self, id: NodeId) -> Result<(), SessionError> {
+        let Some(state) = self.overlay.dirty_state(id) else {
+            return Ok(());
+        };
+        let working_path = self.overlay.working().path_of(id);
+        let index = self
+            .overlay
+            .base()
+            .node(id)
+            .and_then(|node| node.archive_index());
+        if !self.overlay.discard_one(id) {
+            return Ok(());
+        }
+        match state {
+            DirtyState::Added | DirtyState::Renamed => {
+                // Remove the file under its pre-revert working path, then
+                // (for renames) bring the base content back.
+                if let Some(path) = working_path {
+                    let fs_path = self.work_dir.join(temp::sanitize_relative(Path::new(&path)));
+                    let _ = std::fs::remove_file(&fs_path);
+                }
+                if state == DirtyState::Renamed
+                    && let Some(index) = index
+                {
+                    let _ = self.extract_to_workdir(index);
+                }
+            }
+            DirtyState::Modified | DirtyState::Deleted => {
+                if let Some(index) = index {
+                    let _ = self.extract_to_workdir(index);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Copies an external file into the working directory at `rel_path`
