@@ -51,7 +51,11 @@ if (-not $sevenZip) { throw '7zip.dll/7z.dll not found (set VCPKG_ROOT or copy i
 # ---------------------------------------------------------------------------
 # 4. Assemble dist directory
 # ---------------------------------------------------------------------------
-$version = '0.1.0'
+# The version comes from the workspace so the dist folder name can never
+# drift from what the binaries report.
+$version = (& cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages |
+    Where-Object { $_.name -eq 'app' } | Select-Object -ExpandProperty version
+if (-not $version) { throw 'failed to read the app version via cargo metadata' }
 $dist = Join-Path $root "dist/Bit7zFM-$version"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
