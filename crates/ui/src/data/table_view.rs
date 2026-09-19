@@ -237,7 +237,11 @@ pub struct TableView<T: 'static> {
     sort: Option<(u64, SortDir)>,
     /// Source index of each visible row, in display order. Recomputed at the
     /// top of every render; listeners map display → source through it.
-    display_order: Vec<usize>,
+    display_order: Rc<Vec<usize>>,
+    /// Memoized display order: recomputed only when the sort state, the row
+    /// source (Rc identity for owned rows / signal version for bound rows),
+    /// or the column set changes - not on every render frame.
+    order_cache: Option<(OrderCacheKey, Rc<Vec<usize>>)>,
     /// Columns converted to fixed widths by drag-resizing, keyed by
     /// [`Column::id`] so widths travel with their column through reorders
     /// and rebuilds.
@@ -269,7 +273,8 @@ impl<T: 'static> TableView<T> {
             selection_mode: SelectionMode::None,
             selection: SelectionState::default(),
             sort: None,
-            display_order: Vec::new(),
+            display_order: Rc::new(Vec::new()),
+            order_cache: None,
             resized: HashMap::new(),
             header_bounds: Vec::new(),
             rows_sub: None,
@@ -392,6 +397,8 @@ impl<T: 'static> TableView<T> {
     /// the host wants to keep must be carried in [`Column::width`].
     pub fn set_columns(&mut self, columns: Vec<Column<T>>, cx: &mut Context<Self>) {
         self.columns = columns;
+        // A new column set may carry different comparators for the same ids.
+        self.order_cache = None;
         // Widths the host wants to keep travel in `Column::width`; leftover
         // drag widths are keyed by the old column set and would re-attach to
         // whatever column takes over the position if retained.
@@ -494,6 +501,39 @@ impl<T: 'static> TableView<T> {
     fn prune_selection(&mut self, len: usize, cx: &mut Context<Self>) {
         if self.selection.retain_below(len) {
             cx.emit(TableViewEvent::SelectionChanged(self.selection.selected()));
+        }
+    }
+
+    /// Returns the display order, recomputing [`Self::compute_order`] only
+    /// when an input to it changed since the last frame.
+    fn cached_order(&mut self, cx: &App) -> Rc<Vec<usize>> {
+        let key = self.order_key(cx);
+        if let Some((cached_key, order)) = &self.order_cache {
+            if *cached_key == key {
+                return Rc::clone(order);
+            }
+        }
+        let order = Rc::new(self.compute_order(cx));
+        self.order_cache = Some((key, Rc::clone(&order)));
+        order
+    }
+
+    /// Identity of everything [`Self::compute_order`] reads.
+    fn order_key(&self, cx: &App) -> OrderCacheKey {
+        let sort = self.sort.map(|(id, dir)| (id, dir as u8));
+        match &self.rows {
+            Rows::Owned(rows) => OrderCacheKey {
+                source: Rc::as_ptr(rows) as usize,
+                version: 0,
+                len: rows.len(),
+                sort,
+            },
+            Rows::Bound(signal) => OrderCacheKey {
+                source: signal.entity().entity_id().as_u64() as usize,
+                version: signal.version(),
+                len: signal.read(cx).len(),
+                sort,
+            },
         }
     }
 
@@ -963,7 +1003,7 @@ impl<T: 'static> TableView<T> {
 
 impl<T: 'static> Render for TableView<T> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.display_order = self.compute_order(cx);
+        self.display_order = self.cached_order(cx);
         let count = self.display_order.len();
 
         let line = cx.theme().border;
@@ -1518,6 +1558,78 @@ mod tests {
             table.set_selected(Vec::new(), cx);
             assert!(table.selected().is_empty());
             assert_eq!(table.selection.cursor, None);
+        });
+    }
+}
+
+/// Cache key for a table's display order (see [`TableView::cached_order`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct OrderCacheKey {
+    /// Row source identity: the Rc allocation for owned rows, the backing
+    /// entity id for bound rows.
+    source: usize,
+    /// Mutation counter of the bound signal (always 0 for owned rows, which
+    /// are replaced wholesale and thus change `source` instead).
+    version: u64,
+    len: usize,
+    /// Active sort as `(column id, direction)`.
+    sort: Option<(u64, u8)>,
+}
+
+#[cfg(test)]
+mod order_cache_tests {
+    use super::*;
+
+    fn column(id: u64) -> Column<u64> {
+        Column::<u64>::new(format!("col-{id}"))
+            .id(id)
+            .width(80.0)
+            .sortable_by(|a: &u64, b: &u64, _: SortDir| a.cmp(b))
+    }
+
+    #[gpui::test]
+    fn order_is_cached_until_the_inputs_change(cx: &mut gpui::TestAppContext) {
+        // The Signal handle is created inside the constructor (it needs an
+        // `App`) and smuggled out through a shared slot.
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let entity = {
+            let slot = std::rc::Rc::clone(&slot);
+            cx.new(move |cx| {
+                let signal = Signal::new(cx, Vec::new());
+                let table = TableView::<u64>::new(cx)
+                    .selection_mode(SelectionMode::Multi)
+                    .columns(vec![column(1)])
+                    .bind_rows(&signal, cx);
+                *slot.borrow_mut() = Some(signal);
+                table
+            })
+        };
+        let signal = slot.borrow().clone().unwrap();
+
+        // First frame computes; the second frame reuses it.
+        entity.update(cx, |table, cx| {
+            let first = table.cached_order(cx);
+            assert!(table.order_cache.is_some());
+            let second = table.cached_order(cx);
+            assert!(Rc::ptr_eq(&first, &second), "same inputs reuse the cache");
+        });
+
+        // Replacing the signal content bumps the version: order recomputes.
+        signal.set(cx, vec![3, 1, 2]);
+        entity.update(cx, |table, cx| {
+            let first = table.cached_order(cx);
+            let second = table.cached_order(cx);
+            assert!(Rc::ptr_eq(&first, &second));
+            assert_eq!(first.len(), 3);
+        });
+
+        // A new sort input invalidates too.
+        entity.update(cx, |table, cx| {
+            table.sort = Some((1, SortDir::Asc));
+            let before = table.order_cache.as_ref().map(|(k, _)| *k);
+            let _ = table.cached_order(cx);
+            let after = table.order_cache.as_ref().map(|(k, _)| *k);
+            assert_ne!(before, after, "sort change recomputes");
         });
     }
 }
