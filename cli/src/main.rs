@@ -26,11 +26,35 @@ fn main() {
         });
     let runner = TaskRunner::new(engine.clone());
 
-    let result = run(command, &runner, &engine, cli.gui);
+    let result = run(command, &runner, &engine, cli.gui, cli.password_stdin);
     if let Err(error) = result {
         eprintln!("error: {error}");
         std::process::exit(1);
     }
+}
+
+/// Effective `--password` for a command: with `--password-stdin` the secret
+/// is read from stdin (to EOF, trailing newline stripped) instead of the
+/// command line, which any same-user process can read.
+fn maybe_read_password(
+    password: Option<String>,
+    from_stdin: bool,
+) -> Result<Option<String>, String> {
+    if !from_stdin {
+        return Ok(password);
+    }
+    if password.is_some() {
+        eprintln!("warning: both --password and --password-stdin given; using stdin");
+    }
+    use std::io::Read;
+    let mut secret = String::new();
+    std::io::stdin()
+        .read_to_string(&mut secret)
+        .map_err(|e| format!("failed to read password from stdin: {e}"))?;
+    while secret.ends_with('\n') || secret.ends_with('\r') {
+        secret.pop();
+    }
+    Ok(Some(secret))
 }
 
 fn run(
@@ -38,12 +62,14 @@ fn run(
     runner: &TaskRunner,
     engine: &Arc<dyn ArchiveEngine>,
     gui: bool,
+    password_stdin: bool,
 ) -> Result<(), String> {
     match command {
-        Commands::Open { path, password: _ } => {
+        Commands::Open { path } => {
             return launch_app(&[PathBuf::from(&path)]);
         }
         Commands::List { path, password } => {
+            let password = maybe_read_password(password, password_stdin)?;
             return list_archive(&path, password, engine);
         }
         Commands::Extract {
@@ -52,6 +78,7 @@ fn run(
             indices,
             password,
         } => {
+            let password = maybe_read_password(password, password_stdin)?;
             let target = to.map(PathBuf::from).unwrap_or_else(|| {
                 let mut p = PathBuf::from(&path);
                 p.set_extension("");
@@ -68,6 +95,7 @@ fn run(
             run_job_or_launch(job, password, runner, gui)
         }
         Commands::Test { path, password } => {
+            let password = maybe_read_password(password, password_stdin)?;
             let job = JobSpec::Test {
                 archive: PathBuf::from(&path),
                 password_hint: password.is_some(),
@@ -81,6 +109,7 @@ fn run(
             password,
             encrypt_headers,
         } => {
+            let password = maybe_read_password(password, password_stdin)?;
             let target = to.map(PathBuf::from).unwrap_or_else(|| {
                 let first = files.first().cloned().unwrap_or_else(|| "archive".into());
                 let mut p = PathBuf::from(first);
@@ -116,6 +145,7 @@ fn run(
             password,
             max_bytes,
         } => {
+            let password = maybe_read_password(password, password_stdin)?;
             let pw = password.as_deref().map(password::Password::new);
             let (extracted, total_size) =
                 extract_entry_to_temp(engine, Path::new(&path), index, pw.as_ref())?;
@@ -145,6 +175,7 @@ fn run(
             files,
             password,
         } => {
+            let password = maybe_read_password(password, password_stdin)?;
             let job = JobSpec::Add {
                 archive: PathBuf::from(&path),
                 items: files
@@ -166,6 +197,7 @@ fn run(
             indices,
             password,
         } => {
+            let password = maybe_read_password(password, password_stdin)?;
             let job = JobSpec::Delete {
                 archive: PathBuf::from(&path),
                 indices,
@@ -179,6 +211,7 @@ fn run(
             name,
             password,
         } => {
+            let password = maybe_read_password(password, password_stdin)?;
             let job = JobSpec::Rename {
                 archive: PathBuf::from(&path),
                 index,
@@ -196,6 +229,7 @@ fn run(
         } => {
             let index =
                 u32::try_from(index).map_err(|_| "index does not fit in u32".to_string())?;
+            let password = maybe_read_password(password, password_stdin)?;
             let pw = password.as_deref().map(password::Password::new);
             let algo = parse_algorithm(algorithm.as_deref())?;
             let (extracted, _) =
