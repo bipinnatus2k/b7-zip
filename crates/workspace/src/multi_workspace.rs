@@ -154,6 +154,16 @@ impl MultiWorkspace {
         globals::init(cx);
         panels::register_panels(cx);
 
+        // The background-job notification: activating the restore action (or
+        // the notification body) brings the host window back up.
+        cx.on_system_notification_response(|response, cx| {
+            if response.tag == crate::progress_panel::JOB_NOTIFICATION_TAG
+                && let Some(window) = globals::host_window(cx)
+            {
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+            }
+        });
+
         cx.bind_keys(vec![
             KeyBinding::new("shift-escape", ToggleZoom, None),
             KeyBinding::new("ctrl-w", ClosePanel, None),

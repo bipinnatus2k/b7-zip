@@ -10,7 +10,8 @@ use crate::globals;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     div, hsla, px, App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Task, Window,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, SystemNotification,
+    SystemNotificationAction, Task, Window,
 };
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -25,6 +26,11 @@ use task::{TaskErrorKind, TaskEvent};
 /// Poll cadence for the engine's event channel.
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// Tag of the background-job system notification; posting again replaces it.
+pub const JOB_NOTIFICATION_TAG: &str = "bit7zfm-job";
+/// Id of the notification's restore action.
+const RESTORE_ACTION_ID: &str = "restore";
+
 pub struct ProgressPanel {
     focus_handle: FocusHandle,
     title: SharedString,
@@ -33,6 +39,10 @@ pub struct ProgressPanel {
     total: Option<u64>,
     current_file: Option<String>,
     paused: bool,
+    /// Set when the user sends the job to the background (window minimized
+    /// from this panel): the tray keeps mirroring progress and system
+    /// notifications announce the move and the outcome.
+    backgrounded: bool,
     /// A pending overwrite decision. The engine thread is blocked on the
     /// reply channel until the user answers, so this must always be shown
     /// and always be answered (Cancel answers `skip`).
@@ -120,6 +130,7 @@ impl ProgressPanel {
             total: None,
             current_file: None,
             paused: false,
+            backgrounded: false,
             conflict: None,
             started_at: Instant::now(),
             pause,
@@ -204,6 +215,7 @@ impl ProgressPanel {
                     self.tray_percent = None;
                     self.tray_paused = false;
                     tray::set_tooltip(cx, tray::BASE_TOOLTIP);
+                    self.notify_finished(success, &message, cx);
                     cx.emit(ProgressEvent::Finished {
                         success,
                         message: message.clone(),
@@ -224,6 +236,7 @@ impl ProgressPanel {
             self.tray_percent = None;
             self.tray_paused = false;
             tray::set_tooltip(cx, tray::BASE_TOOLTIP);
+            self.notify_finished(false, "task worker stopped unexpectedly", cx);
             cx.notify();
             return true;
         }
@@ -260,14 +273,73 @@ impl ProgressPanel {
         tray::set_tooltip(cx, text);
     }
 
+    /// Sends the running job to the background: the window minimizes, the
+    /// tray keeps mirroring progress in its tooltip, and a system
+    /// notification announces the move (with a restore action).
+    fn send_to_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finished.is_some() {
+            return;
+        }
+        self.backgrounded = true;
+        window.minimize_window();
+        self.show_notification(
+            "Job moved to background",
+            self.background_body(),
+            cx,
+        );
+    }
+
+    /// The notification body describing the current job state.
+    fn background_body(&self) -> String {
+        let percent = self
+            .total
+            .filter(|total| *total > 0)
+            .map(|total| self.processed * 100 / total);
+        match percent {
+            Some(percent) => format!("{} — {percent}% complete", self.title),
+            None => format!("{} — running", self.title),
+        }
+    }
+
+    /// Posts (or replaces) the job system notification.
+    fn show_notification(&self, title: &str, body: String, cx: &mut Context<Self>) {
+        cx.show_system_notification(SystemNotification {
+            tag: JOB_NOTIFICATION_TAG.into(),
+            title: format!("Bit7zFM — {title}").into(),
+            body: body.into(),
+            actions: vec![SystemNotificationAction {
+                id: RESTORE_ACTION_ID.into(),
+                label: "Restore window".into(),
+            }],
+        });
+    }
+
+    /// Announces the outcome once a backgrounded job lands; a foreground
+    /// job needs no notification (the result card is on screen).
+    fn notify_finished(
+        &mut self,
+        success: bool,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.backgrounded {
+            return;
+        }
+        self.backgrounded = false;
+        if success {
+            self.show_notification("Job finished", self.title.to_string(), cx);
+        } else {
+            self.show_notification("Job failed", format!("{}: {message}", self.title), cx);
+        }
+    }
+
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         if self.finished.is_some() || self.conflict.is_some() {
             return;
         }
         let next = !self.pause.load(Ordering::Relaxed);
         self.pause.store(next, Ordering::Relaxed);
-        self.paused = next;
-        cx.notify();
+        self.paused = next;        cx.notify();
     }
 
     fn cancel_job(&mut self, cx: &mut Context<Self>) {
@@ -573,7 +645,9 @@ impl Render for ProgressPanel {
                                     .label("Background")
                                     .ghost()
                                     .xsmall()
-                                    .on_click(|_, window, _| window.minimize_window()),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.send_to_background(window, cx)
+                                    })),
                             )
                             .child(
                                 Button::new("cancel-job")
