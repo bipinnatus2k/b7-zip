@@ -635,7 +635,7 @@ impl MultiWorkspace {
             .panel_view(panel_handle(panels::FilesPanel::new(cx)), cx)
             .panel_view(panel_handle(panels::CommentPanel::new(cx)), cx);
 
-        let bottom = DockLayout::tabs().panel_view(panel_handle(panels::SidebarPanel::output(cx)), cx);
+        let bottom = DockLayout::tabs().panel_view(panel_handle(panels::PreviewPanel::new(cx)), cx);
 
         _ = dock_area.update(cx, |view, cx| {
             view.set_center(center, window, cx);

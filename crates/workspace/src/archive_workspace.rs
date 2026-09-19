@@ -2217,6 +2217,17 @@ impl ArchiveWorkspace {
         Some(toolbar.into_any_element())
     }
 
+    /// The single selected file entry for the preview panel; `None` unless
+    /// exactly one non-directory row is selected.
+    pub(crate) fn preview_target(&self, cx: &App) -> Option<explorer::model::EntryRow> {
+        self.session.as_ref()?;
+        let selection = self.explorer.read(cx).selected_rows(cx);
+        if selection.len() != 1 || selection[0].is_directory {
+            return None;
+        }
+        selection.into_iter().next()
+    }
+
     /// This document's status line for the window status bar: an explicit
     /// message (emphasized) or the default entry/selection summary (muted).
     pub(crate) fn status_line(&self, cx: &App) -> (SharedString, bool) {

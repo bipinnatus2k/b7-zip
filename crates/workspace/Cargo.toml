@@ -16,6 +16,7 @@ dunce.workspace = true
 explorer.workspace = true
 fs_watcher.workspace = true
 gpui.workspace = true
+image.workspace = true
 multi-workspace-core.workspace = true
 password.workspace = true
 rfd.workspace = true

@@ -110,6 +110,7 @@ gpui_util = { package = "gpui-pre-util", version = "0.3.4" }
 hashbrown = "0"
 human_bytes = "0.4.3"
 ignore = "0.4.33"
+image = "0.25"
 itertools = "0.14.0"
 jiff = { version = "0.2", features = ["serde"] }
 libc = "0.2"

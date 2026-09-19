@@ -5,8 +5,10 @@ use std::sync::Arc;
 use crate::archive_workspace::ArchiveWorkspace;
 use crate::diff_panel::{self, DiffPanel};
 use crate::settings_panel::SettingsPanel;
-pub(crate) use crate::panels::sidebar::{CommentPanel, FilesPanel, SidebarPanel};
+pub(crate) use crate::panels::preview::PreviewPanel;
+pub(crate) use crate::panels::sidebar::{CommentPanel, FilesPanel};
 
+pub mod preview;
 pub mod sidebar;
 
 /// The canonical panel-name sets. `zone_of` in `multi_workspace` reads these
@@ -72,8 +74,10 @@ pub(crate) fn register_panels(cx: &mut App) {
     register_panel(cx, "CommentPanel", |_, _, cx| {
         panel_handle(CommentPanel::new(cx))
     });
+    // The bottom dock's preview bar. The registry name is the one the panel
+    // has always carried, so persisted layouts keep resolving to it.
     register_panel(cx, "OutputPanel", |_, _, cx| {
-        panel_handle(SidebarPanel::output(cx))
+        panel_handle(PreviewPanel::new(cx))
     });
 }
 
