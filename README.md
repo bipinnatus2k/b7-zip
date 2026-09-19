@@ -21,7 +21,7 @@ so each component can be developed, tested, and reused independently.
 | `crates/checksum`| CRC32/CRC64/MD5/SHA-1/SHA-256/SHA-512 |
 | `crates/format_detector` | Sniff archive formats |
 | `crates/password`| Password entry abstraction (secrets never stored in job files) |
-| `crates/thirdparties/guise` | Vendored [guise](https://github.com/wess/guise) v0.12.0 – the Mantine-style component library every UI surface is built on (TableView, Modal, inputs, toasts, …) |
+| `crates/ui` | The design system: `TableView` file-list component, layout helpers, theme/foundation utilities |
 | `crates/explorer`| `ArchiveExplorer` browse component (7zFM-style sortable/multi-select file table + keyboard navigation) |
 | `app`           | `bit7zfm` – the 7zFM-style file manager (toolbar, breadcrumb address bar, file table, dialogs, live progress) |
 | `executor`      | `bit7z-executor` – standalone GUI task runner driven by job files (live byte progress + cancel) |
@@ -35,15 +35,17 @@ so each component can be developed, tested, and reused independently.
 vfs → fs → fs_watcher        (three independent layers)
 archive_vfs → engine        (bit7z via FFI)
 
-manager (app, guise UI)
+manager (app, gpui-pre + gpui-kit + crates/ui)
   └─ explorer (7zFM-style file table)
       └─ session (edit overlay on top of archive_vfs tree)
           └─ task (job files) → executor (GUI runner) | cli | shell (COM)
 ```
 
-All UI surfaces (manager, explorer, executor) are built on
-[guise](https://github.com/wess/guise) v0.12.0 (vendored in
-`crates/thirdparties/guise`), a Mantine-style component library for gpui.
+All UI surfaces (manager, explorer, executor) are built on the
+`gpui-pre` fork of zed's gpui plus `gpui-kit` components and the local
+`crates/ui` design system (the `TableView` file list was ported from the
+formerly-vendored guise library, which is kept under
+`crates/thirdparties/guise` as reference material).
 
 ## File manager features
 

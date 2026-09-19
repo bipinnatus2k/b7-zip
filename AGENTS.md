@@ -28,7 +28,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # assembles dist/
 - **UI**: `crates/ui` (the design system: `components/`, `layout/`, `styles/`, `foundation/`, `data/`), `crates/workspace` (`MultiWorkspace`, `panels/` editor+sidebar, `tab_bar`), `crates/explorer` (package `bit7z-explorer`, the 7zFM-style file table), `crates/platform_title_bar` (Windows + Linux window controls), `crates/tray`, `crates/signals` (reactive-signals lib).
 - **Shell integration**: `crates/windows_shell_extension` (COM DLL `shell.dll`), `crates/explorer-menu` (Windows 11 native context menus via MSIX + `IExplorerCommand`), `crates/resources`.
 - **Infra**: `app_action`, `app_constants`, `assets` (embedded via rust-embed), `paths`, `release_channel`, `crashes`, `etw_tracing`/`etw_tracing_ui`, `net`, `system_specs`, `checksum`, `format_detector`, `password`.
-- **Vendored** (`crates/thirdparties/`): `zed/` (path, util, util_macros, perf), `gpui-router`, `gpui-tray`, `scap` (patched). `guise/` is retired.
+- **Vendored** (`crates/thirdparties/`): `zed/` (path, util, util_macros, perf), `gpui-router`, `gpui-tray`, `scap` (patched). `guise/` is tracked but out of the workspace build; keep it on disk (the `ui` TableView and several components were ported from it and the owner still uses it as reference material).
 
 ## Architecture boundaries (do not violate)
 
@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # assembles dist/
 ## Conventions
 
 - Member crates set `[lints] workspace = true`; workspace clippy denies `dbg_macro` and `todo`, allows the `style` group. Don't relax these per-crate.
-- The binary name must equal `app_constants::APP_NAME_LOWERCASE` (compile-time assert in `app/src/main.rs`) — if you rename the binary, update `app_constants`.
+- The binary name must equal `app_constants::APP_NAME_LOWERCASE` (compile-time assert lives in `app_constants` itself) — if you rename the binary, update `app_constants`.
 - Shared deps go in `[workspace.dependencies]`; use the gpui-pre package aliases already defined there (`gpui`, `collections`, `zlog`, `ztracing`, `util`, `path`…) rather than adding crates.io originals.
 - App boots through `app/src/init/` (dirs, crash handler, fonts, environment); global allocator is mimalloc.
 
@@ -51,12 +51,14 @@ Before writing or debugging GPUI code, load the matching skill in `.agents/skill
 
 ## Refactor in flight (as of 2026-09)
 
-The UI stack is mid-migration from the vendored `guise` library to `gpui-pre` + `gpui-kit` + the local `ui` crate. Consequences:
+The UI stack finished its migration from the vendored `guise` library to `gpui-pre` + `gpui-kit` + the local `ui` crate. Consequences:
 
-- `README.md`'s guise references and some crate descriptions are stale; trust the code and this file over the README for UI questions.
-- `crates/explorer_model`, `crates/explorer_view`, and the local `zlog`/`ztracing` crates are retired (commented out of workspace members); `crates/thirdparties/guise/` is gitignored — do not resurrect them.
+- The UI-stack description below and in README reflects the current gpui-pre/gpui-kit/`ui` stack; the vendored `guise` source is reference-only.
+- `crates/explorer_model` and `crates/explorer_view` were deleted; their role is now `crates/explorer` (TableView host) + `crates/ui`.
+- The local `zlog`/`zlog_settings`/`ztracing`/`ztracing_macro` directories are intentionally kept on disk although they are commented out of workspace members: they were the planned zed-style logging/tracing crates and are now superseded by the `zlog`/`ztracing` aliases that resolve to gpui-pre's crates. Do NOT delete these directories, and do not re-enable the members (the local crate names would collide with the aliases).
+- `crates/thirdparties/guise/` stays tracked and untouched for the same reason (owner uses its components as reference). Unused UI modules inside `crates/ui` (appshell, async_resource, dataview, …) and orphan crates (`format_detector`, `platform_title_bar`, `multi-workspace-demo`) are also kept — several are staging areas for unimplemented features. Do not remove "unused" code without asking.
 - `crates/workspace`'s old `workspace.rs`/`welcome.rs`/`task.rs` are deleted; the live code is `multi_workspace.rs`, `panels/`, and `tab_bar.rs`.
-- `crates/settings` is an empty placeholder directory, not a workspace member.
+- `crates/settings` is a real, active member (JSON-backed `SettingsStore` global with `settings::global`/`settings::update`; the settings panel in `crates/workspace` edits it).
 
 ## Platform
 
