@@ -440,6 +440,27 @@ impl<T: 'static> TableView<T> {
         self.selection.selected()
     }
 
+    /// Replaces the selection with exactly these source-row indices (indices
+    /// past the end are dropped), emitting one
+    /// [`TableViewEvent::SelectionChanged`] when the set actually changed.
+    /// The keyboard cursor follows the last kept index; the anchor resets.
+    /// Used by hosts that rebuild their row set and must remap the selection
+    /// onto it instead of leaving stale indices in place.
+    pub fn set_selected(&mut self, mut indices: Vec<usize>, cx: &mut Context<Self>) {
+        if matches!(self.selection_mode, SelectionMode::None) {
+            return;
+        }
+        let len = match &self.rows {
+            Rows::Owned(rows) => rows.len(),
+            Rows::Bound(signal) => signal.read(cx).len(),
+        };
+        indices.retain(|&i| i < len);
+        if self.selection.replace(indices) {
+            cx.emit(TableViewEvent::SelectionChanged(self.selection.selected()));
+            cx.notify();
+        }
+    }
+
     /// The active sort, as `(column id, direction)`.
     pub fn sort_state(&self) -> Option<(u64, SortDir)> {
         self.sort
@@ -1158,6 +1179,20 @@ impl SelectionState {
         self.selected.len() != before
     }
 
+    /// Replaces the selected set. The cursor moves to the last kept index
+    /// (none when the set is empty) and the anchor resets. Returns whether
+    /// the set changed.
+    pub fn replace(&mut self, indices: Vec<usize>) -> bool {
+        let new: BTreeSet<usize> = indices.into_iter().collect();
+        if new == self.selected {
+            return false;
+        }
+        self.cursor = new.last().copied();
+        self.anchor = None;
+        self.selected = new;
+        true
+    }
+
     /// A mouse click on the row at `display` position. `toggle` is mod-click,
     /// `range` is shift-click (range wins when both are held).
     pub fn click(
@@ -1454,6 +1489,33 @@ mod tests {
             assert_eq!(table.resized.get(&1), Some(&250.0));
             assert_eq!(table.col_width(0), ColWidth::Fixed(80.0));
             assert_eq!(table.col_width(1), ColWidth::Fixed(250.0));
+        });
+    }
+
+    #[gpui::test]
+    fn set_selected_replaces_and_prunes_out_of_range(cx: &mut gpui::TestAppContext) {
+        let entity = cx.new(|cx| {
+            TableView::<()>::new(cx)
+                .selection_mode(SelectionMode::Multi)
+                .columns(vec![
+                    Column::<()>::new("A").id(1).width(80.0),
+                    Column::<()>::new("B").id(2).width(80.0),
+                ])
+        });
+        entity.update(cx, |table, cx| {
+            table.set_rows(vec![(), (), ()], cx);
+            table.set_selected(vec![0, 2, 99], cx);
+            assert_eq!(table.selected(), vec![0, 2], "out-of-range index dropped");
+            assert_eq!(table.selection.cursor, Some(2), "cursor follows last kept");
+
+            // Replacing with the same set emits nothing new and keeps state.
+            table.set_selected(vec![2, 0], cx);
+            assert_eq!(table.selected(), vec![0, 2]);
+
+            // An empty replacement clears.
+            table.set_selected(Vec::new(), cx);
+            assert!(table.selected().is_empty());
+            assert_eq!(table.selection.cursor, None);
         });
     }
 }

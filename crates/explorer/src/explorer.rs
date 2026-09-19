@@ -387,7 +387,31 @@ impl ArchiveExplorer {
             Some(session) => rows_for_path(session, &self.current_path),
             None => Vec::new(),
         };
+        // Remap the selection onto the new row set by path identity. Row
+        // indices shift when a refresh inserts or removes rows, and actions
+        // (delete/extract/checksum) resolve through those indices — leaving
+        // them stale would make the next action hit different entries.
+        let selected_paths: std::collections::HashSet<&str> = {
+            let rows = self.rows.read(cx);
+            self.table
+                .read(cx)
+                .selected()
+                .into_iter()
+                .filter_map(|i| rows.get(i).map(|r| r.path.as_str()))
+                .collect()
+        };
+        let remapped: Vec<usize> = if selected_paths.is_empty() {
+            Vec::new()
+        } else {
+            next.iter()
+                .enumerate()
+                .filter(|(_, row)| selected_paths.contains(row.path.as_str()))
+                .map(|(i, _)| i)
+                .collect()
+        };
         self.rows.set(cx, next);
+        self.table
+            .update(cx, |table, cx| table.set_selected(remapped, cx));
         cx.notify();
     }
 
