@@ -1116,10 +1116,14 @@ pub unsafe extern "system" fn DllGetClassObject(
     .unwrap_or(HRESULT(0x8000_4005u32 as i32)) // E_FAIL on panic
 }
 
-/// Whether the DLL may be unloaded (we never hold references).
+/// Whether the DLL may be unloaded. Menu objects created here can outlive
+/// the class factory (Explorer keeps them while a menu is open), and we do
+/// not track object counts — so the answer is always "not yet", matching the
+/// explorer-menu DLL. Returning S_OK here let Explorer unload the DLL while
+/// menu objects were still alive (a use-after-free window).
 #[unsafe(no_mangle)]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
-    HRESULT(0)
+    HRESULT(1) // S_FALSE
 }
 
 /// Self-register (HKCU only, no admin required).
