@@ -27,6 +27,19 @@ pub struct EntryRow {
     pub attributes: u32,
     pub crc: Option<u32>,
     pub method: String,
+    /// `YYYY-MM-DD HH:MM`, `-` when the archive carries none.
+    pub created: String,
+    pub accessed: String,
+    /// Host OS the entry was created on (engine-reported code, `-` if none).
+    pub host_os: String,
+    pub user: String,
+    pub group: String,
+    /// POSIX permission bits in octal, `-` when absent.
+    pub posix_mode: String,
+    /// Hard-link target path, `-` when absent.
+    pub hardlink: String,
+    /// Per-entry comment, `-` when absent.
+    pub comment: String,
     /// Lowercased extension without the dot (empty for directories and
     /// extensionless names) — the sort-by-type key.
     pub type_key: String,
@@ -43,6 +56,15 @@ pub const ATTRIBUTES_WIDTH: f32 = 70.0;
 pub const CRC_WIDTH: f32 = 74.0;
 pub const METHOD_WIDTH: f32 = 60.0;
 pub const TYPE_WIDTH: f32 = 64.0;
+pub const CREATED_WIDTH: f32 = 118.0;
+pub const ACCESSED_WIDTH: f32 = 118.0;
+pub const HOST_OS_WIDTH: f32 = 72.0;
+pub const USER_WIDTH: f32 = 72.0;
+pub const GROUP_WIDTH: f32 = 72.0;
+pub const POSIX_WIDTH: f32 = 64.0;
+pub const HARDLINK_WIDTH: f32 = 80.0;
+pub const COMMENT_WIDTH: f32 = 120.0;
+pub const EXTENSION_WIDTH: f32 = 72.0;
 
 /// Approximate horizontal padding a cell adds around its content (px_2 both
 /// sides), counted once per column when budgeting the table.
@@ -59,7 +81,16 @@ pub const TOTAL_TABLE_WIDTH: f32 = NAME_MIN_WIDTH
     + ATTRIBUTES_WIDTH
     + CRC_WIDTH
     + METHOD_WIDTH
-    + CELL_PADDING * 8.0;
+    + CREATED_WIDTH
+    + ACCESSED_WIDTH
+    + HOST_OS_WIDTH
+    + USER_WIDTH
+    + GROUP_WIDTH
+    + POSIX_WIDTH
+    + HARDLINK_WIDTH
+    + COMMENT_WIDTH
+    + EXTENSION_WIDTH
+    + CELL_PADDING * 17.0;
 
 /// Floor for every user-resizable column, so a drag cannot swallow content.
 pub const COLUMN_MIN_WIDTH: f32 = 40.0;
@@ -68,7 +99,8 @@ pub const COLUMN_MIN_WIDTH: f32 = 40.0;
 /// order they appear in, in the header's show/hide menu, and the slot a
 /// hidden column returns to when re-shown. The Name column is not part of
 /// this — it is always first and flexes to the remaining width. `Type`
-/// sits right behind it, 7-Zip style.
+/// sits right behind it, 7-Zip style. New columns append at the end so
+/// existing column identities (the rank-derived table ids) stay stable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColumnKind {
     Type,
@@ -78,9 +110,18 @@ pub enum ColumnKind {
     Attributes,
     Crc,
     Method,
+    Created,
+    Accessed,
+    HostOs,
+    User,
+    Group,
+    PosixMode,
+    Hardlink,
+    Comment,
+    Extension,
 }
 
-pub const ALL_COLUMN_KINDS: [ColumnKind; 7] = [
+pub const ALL_COLUMN_KINDS: [ColumnKind; 16] = [
     ColumnKind::Type,
     ColumnKind::Size,
     ColumnKind::Packed,
@@ -88,11 +129,20 @@ pub const ALL_COLUMN_KINDS: [ColumnKind; 7] = [
     ColumnKind::Attributes,
     ColumnKind::Crc,
     ColumnKind::Method,
+    ColumnKind::Created,
+    ColumnKind::Accessed,
+    ColumnKind::HostOs,
+    ColumnKind::User,
+    ColumnKind::Group,
+    ColumnKind::PosixMode,
+    ColumnKind::Hardlink,
+    ColumnKind::Comment,
+    ColumnKind::Extension,
 ];
 
 /// The columns a fresh table starts with: every column visible, in
 /// canonical order.
-pub const DEFAULT_COLUMN_KINDS: [ColumnKind; 7] = ALL_COLUMN_KINDS;
+pub const DEFAULT_COLUMN_KINDS: [ColumnKind; 16] = ALL_COLUMN_KINDS;
 
 /// The column's position in the canonical order. Display order, column
 /// identity ([`super::explorer`] maps this to the `TableView` id), the
@@ -115,6 +165,15 @@ impl ColumnKind {
             ColumnKind::Attributes => "Attributes",
             ColumnKind::Crc => "CRC",
             ColumnKind::Method => "Method",
+            ColumnKind::Created => "Created",
+            ColumnKind::Accessed => "Accessed",
+            ColumnKind::HostOs => "Host OS",
+            ColumnKind::User => "User",
+            ColumnKind::Group => "Group",
+            ColumnKind::PosixMode => "Posix",
+            ColumnKind::Hardlink => "Hardlink",
+            ColumnKind::Comment => "Comment",
+            ColumnKind::Extension => "Extension",
         }
     }
 
@@ -128,6 +187,15 @@ impl ColumnKind {
             ColumnKind::Attributes => ATTRIBUTES_WIDTH,
             ColumnKind::Crc => CRC_WIDTH,
             ColumnKind::Method => METHOD_WIDTH,
+            ColumnKind::Created => CREATED_WIDTH,
+            ColumnKind::Accessed => ACCESSED_WIDTH,
+            ColumnKind::HostOs => HOST_OS_WIDTH,
+            ColumnKind::User => USER_WIDTH,
+            ColumnKind::Group => GROUP_WIDTH,
+            ColumnKind::PosixMode => POSIX_WIDTH,
+            ColumnKind::Hardlink => HARDLINK_WIDTH,
+            ColumnKind::Comment => COMMENT_WIDTH,
+            ColumnKind::Extension => EXTENSION_WIDTH,
         }
     }
 }
@@ -215,19 +283,13 @@ pub fn row_of(tree: &Tree, current_path: &str, node: &VfsNode, id: NodeId) -> En
             format!("{}/{}", current_path, node.name)
         }
     });
-    let modified = node
-        .attr(attr::MODIFIED)
-        .and_then(|v| v.as_datetime())
-        .map(|dt| {
-            format!(
-                "{}-{:02}-{:02} {:02}:{:02}",
-                dt.year(),
-                dt.month(),
-                dt.day(),
-                dt.hour(),
-                dt.minute()
-            )
-        })
+    let modified = datetime_string(node.attr(attr::MODIFIED));
+    let created = datetime_string(node.attr(attr::CREATED));
+    let accessed = datetime_string(node.attr(attr::ACCESSED));
+    let posix_mode = node
+        .attr(attr::POSIX_MODE)
+        .and_then(|v| v.as_u64())
+        .map(|v| format!("{v:o}"))
         .unwrap_or_else(|| "-".into());
     EntryRow {
         id,
@@ -259,11 +321,51 @@ pub fn row_of(tree: &Tree, current_path: &str, node: &VfsNode, id: NodeId) -> En
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
+        created,
+        accessed,
+        host_os: node
+            .attr(attr::HOST_OS)
+            .map(|v| match v.as_u64() {
+                Some(code) => code.to_string(),
+                None => v.as_str().unwrap_or("").to_string(),
+            })
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "-".into()),
+        user: attr_string_or_dash(node, attr::USER),
+        group: attr_string_or_dash(node, attr::GROUP),
+        posix_mode,
+        hardlink: attr_string_or_dash(node, attr::HARDLINK),
+        comment: attr_string_or_dash(node, attr::COMMENT),
         type_key: if node.is_directory {
             String::new()
         } else {
             extension_key(&node.name)
         },
+    }
+}
+
+/// `YYYY-MM-DD HH:MM` for a datetime attr, `-` when the archive carries none.
+fn datetime_string(value: Option<&vfs::AttrValue>) -> String {
+    value
+        .and_then(|v| v.as_datetime())
+        .map(|dt| {
+            format!(
+                "{}-{:02}-{:02} {:02}:{:02}",
+                dt.year(),
+                dt.month(),
+                dt.day(),
+                dt.hour(),
+                dt.minute()
+            )
+        })
+        .unwrap_or_else(|| "-".into())
+}
+
+/// The string value of a string-valued attr, `-` when absent or empty.
+fn attr_string_or_dash(node: &VfsNode, name: vfs::AttrName) -> String {
+    match node.attr(name).and_then(|v| v.as_str()) {
+        Some(s) if !s.is_empty() => s.to_string(),
+        _ => "-".into(),
     }
 }
 
@@ -285,6 +387,16 @@ pub fn type_label(row: &EntryRow) -> String {
     match std::path::Path::new(&row.name).extension() {
         Some(ext) if !ext.is_empty() => ext.to_string_lossy().to_uppercase(),
         _ => "File".into(),
+    }
+}
+
+/// Extension cell: the raw (lowercased) extension, `-` for directories and
+/// extensionless names.
+pub fn extension_label(row: &EntryRow) -> String {
+    if row.type_key.is_empty() {
+        "-".into()
+    } else {
+        row.type_key.clone()
     }
 }
 
@@ -412,6 +524,14 @@ mod tests {
             attributes: 0,
             crc: None,
             method: String::new(),
+            created: "-".into(),
+            accessed: "-".into(),
+            host_os: "-".into(),
+            user: "-".into(),
+            group: "-".into(),
+            posix_mode: "-".into(),
+            hardlink: "-".into(),
+            comment: "-".into(),
             type_key: if is_directory {
                 String::new()
             } else {
@@ -474,8 +594,17 @@ mod tests {
             + MODIFIED_WIDTH
             + ATTRIBUTES_WIDTH
             + CRC_WIDTH
-            + METHOD_WIDTH;
-        assert_eq!(TOTAL_TABLE_WIDTH, columns + CELL_PADDING * 8.0);
+            + METHOD_WIDTH
+            + CREATED_WIDTH
+            + ACCESSED_WIDTH
+            + HOST_OS_WIDTH
+            + USER_WIDTH
+            + GROUP_WIDTH
+            + POSIX_WIDTH
+            + HARDLINK_WIDTH
+            + COMMENT_WIDTH
+            + EXTENSION_WIDTH;
+        assert_eq!(TOTAL_TABLE_WIDTH, columns + CELL_PADDING * 17.0);
         assert!(TOTAL_TABLE_WIDTH > columns, "the budget includes cell padding");
     }
 
@@ -483,7 +612,12 @@ mod tests {
     fn canonical_order_puts_type_right_after_the_name() {
         assert_eq!(ALL_COLUMN_KINDS[0], ColumnKind::Type);
         assert_eq!(column_rank(ColumnKind::Type), 0);
-        assert_eq!(column_rank(ColumnKind::Method), ALL_COLUMN_KINDS.len() - 1);
+        assert_eq!(column_rank(ColumnKind::Extension), ALL_COLUMN_KINDS.len() - 1);
+        // Every default width is positive: a fresh table cannot hide a
+        // column behind a zero-width slot.
+        for kind in ALL_COLUMN_KINDS {
+            assert!(kind.default_width() > 0.0, "{} has no width", kind.title());
+        }
         // A fresh table shows every column, so display order == canonical
         // order.
         assert_eq!(DEFAULT_COLUMN_KINDS, ALL_COLUMN_KINDS);

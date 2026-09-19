@@ -439,6 +439,10 @@ impl ArchiveEngine for Bit7zEngine {
                         if s.is_empty() { None } else { Some(s) }
                     }
                 };
+                let comment = read_item_string(reader_ptr, index, bit7z_ffi::bit7z_item_comment);
+                let user = read_item_string(reader_ptr, index, bit7z_ffi::bit7z_item_user);
+                let group = read_item_string(reader_ptr, index, bit7z_ffi::bit7z_item_group);
+                let hardlink = read_item_string(reader_ptr, index, bit7z_ffi::bit7z_item_hardlink);
 
                 entries.push(ArchiveEntry {
                     index,
@@ -461,11 +465,11 @@ impl ArchiveEngine for Bit7zEngine {
                     posix_attrib,
                     host_os,
                     compression_method,
-                    comment: None,
-                    user: None,
-                    group: None,
+                    comment,
+                    user,
+                    group,
                     extension,
-                    hardlink: None,
+                    hardlink,
                 });
             }
             unsafe { bit7z_ffi::bit7z_item_list_free(raw) };
@@ -841,4 +845,21 @@ fn epoch_to_datetime(secs: u64) -> Option<jiff::civil::DateTime> {
     let ts = jiff::Timestamp::from_second(secs).ok()?;
     let zoned = ts.to_zoned(jiff::tz::TimeZone::UTC);
     Some(zoned.datetime())
+}
+
+/// Reads one of the per-item string properties (`comment`/`user`/`group`/
+/// `hardlink`) by index. A negative return or an empty string means the
+/// property is absent for this entry.
+fn read_item_string(
+    reader_ptr: *mut std::ffi::c_void,
+    index: u32,
+    get: unsafe extern "C" fn(*mut std::ffi::c_void, u32, *mut std::ffi::c_char, u32) -> i32,
+) -> Option<String> {
+    let mut buf = vec![0u8; 256];
+    let n = unsafe { get(reader_ptr, index, buf.as_mut_ptr() as *mut _, 256) };
+    if n < 0 {
+        return None;
+    }
+    let s = unsafe { CStr::from_ptr(buf.as_ptr() as *const _).to_string_lossy().into_owned() };
+    (!s.is_empty()).then_some(s)
 }

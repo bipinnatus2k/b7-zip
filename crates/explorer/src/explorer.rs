@@ -31,17 +31,16 @@ use ui::data::table_view::{
 gpui::actions!(
     explorer,
     [
-        ToggleSizeColumn,
-        TogglePackedColumn,
-        ToggleModifiedColumn,
-        ToggleAttributesColumn,
-        ToggleCrcColumn,
-        ToggleMethodColumn,
-        ToggleTypeColumn,
         SortByType,
         ClearSelection,
     ]
 );
+
+/// Toggles one data column's visibility (the header's show/hide menu). The
+/// payload picks the column; re-shown columns return to their canonical slot.
+#[derive(Clone, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct ToggleColumn(pub ColumnKind);
 
 /// Events forwarded to the host.
 #[derive(Debug, Clone)]
@@ -159,6 +158,33 @@ fn build_table_columns(
             ColumnKind::Method => base.text(|row| row.method.clone().into()),
             ColumnKind::Type => base
                 .text(|row| model::type_label(row).into())
+                .sortable_by(model::dirs_first(|a, b| a.type_key.cmp(&b.type_key))),
+            ColumnKind::Created => base
+                .text(|row| row.created.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.created.cmp(&b.created))),
+            ColumnKind::Accessed => base
+                .text(|row| row.accessed.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.accessed.cmp(&b.accessed))),
+            ColumnKind::HostOs => base
+                .text(|row| row.host_os.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.host_os.cmp(&b.host_os))),
+            ColumnKind::User => base
+                .text(|row| row.user.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.user.cmp(&b.user))),
+            ColumnKind::Group => base
+                .text(|row| row.group.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.group.cmp(&b.group))),
+            ColumnKind::PosixMode => base
+                .text(|row| row.posix_mode.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.posix_mode.cmp(&b.posix_mode))),
+            ColumnKind::Hardlink => base
+                .text(|row| row.hardlink.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.hardlink.cmp(&b.hardlink))),
+            ColumnKind::Comment => base
+                .text(|row| row.comment.clone().into())
+                .sortable_by(model::dirs_first(|a, b| a.comment.cmp(&b.comment))),
+            ColumnKind::Extension => base
+                .text(|row| model::extension_label(row).into())
                 .sortable_by(model::dirs_first(|a, b| a.type_key.cmp(&b.type_key))),
         };
         out.push(column);
@@ -511,67 +537,13 @@ impl ArchiveExplorer {
         }
     }
 
-    fn on_toggle_size_column(
+    fn on_toggle_column(
         &mut self,
-        _: &ToggleSizeColumn,
+        action: &ToggleColumn,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_column(ColumnKind::Size, cx);
-    }
-
-    fn on_toggle_packed_column(
-        &mut self,
-        _: &TogglePackedColumn,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_column(ColumnKind::Packed, cx);
-    }
-
-    fn on_toggle_modified_column(
-        &mut self,
-        _: &ToggleModifiedColumn,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_column(ColumnKind::Modified, cx);
-    }
-
-    fn on_toggle_attributes_column(
-        &mut self,
-        _: &ToggleAttributesColumn,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_column(ColumnKind::Attributes, cx);
-    }
-
-    fn on_toggle_crc_column(
-        &mut self,
-        _: &ToggleCrcColumn,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_column(ColumnKind::Crc, cx);
-    }
-
-    fn on_toggle_method_column(
-        &mut self,
-        _: &ToggleMethodColumn,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_column(ColumnKind::Method, cx);
-    }
-
-    fn on_toggle_type_column(
-        &mut self,
-        _: &ToggleTypeColumn,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_column(ColumnKind::Type, cx);
+        self.toggle_column(action.0, cx);
     }
 
     /// "Sort by type": surfaces the Type column (at its canonical slot right
@@ -640,13 +612,7 @@ impl Render for ArchiveExplorer {
             .id("archive-explorer")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
-            .on_action(cx.listener(Self::on_toggle_size_column))
-            .on_action(cx.listener(Self::on_toggle_packed_column))
-            .on_action(cx.listener(Self::on_toggle_modified_column))
-            .on_action(cx.listener(Self::on_toggle_attributes_column))
-            .on_action(cx.listener(Self::on_toggle_crc_column))
-            .on_action(cx.listener(Self::on_toggle_method_column))
-            .on_action(cx.listener(Self::on_toggle_type_column))
+            .on_action(cx.listener(Self::on_toggle_column))
             .on_action(cx.listener(Self::on_sort_by_type))
             .on_action(cx.listener(Self::on_clear_selection))
             .drag_over::<ExternalPaths>(|el, _, _, cx| {
@@ -756,16 +722,7 @@ fn column_menu(columns: &[TableColumn<EntryRow>], menu: PopupMenu) -> PopupMenu 
     for kind in model::ALL_COLUMN_KINDS {
         let id = column_id(kind);
         let visible = columns.iter().any(|column| column.identity() == id);
-        let action: Box<dyn gpui::Action> = match kind {
-            ColumnKind::Size => ToggleSizeColumn.boxed_clone(),
-            ColumnKind::Packed => TogglePackedColumn.boxed_clone(),
-            ColumnKind::Modified => ToggleModifiedColumn.boxed_clone(),
-            ColumnKind::Attributes => ToggleAttributesColumn.boxed_clone(),
-            ColumnKind::Crc => ToggleCrcColumn.boxed_clone(),
-            ColumnKind::Method => ToggleMethodColumn.boxed_clone(),
-            ColumnKind::Type => ToggleTypeColumn.boxed_clone(),
-        };
-        menu = menu.menu_with_check(kind.title(), visible, action);
+        menu = menu.menu_with_check(kind.title(), visible, ToggleColumn(kind).boxed_clone());
     }
     menu
 }

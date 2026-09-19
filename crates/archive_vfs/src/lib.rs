@@ -121,6 +121,18 @@ fn fill_attrs(node: &mut VfsNode, entry: &ArchiveEntry) {
     if let Some(v) = &entry.extension {
         node.set_attr(attr::EXTENSION, AttrValue::String(v.clone()));
     }
+    if let Some(v) = &entry.comment {
+        node.set_attr(attr::COMMENT, AttrValue::String(v.clone()));
+    }
+    if let Some(v) = &entry.user {
+        node.set_attr(attr::USER, AttrValue::String(v.clone()));
+    }
+    if let Some(v) = &entry.group {
+        node.set_attr(attr::GROUP, AttrValue::String(v.clone()));
+    }
+    if let Some(v) = &entry.hardlink {
+        node.set_attr(attr::HARDLINK, AttrValue::String(v.clone()));
+    }
 }
 
 fn parent_of(path: &str) -> String {
