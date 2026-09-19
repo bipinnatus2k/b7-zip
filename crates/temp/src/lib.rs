@@ -99,11 +99,42 @@ pub fn job_file_path(id: &str) -> PathBuf {
     jobs_dir().join(format!("{id}.job.json"))
 }
 
-/// Ensure the jobs directory exists, creating it if necessary.
+/// How old an orphaned job file has to be before it is swept. The executor
+/// deletes a job file as soon as it has read it, so anything older was
+/// never picked up (producer crashed before spawn, executor died early).
+const ORPHAN_SWEEP_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Ensure the jobs directory exists, creating it if necessary. Also sweeps
+/// orphaned job files older than [`ORPHAN_SWEEP_AGE`] — best effort, a
+/// failure to remove simply retries on the next call.
 pub fn ensure_jobs_dir() -> std::io::Result<PathBuf> {
     let dir = jobs_dir();
     std::fs::create_dir_all(&dir)?;
+    sweep_stale_jobs(&dir);
     Ok(dir)
+}
+
+fn sweep_stale_jobs(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !name.ends_with(".job.json") && !name.ends_with(".job.json.tmp") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= ORPHAN_SWEEP_AGE);
+        if stale {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// A relative path (e.g. an archive entry path) resolved against the temp

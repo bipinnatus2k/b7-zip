@@ -23,19 +23,14 @@ use std::boxed::Box;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use windows::Win32::Foundation::{CloseHandle, E_FAIL, E_NOTIMPL, HMODULE};
+use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, HMODULE};
 use windows::Win32::System::Com::{
     DVASPECT_CONTENT, FORMATETC, IClassFactory, IClassFactory_Impl, IDataObject, TYMED_HGLOBAL,
 };
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Ole::ReleaseStgMedium;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
-use windows::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
-    STARTUPINFOW,
-};
 use windows::Win32::UI::Shell::{
     CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DragQueryFileW, HDROP, IContextMenu,
     IContextMenu_Impl, IShellExtInit, IShellExtInit_Impl, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
@@ -43,7 +38,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MFT_SEPARATOR, MIIM_FTYPE, MIIM_ID,
-    MIIM_STRING, MIIM_SUBMENU, SW_HIDE, SW_SHOWNORMAL,
+    MIIM_STRING, MIIM_SUBMENU, SW_SHOWNORMAL,
 };
 use windows::core::{
     BOOL, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, PWSTR, Ref, implement, w,
@@ -99,7 +94,7 @@ const CMD_HASH_SHA256: u32 = 12;
 const CMD_HASH_MD5: u32 = 13;
 const CMD_COUNT: u32 = 14;
 
-static JOB_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
 
 /// `CMF_DEFAULTONLY`: Explorer asks whether the extension supplies a default
 /// verb. We don't, so don't add any menu items for this probe.
@@ -922,59 +917,14 @@ fn launch_job(spec: task::JobSpec) -> Result<(), String> {
             module_path().ok()
         ));
     };
-    let Ok(jobs_dir) = temp::ensure_jobs_dir() else {
-        return Err("cannot create jobs dir".into());
-    };
-    let job_id = format!(
-        "windows_shell_extension-{}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0),
-        JOB_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    );
-    let job_path = jobs_dir.join(format!("{job_id}.job.json"));
-    let file = task::JobFile::new(job_id, spec);
-    let json = file.to_json().map_err(|e| e.to_string())?;
-    std::fs::write(&job_path, json).map_err(|e| e.to_string())?;
-    launch_process(&executor, &job_path)
-}
-
-/// Launch `executor <jobfile>` hidden, detached from Explorer.
-fn launch_process(executor: &Path, job_path: &Path) -> Result<(), String> {
-    let app = windows::core::HSTRING::from(executor);
-    let mut cmdline: Vec<u16> = format!("\"{}\"", job_path.display())
-        .encode_utf16()
-        .collect();
-    cmdline.push(0);
-    let si = STARTUPINFOW {
-        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-        dwFlags: STARTF_USESHOWWINDOW,
-        wShowWindow: SW_HIDE.0 as u16,
-        ..Default::default()
-    };
-    let mut pi = PROCESS_INFORMATION::default();
-    unsafe {
-        CreateProcessW(
-            &app,
-            Some(PWSTR(cmdline.as_mut_ptr())),
-            None,
-            None,
-            false,
-            CREATE_UNICODE_ENVIRONMENT,
-            None,
-            PCWSTR::null(),
-            &si,
-            &mut pi,
-        )
-    }
-    .map_err(|e| format!("CreateProcessW: {e}"))?;
-    unsafe {
-        let _ = CloseHandle(pi.hThread);
-        let _ = CloseHandle(pi.hProcess);
-    }
-    Ok(())
+    // The shared launcher writes the job file atomically into the
+    // app-namespaced jobs dir and starts the detached executor; keeping one
+    // implementation prevents the two producers from drifting apart.
+    let executor_dir = executor
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "executor path has no parent directory".to_string())?;
+    task::launch::launch_job(&executor_dir, spec)
 }
 
 /// Open a path with the Bit7z file manager when present, else default association.

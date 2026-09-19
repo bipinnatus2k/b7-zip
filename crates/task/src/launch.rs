@@ -8,7 +8,7 @@
 //! compile-time stubs.
 
 use crate::job::{JobFile, JobSpec};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static JOB_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -37,10 +37,9 @@ pub fn launch_job(executor_dir: &Path, spec: JobSpec) -> Result<(), String> {
             .unwrap_or(0),
         JOB_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     );
-    let job_path = jobs_dir.join(format!("{job_id}.job.json"));
-    let file = JobFile::new(job_id, spec);
+    let file = JobFile::new(&job_id, spec);
     let json = file.to_json().map_err(|e| e.to_string())?;
-    std::fs::write(&job_path, json).map_err(|e| e.to_string())?;
+    let job_path = write_job_file(&jobs_dir, &job_id, &json)?;
 
     let app = HSTRING::from(executor.as_os_str());
     let mut cmdline: Vec<u16> = format!("\"{}\"", job_path.display())
@@ -74,6 +73,17 @@ pub fn launch_job(executor_dir: &Path, spec: JobSpec) -> Result<(), String> {
         let _ = windows::Win32::Foundation::CloseHandle(pi.hProcess);
     }
     Ok(())
+}
+
+/// Writes a job file atomically: staged under a `.tmp` name first, then
+/// renamed into place, so the executor (or the stale sweep) can never
+/// observe a half-written job. Returns the final job path.
+pub fn write_job_file(jobs_dir: &Path, job_id: &str, json: &str) -> Result<PathBuf, String> {
+    let job_path = jobs_dir.join(format!("{job_id}.job.json"));
+    let staging = jobs_dir.join(format!("{job_id}.job.json.tmp"));
+    std::fs::write(&staging, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&staging, &job_path).map_err(|e| e.to_string())?;
+    Ok(job_path)
 }
 
 #[cfg(not(windows))]

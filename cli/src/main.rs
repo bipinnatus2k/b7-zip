@@ -348,10 +348,8 @@ fn launch_job_in_executor(job: JobSpec, password: Option<String>) -> Result<(), 
             .map(|d| d.as_millis())
             .unwrap_or(0)
     );
-    let path = jobs_dir.join(format!("{id}.job.json"));
     let file = task::JobFile::new(id, job);
-    std::fs::write(&path, file.to_json().map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let path = task::launch::write_job_file(&jobs_dir, &file.id, &file.to_json().map_err(|e| e.to_string())?)?;
 
     let Some(executor) = sibling_exe("bit7z-executor.exe") else {
         return Err("bit7z-executor.exe not found next to bit7z.exe".into());

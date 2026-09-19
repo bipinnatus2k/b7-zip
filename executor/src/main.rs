@@ -69,15 +69,17 @@ impl ExecutorApp {
                 );
             }
         };
-        // The executor has read the whole job into memory; delete the file so
+        // The job has been read into memory; keep the file on disk until it
+        // parsed, so a bad job file stays available for forensics (the stale
+        // sweep removes it eventually). Valid files are deleted now so
         // completed shell/CLI jobs do not accumulate in the temp jobs dir.
-        let _ = std::fs::remove_file(&job_path);
         let job = match JobFile::from_json(&json) {
             Ok(job) => job,
             Err(error) => {
                 return Self::failed(format!("invalid job file: {error}"), window, cx);
             }
         };
+        let _ = std::fs::remove_file(&job_path);
 
         let engine: Arc<dyn ArchiveEngine> =
             match Bit7zEngine::new(bit7z_rs::locate_dll().as_deref()) {
