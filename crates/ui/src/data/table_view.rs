@@ -534,7 +534,9 @@ impl<T: 'static> TableView<T> {
     /// Move column `from` to the position `to` currently occupies. Dragged
     /// widths and the sort are keyed by column id, so nothing to remap.
     fn move_column(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if from == to {
+        // `from` is captured when a header drag starts; the host can hide or
+        // reorder columns mid-drag (column menu), so treat it as untrusted.
+        if from >= self.columns.len() || from == to {
             return;
         }
         let column = self.columns.remove(from);
