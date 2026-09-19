@@ -93,16 +93,22 @@ fn write_clsid(dll_path: &std::path::Path) -> Result<(), String> {
         }
 
         let dll_bytes = registry_sz(&dll_path.display().to_string());
-        let _ = RegSetValueExW(key, None, None, REG_SZ, Some(&dll_bytes));
+        let err = RegSetValueExW(key, None, None, REG_SZ, Some(&dll_bytes));
+        if err != ERROR_SUCCESS {
+            return Err(format!("RegSetValueExW(default = dll path): {err:?}"));
+        }
         let apartment_bytes = registry_sz("Apartment");
         let threading = HSTRING::from("ThreadingModel");
-        let _ = RegSetValueExW(
+        let err = RegSetValueExW(
             key,
             pcw(&threading),
             None,
             REG_SZ,
             Some(&apartment_bytes),
         );
+        if err != ERROR_SUCCESS {
+            return Err(format!("RegSetValueExW(ThreadingModel): {err:?}"));
+        }
         RegCloseKey(key).ok();
     }
     Ok(())
@@ -148,7 +154,14 @@ fn register_sparse_package(dll_path: &std::path::Path) -> Result<(), String> {
     let deployment = package_manager
         .AddPackageByUriAsync(&manifest_uri, &options)
         .map_err(|e| e.to_string())?;
-    deployment.get().map_err(|e| e.to_string())?;
+    let result = deployment.get().map_err(|e| e.to_string())?;
+    // `ErrorText` is empty on success and carries the real reason otherwise
+    // (e.g. "this app package requires Developer Mode"), which the bare
+    // HRESULT never told the user.
+    let error_text = result.ErrorText().map_err(|e| e.to_string())?;
+    if !error_text.is_empty() {
+        return Err(format!("package registration failed: {error_text}"));
+    }
     Ok(())
 }
 
@@ -178,7 +191,13 @@ pub fn install() -> Result<(), String> {
     let dll = find_menu_dll()
         .ok_or("b7zmenu.dll not found (build the explorer-menu-host crate first)")?;
     write_clsid(&dll)?;
-    register_sparse_package(&dll)?;
+    if let Err(err) = register_sparse_package(&dll) {
+        // No partial state: the CLSID was written for the package, so roll
+        // it back when the package could not be registered (e.g. Developer
+        // Mode off). Best effort — report the original failure either way.
+        let _ = delete_clsid();
+        return Err(err);
+    }
     notify_shell();
     println!("Explorer context menu registered (restart Explorer or reboot if the menu does not appear)");
     Ok(())
