@@ -511,7 +511,6 @@ impl ArchiveEngine for Bit7zEngine {
                         Some(progress_trampoline),
                         Some(file_trampoline_writer),
                     )
-                    .map_err(ArchiveError::Engine)
             });
             if options
                 .cancel
@@ -549,7 +548,7 @@ impl ArchiveEngine for Bit7zEngine {
                     )
                 };
                 if ret != 0 {
-                    return Err(ArchiveError::Engine("extraction failed".into()));
+                    return Err(ArchiveReader::extract_error(ret));
                 }
                 return Ok(());
             }
@@ -590,7 +589,6 @@ impl ArchiveEngine for Bit7zEngine {
                     Some(progress_trampoline),
                     Some(file_trampoline_reader),
                 )
-                .map_err(ArchiveError::Engine)
         });
         if options
             .cancel

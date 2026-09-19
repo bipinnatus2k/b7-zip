@@ -255,13 +255,25 @@ extern "C" inline int32_t bit7z_item_hardlink(void* reader_ptr, uint32_t index, 
 }
 
 // ===== Extract wrappers =====
+// Failure codes shared by the extract entry points:
+//   -1 = generic failure or cancellation
+//   -2 = wrong password (classified through bit7z's error_condition, so the
+//        Rust side can surface a retryable password prompt instead of a
+//        generic engine error)
+inline int32_t extract_failure_code( const bit7z::BitException& ex ) {
+    return ex.code() == bit7z::make_error_condition( bit7z::BitFailureSource::WrongPassword )
+               ? -2
+               : -1;
+}
+
 extern "C" inline int32_t bit7z_reader_extract_to(void* reader_ptr, const uint32_t* indices, uint32_t count, const char* dest_path) {
     try {
         auto& reader = *static_cast<bit7z::BitArchiveReader*>(reader_ptr);
         std::vector<uint32_t> idxs(indices, indices + count);
         reader.extractTo(bit7z::tstring(dest_path ? dest_path : ""), idxs);
         return 0;
-    } catch (...) { return -1; }
+    } catch ( const bit7z::BitException& ex ) { return extract_failure_code( ex ); }
+      catch (...) { return -1; }
 }
 
 extern "C" inline int32_t bit7z_reader_extract_item_to_buffer(void* reader_ptr, uint32_t index, void** out_data, int64_t* out_size) {
@@ -275,7 +287,15 @@ extern "C" inline int32_t bit7z_reader_extract_item_to_buffer(void* reader_ptr, 
         std::copy(buf.begin(), buf.end(), data);
         *out_data = data;
         return 0;
-    } catch (...) { *out_data = nullptr; *out_size = 0; return -1; }
+    } catch ( const bit7z::BitException& ex ) {
+        *out_data = nullptr;
+        *out_size = 0;
+        return extract_failure_code( ex );
+    } catch (...) {
+        *out_data = nullptr;
+        *out_size = 0;
+        return -1;
+    }
 }
 extern "C" inline void bit7z_reader_free_buffer(void* data) {
     delete[] static_cast<unsigned char*>(data);
@@ -1058,7 +1078,8 @@ inline int32_t bit7z_reader_extract_to_cb(
         reader.setTotalCallback(nullptr);
 
         return 0;
-    } catch (...) { return -1; }
+    } catch ( const bit7z::BitException& ex ) { return extract_failure_code( ex ); }
+      catch (...) { return -1; }
 }
 
 // ===== RenameCallback-based extract (per-file overwrite/skip/rename + progress) =====
@@ -1116,7 +1137,8 @@ inline int32_t bit7z_reader_extract_with_rename(
         reader.setProgressCallback(nullptr);
         reader.setTotalCallback(nullptr);
         return 0;
-    } catch (...) { return -1; }
+    } catch ( const bit7z::BitException& ex ) { return extract_failure_code( ex ); }
+      catch (...) { return -1; }
 }
 
 // C-linkage wrapper for extract_to_cb

@@ -198,6 +198,18 @@ impl ArchiveReader {
         Ok(c_str.to_string_lossy().into_owned())
     }
 
+    /// Maps an extract entry point's return code: the C++ bridge reports -2
+    /// for a classified wrong password (content-encrypted archive opened
+    /// fine, items failed to decrypt) so it can surface as a retryable
+    /// password prompt instead of a generic engine error.
+    pub(crate) fn extract_error(ret: i32) -> super::engine::ArchiveError {
+        if ret == -2 {
+            super::engine::ArchiveError::WrongPassword
+        } else {
+            super::engine::ArchiveError::Engine("extraction failed or cancelled".into())
+        }
+    }
+
     /// Extracts items with per-file overwrite/progress/file callbacks.
     /// `ctx` is passed to every callback as opaque user data.
     #[allow(clippy::too_many_arguments)]
@@ -220,8 +232,9 @@ impl ArchiveReader {
         >,
         on_progress: Option<unsafe extern "C" fn(u64, u64, *mut std::ffi::c_void) -> i32>,
         on_file: Option<unsafe extern "C" fn(*const std::ffi::c_char, u64, *mut std::ffi::c_void)>,
-    ) -> Result<(), String> {
-        let c_dest = std::ffi::CString::new(dest).map_err(|e| format!("{}", e))?;
+    ) -> Result<(), super::engine::ArchiveError> {
+        let c_dest =
+            std::ffi::CString::new(dest).map_err(|e| super::engine::ArchiveError::Engine(e.to_string()))?;
         let ret = unsafe {
             bit7z_reader_extract_to_cb_c(
                 self.raw.as_ptr(),
@@ -237,7 +250,7 @@ impl ArchiveReader {
         if ret == 0 {
             Ok(())
         } else {
-            Err("extraction failed or cancelled".into())
+            Err(Self::extract_error(ret))
         }
     }
 
@@ -261,8 +274,9 @@ impl ArchiveReader {
         >,
         on_progress: Option<unsafe extern "C" fn(u64, u64, *mut std::ffi::c_void) -> i32>,
         on_file: Option<unsafe extern "C" fn(*const std::ffi::c_char, *mut std::ffi::c_void)>,
-    ) -> Result<(), String> {
-        let c_dest = std::ffi::CString::new(dest).map_err(|e| format!("{}", e))?;
+    ) -> Result<(), super::engine::ArchiveError> {
+        let c_dest =
+            std::ffi::CString::new(dest).map_err(|e| super::engine::ArchiveError::Engine(e.to_string()))?;
         let ret = unsafe {
             bit7z_reader_extract_with_rename_c(
                 self.raw.as_ptr(),
@@ -276,7 +290,7 @@ impl ArchiveReader {
         if ret == 0 {
             Ok(())
         } else {
-            Err("extraction failed or cancelled".into())
+            Err(Self::extract_error(ret))
         }
     }
 }

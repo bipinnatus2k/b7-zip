@@ -247,6 +247,47 @@ fn password_protected_roundtrip() {
 }
 
 #[test]
+fn content_encrypted_extract_without_password_classifies_wrong_password() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("secret.txt");
+    std::fs::write(&src, "top secret").unwrap();
+    let archive = dir.path().join("secret-content.7z");
+    // Header encryption OFF: the archive opens without a password, only the
+    // content is encrypted - the common case the open-time classification
+    // cannot see.
+    let mut options = CompressOptions::default();
+    options.password = Some("hunter2".into());
+    options.encrypt_headers = false;
+    engine
+        .compress(&[src], &archive, &options)
+        .expect("compress");
+
+    assert!(!engine.is_header_encrypted(&archive).unwrap());
+
+    // Listing works without a password (headers are plaintext).
+    let entries = engine.list(&archive, None).expect("list");
+    assert_eq!(entries.len(), 1);
+
+    // Extraction must classify the failure as WrongPassword, not Engine, so
+    // the UI prompts for a password instead of reporting a generic failure.
+    let dest = dir.path().join("out");
+    let options = bit7z_rs::ExtractOptions {
+        overwrite: bit7z_rs::OverwriteMode::Overwrite,
+        ..Default::default()
+    };
+    let error = engine
+        .extract(&archive, &[entries[0].index], &dest, None, &options)
+        .expect_err("extract without password must fail");
+    assert!(matches!(error, bit7z_rs::ArchiveError::WrongPassword));
+}
+
+#[test]
 fn extract_empty_file_to_buffer() {
     let _engine_guard = engine_lock();
     let _process_guard = engine_process_lock();
