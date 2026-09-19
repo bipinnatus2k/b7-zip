@@ -502,6 +502,9 @@ fn read_password_stdin() -> Option<String> {
 }
 
 fn main() {
+    // Must be the first thing: see `redirect_pipe_std_streams_to_nul`.
+    #[cfg(target_os = "windows")]
+    redirect_pipe_std_streams_to_nul();
     let args = Args::parse();
     let password = if args.password_stdin {
         read_password_stdin()
@@ -532,4 +535,51 @@ fn main() {
         )
         .expect("failed to open executor window");
     });
+}
+
+/// Points stdout/stderr at NUL when they are pipes (same protection as the
+/// manager's `init::environment::redirect_pipe_std_streams_to_nul`).
+///
+/// This process is spawned by the shell integration with no console and by
+/// the CLI with an inherited pipe: when the parent's read end goes away,
+/// every later `eprintln!` — including Rust's own panic reporting — fails,
+/// and the failure *panics*, silently aborting the job mid-run. Writes to
+/// the NUL device always succeed; console handles are left untouched so
+/// terminal launches keep their output.
+#[cfg(target_os = "windows")]
+fn redirect_pipe_std_streams_to_nul() {
+    use windows::Win32::Foundation::GENERIC_WRITE;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, GetFileType, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_TYPE_PIPE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::Console::{
+        GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    use windows::core::w;
+
+    for handle_id in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        let Ok(handle) = (unsafe { GetStdHandle(handle_id) }) else {
+            continue;
+        };
+        if handle.is_invalid() || unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+            continue;
+        }
+        let Ok(nul) = (unsafe {
+            CreateFileW(
+                w!(r"\.\NUL"),
+                GENERIC_WRITE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                None,
+            )
+        }) else {
+            continue;
+        };
+        // Rust std re-queries `GetStdHandle` on every write, so this lands
+        // even if something already printed.
+        let _ = unsafe { SetStdHandle(handle_id, nul) };
+    }
 }
