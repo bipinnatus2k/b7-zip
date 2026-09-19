@@ -364,6 +364,11 @@ fn close_workspace_tab(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    // The Commit/Discard/Cancel confirmation is a user setting; with it off
+    // the tab closes directly and pending edits die with the work dir.
+    if !settings::global(cx).confirm_close_with_changes {
+        return false;
+    }
     let workspace = cx
         .try_global::<crate::globals::WorkspaceRegistry>()
         .and_then(|registry| registry.get(panel_id.as_u64()))
