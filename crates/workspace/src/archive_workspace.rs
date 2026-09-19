@@ -14,12 +14,13 @@ use compare::tree_vs_tree;
 use explorer::explorer::{ArchiveExplorer, ExplorerCommand, ExplorerEvent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Action as _, AnyWindowHandle, App, AppContext, ClipboardItem, Context, Div, Entity,
+    Action as _, AnyElement, AnyWindowHandle, App, AppContext, ClipboardItem, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
     PromptLevel, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
     UniformListScrollHandle, WeakEntity, Window, div, hsla, px, uniform_list,
 };
 use gpui_kit::base::dock::PanelEvent;
+use gpui_kit::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::input::{Input, InputState};
@@ -2178,26 +2179,49 @@ impl Render for ArchiveWorkspace {
                 );
         }
 
-        let breadcrumb: SharedString = match &self.session {
+        // Breadcrumb navigation: the root and every path segment jump to that
+        // level on click. Navigation happens on the explorer, whose
+        // Navigated event already repaints this workspace.
+        let breadcrumb_area: AnyElement = match &self.session {
             Some(_) => {
-                let current = self.explorer.read(cx).current_path();
-                if current.is_empty() {
-                    "/".into()
-                } else {
-                    format!("/{current}").into()
+                let current = self.explorer.read(cx).current_path().to_string();
+                let mut items = Vec::new();
+                let root_explorer = self.explorer.downgrade();
+                items.push(BreadcrumbItem::new("/").on_click(move |_, _, cx| {
+                    root_explorer.update(cx, |ex, cx| ex.navigate("", cx));
+                }));
+                let mut prefix = String::new();
+                for segment in current.split('/').filter(|s| !s.is_empty()) {
+                    prefix = if prefix.is_empty() {
+                        segment.to_string()
+                    } else {
+                        format!("{prefix}/{segment}")
+                    };
+                    let explorer = self.explorer.downgrade();
+                    let target = prefix.clone();
+                    items.push(
+                        BreadcrumbItem::new(segment.to_string()).on_click(move |_, _, cx| {
+                            explorer.update(cx, |ex, cx| ex.navigate(&target, cx));
+                        }),
+                    );
                 }
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .child(Breadcrumb::new().children(items))
+                    .into_any_element()
             }
-            None => "Open an archive to begin".into(),
-        };
-        let toolbar = toolbar.child(
-            div()
+            None => div()
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
                 .text_sm()
                 .text_color(muted)
-                .child(breadcrumb),
-        );
+                .child("Open an archive to begin")
+                .into_any_element(),
+        };
+        let toolbar = toolbar.child(breadcrumb_area);
 
         // An explicit status message (operation result / hint) is rendered
         // emphasized; the default line (entry/selection summary) stays muted.
