@@ -74,7 +74,13 @@ fn pending_reports(logs_dir: &Path) -> Vec<PathBuf> {
     let mut pending = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "json")
+        // Only files the crash server actually wrote (`crash-<session>.json`,
+        // see `CrashServer::on_minidump_created`) — not any stray JSON a
+        // future feature might keep in the logs directory.
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("crash-") && name.ends_with(".json"))
             && !path.with_extension("sent").exists()
         {
             pending.push(path);

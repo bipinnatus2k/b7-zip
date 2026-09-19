@@ -395,19 +395,30 @@ fn read_process_memory(pid: u32, address: u64, len: usize) -> Option<Vec<u8>> {
     Some(buffer)
 }
 
+/// Compresses the finished minidump in place (`*.dmp` → zstd bytes under
+/// the same name). All failures are returned, never panicked.
+fn compress_minidump(path: &Path) -> io::Result<()> {
+    let original_file = File::open(path)?;
+    let compressed_path = path.with_extension("zstd");
+    let compressed_file = File::create(&compressed_path)?;
+    zstd::stream::copy_encode(original_file, compressed_file, 0)?;
+    fs::rename(&compressed_path, path)
+}
+
 impl minidumper::ServerHandler for CrashServer {
     fn create_minidump_file(&self) -> Result<(File, PathBuf), io::Error> {
-        let dump_path = self
-            .logs_dir
-            .join(
-                &self
-                    .initialization_params
-                    .lock()
-                    .as_ref()
-                    .expect("Missing initialization data")
-                    .session_id,
-            )
-            .with_extension("dmp");
+        let session_id = match self.initialization_params.lock().as_ref() {
+            Some(init) => init.session_id.clone(),
+            None => {
+                // Crash-server callbacks must not panic: without init data
+                // there is nothing to name the dump after anyway.
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing crash handler initialization data",
+                ));
+            }
+        };
+        let dump_path = self.logs_dir.join(format!("crash-{session_id}.dmp"));
         let file = File::create(&dump_path)?;
         Ok((file, dump_path))
     }
@@ -419,12 +430,13 @@ impl minidumper::ServerHandler for CrashServer {
                 file.flush().ok();
                 // TODO: clean this up once https://github.com/EmbarkStudios/crash-handling/issues/101 is addressed
                 drop(file);
-                let original_file = File::open(&path).unwrap();
-                let compressed_path = path.with_extension("zstd");
-                let compressed_file = File::create(&compressed_path).unwrap();
-                zstd::stream::copy_encode(original_file, compressed_file, 0).ok();
-                fs::rename(&compressed_path, path).unwrap();
-                None
+                // The crash-server thread must never panic on its way out,
+                // or the report is lost for good. A compression failure
+                // still leaves the uncompressed dump on disk and is noted.
+                match compress_minidump(&path) {
+                    Ok(()) => None,
+                    Err(err) => Some(format!("minidump compression failed: {err:?}")),
+                }
             }
             Err(e) => Some(format!("{e:?}")),
         };
@@ -449,12 +461,15 @@ impl minidumper::ServerHandler for CrashServer {
         #[cfg(not(target_os = "linux"))]
         let abort_message = None;
 
+        let init = match self.initialization_params.lock().clone() {
+            Some(init) => init,
+            None => {
+                log::error!("crash report dropped: initialization data missing");
+                return LoopAction::Exit;
+            }
+        };
         let crash_info = CrashInfo {
-            init: self
-                .initialization_params
-                .lock()
-                .clone()
-                .expect("not initialized"),
+            init,
             panic: self.panic_info.lock().clone(),
             minidump_error,
             abort_message,
@@ -465,17 +480,23 @@ impl minidumper::ServerHandler for CrashServer {
 
         let crash_data_path = self
             .logs_dir
-            .join(&crash_info.init.session_id)
-            .with_extension("json");
-
-        fs::write(crash_data_path, serde_json::to_vec(&crash_info).unwrap()).ok();
+            .join(format!("crash-{}.json", crash_info.init.session_id));
+        match serde_json::to_vec(&crash_info) {
+            Ok(bytes) => {
+                fs::write(crash_data_path, bytes).ok();
+            }
+            Err(err) => log::error!("crash report serialization failed: {err}"),
+        }
 
         LoopAction::Exit
     }
 
     fn on_message(&self, _: u32, buffer: Vec<u8>) {
-        let message: CrashServerMessage =
-            serde_json::from_slice(&buffer).expect("invalid init data");
+        // Garbage on the IPC channel must not take down the crash server.
+        let Ok(message) = serde_json::from_slice::<CrashServerMessage>(&buffer) else {
+            log::warn!("crash server received an invalid message; ignored");
+            return;
+        };
         match message {
             CrashServerMessage::Init(init_data) => {
                 self.initialization_params.lock().replace(init_data);
