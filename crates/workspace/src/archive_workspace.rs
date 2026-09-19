@@ -22,10 +22,13 @@ use gpui::{
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon, IconName, Selectable as _, Sizable, WindowExt,
+    ActiveTheme, Disableable as _, Icon, IconName, Selectable as _, Sizable, WindowExt, h_flex,
+    v_flex,
 };
 use session::{ArchiveSession, ChangeEntry, next_archive_id};
 use std::path::PathBuf;
@@ -1535,31 +1538,165 @@ impl ArchiveWorkspace {
             }
         }
 
-        // The folder dialog must run on the async API: the synchronous one
-        // re-enters the message loop while we hold the App borrow, and any
-        // timer task ticked inside it crashes on the held RefCell.
+        // The options dialog below must be opened from the live window; its
+        // async Browse helper follows the same rule as every other native
+        // dialog here — the synchronous rfd API re-enters the message loop
+        // while we hold the App borrow and crashes on the first timer tick.
+        self.open_extract_dialog(archive_path, indices, password, window, cx);
+    }
+
+    /// Opens the extraction options dialog (destination folder, overwrite
+    /// policy, optional password, selection vs. entire archive) and starts
+    /// the job on OK.
+    fn open_extract_dialog(
+        &mut self,
+        archive_path: PathBuf,
+        indices: Vec<u32>,
+        password: Option<password::Password>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let default_destination = archive_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .to_string_lossy()
+            .into_owned();
+        let window_handle = window.window_handle();
         let weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            let Some(picked) = rfd::AsyncFileDialog::new()
-                .set_title("Extract to…")
-                .pick_folder()
-                .await
-            else {
-                return; // dialog dismissed
-            };
-            let target = picked.path().to_path_buf();
-            let _ = weak.update(cx, |this, cx| {
-                let spec = JobSpec::Extract {
-                    archive: archive_path.clone(),
-                    items: indices.clone(),
-                    target,
-                    overwrite: OverwriteSpec::Ask,
-                    password_hint: password.is_some(),
-                };
-                this.run_job(spec, password.clone(), cx);
+        let state = cx.new(|cx| {
+            let destination = cx.new(|cx| {
+                let mut input = InputState::new(window, cx).placeholder("Destination folder");
+                input.set_value(default_destination, window, cx);
+                input
             });
-        })
-        .detach();
+            let password_input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Password (optional)")
+                    .masked(true)
+            });
+            ExtractDialogState {
+                destination,
+                password: password_input,
+                overwrite: OverwriteSpec::Ask,
+                entire_archive: false,
+            }
+        });
+
+        window.open_dialog(cx, move |dialog, _window, _cx| {
+            let dialog_state = state.clone();
+            dialog
+                .title("Extract")
+                .w(px(440.0))
+                .content(move |content, _window, cx| {
+                    let muted = cx.theme().muted_foreground;
+                    let state = dialog_state.read(cx);
+                    let overwrite = state.overwrite;
+                    let entire_archive = state.entire_archive;
+                    let state_entity = dialog_state.clone();
+
+                    let mut content = content
+                        .child(field_label("Destination folder", muted))
+                        .child(
+                            h_flex().gap_2().child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(Input::new(&state.destination)),
+                            ),
+                        )
+                        .child(
+                            Button::new("browse-destination")
+                                .label("Browse…")
+                                .ghost()
+                                .xsmall()
+                                .on_click({
+                                    let state_entity = state_entity.clone();
+                                    move |_, window, cx| {
+                                        browse_for_destination(
+                                            state_entity.clone(),
+                                            window.window_handle(),
+                                            cx,
+                                        )
+                                    }
+                                }),
+                        )
+                        .child(field_label("Overwrite policy", muted))
+                        .child(v_flex().gap_1().children(
+                            ExtractDialogState::OVERWRITE_OPTIONS
+                                .iter()
+                                .enumerate()
+                                .map(|(ix, (spec, label))| {
+                                    let state_entity = state_entity.clone();
+                                    Radio::new(("overwrite-policy", ix))
+                                        .label(*label)
+                                        .checked(overwrite == *spec)
+                                        .on_click(move |_, _, cx| {
+                                            state_entity.update(cx, |state, _| {
+                                                state.overwrite = *spec;
+                                            });
+                                        })
+                                }),
+                        ))
+                        .child(field_label("Password", muted))
+                        .child(div().w(px(240.0)).child(Input::new(&state.password)))
+                        .child(
+                            Checkbox::new("entire-archive")
+                                .label("Extract the entire archive")
+                                .checked(entire_archive)
+                                .on_click({
+                                    let state_entity = state_entity.clone();
+                                    move |checked, _, cx| {
+                                        state_entity.update(cx, |state, _| {
+                                            state.entire_archive = *checked;
+                                        });
+                                    }
+                                }),
+                        );
+                    if entire_archive {
+                        content = content.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child("Every entry will be extracted."),
+                        );
+                    }
+                    content
+                })
+                .on_ok({
+                    let state = state.clone();
+                    let archive_path = archive_path.clone();
+                    let indices = indices.clone();
+                    let password = password.clone();
+                    let weak = weak.clone();
+                    move |_, _, cx| {
+                        let (destination, password_text, overwrite, entire_archive) = {
+                            let state = state.read(cx);
+                            (
+                                state.destination.read(cx).value().to_string(),
+                                state.password.read(cx).value().to_string(),
+                                state.overwrite,
+                                state.entire_archive,
+                            )
+                        };
+                        let destination = destination.trim().to_string();
+                        if destination.is_empty() {
+                            return false; // keep the dialog open
+                        }
+                        let effective_password = (!password_text.is_empty())
+                            .then(|| password::Password::new(password_text))
+                            .or_else(|| password.clone());
+                        let spec = JobSpec::Extract {
+                            archive: archive_path.clone(),
+                            items: if entire_archive { Vec::new() } else { indices.clone() },
+                            target: PathBuf::from(destination),
+                            overwrite,
+                            password_hint: effective_password.is_some(),
+                        };
+                        weak.update(cx, |this, cx| this.run_job(spec, effective_password, cx))
+                            .is_ok()
+                    }
+                })
+        });
     }
 
     fn test_archive(&mut self, cx: &mut Context<Self>) {
@@ -2468,6 +2605,63 @@ fn open_with_association(path: &std::path::Path) {
 #[cfg(not(target_os = "windows"))]
 fn open_with_association(path: &std::path::Path) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+/// Live inputs of the extraction dialog, in an entity so the per-frame
+/// content builder and the OK handler share the same state.
+struct ExtractDialogState {
+    destination: Entity<InputState>,
+    password: Entity<InputState>,
+    overwrite: OverwriteSpec,
+    entire_archive: bool,
+}
+
+impl ExtractDialogState {
+    /// The overwrite-policy radio options, in display order.
+    const OVERWRITE_OPTIONS: [(OverwriteSpec, &'static str); 4] = [
+        (OverwriteSpec::Ask, "Ask before overwrite"),
+        (OverwriteSpec::Overwrite, "Overwrite existing files"),
+        (OverwriteSpec::Skip, "Skip existing files"),
+        (OverwriteSpec::AutoRename, "Auto-rename extracted files"),
+    ];
+}
+
+/// A small muted caption above a dialog field.
+fn field_label(text: &'static str, color: gpui::Hsla) -> Div {
+    div()
+        .pt_2()
+        .pb_1()
+        .text_xs()
+        .text_color(color)
+        .child(text)
+}
+
+/// Folder picker for the extraction dialog's destination field. Runs on the
+/// async rfd API: the synchronous one re-enters the message loop under an
+/// App borrow and crashes on the first timer tick.
+fn browse_for_destination(
+    state: Entity<ExtractDialogState>,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx| {
+        let Some(picked) = rfd::AsyncFileDialog::new()
+            .set_title("Extract to…")
+            .pick_folder()
+            .await
+        else {
+            return; // dialog dismissed
+        };
+        let path = picked.path().to_string_lossy().into_owned();
+        let _ = window.update(cx, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state
+                    .destination
+                    .update(cx, |input, cx| input.set_value(path, window, cx));
+            });
+        });
+    })
+    .detach();
 }
 
 /// One-line, user-visible outcome of a background job. Kept in the status
