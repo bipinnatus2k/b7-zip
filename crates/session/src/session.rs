@@ -384,23 +384,49 @@ impl ArchiveSession {
         }
         match state {
             DirtyState::Added | DirtyState::Renamed => {
-                // Remove the file under its pre-revert working path, then
-                // (for renames) bring the base content back.
+                // Remove the working copy under its pre-revert path. The
+                // entry may be a directory (a renamed folder, an added
+                // folder): the whole copy is disposable — discard restores
+                // base — so a directory goes through `remove_dir_all`;
+                // `remove_file` would fail on it and the next watcher rescan
+                // would resurrect the stale paths as local additions.
                 if let Some(path) = working_path {
-                    let fs_path = self.work_dir.join(temp::sanitize_relative(Path::new(&path)));
-                    let _ = std::fs::remove_file(&fs_path);
-                }
-                if state == DirtyState::Renamed
-                    && let Some(index) = index
-                {
-                    let _ = self.extract_to_workdir(index);
+                    let fs_path = self
+                        .work_dir
+                        .join(temp::sanitize_relative(Path::new(&path)));
+                    let removed = if fs_path.is_dir() {
+                        std::fs::remove_dir_all(&fs_path)
+                    } else {
+                        std::fs::remove_file(&fs_path)
+                    };
+                    if removed.is_ok() {
+                        // Drop the subtree from the fs mirror right away —
+                        // directly on the fs tree, not through `apply_event`,
+                        // whose overlay side must not run here (the overlay
+                        // was already reverted). A later sync_from would
+                        // otherwise resurrect the removed paths as phantom
+                        // additions until the watcher's own Remove events
+                        // drain.
+                        let _ = self.fs_tree.apply_event(&FsEvent {
+                            kind: fs_watcher::FsEventKind::Remove,
+                            path: fs_path,
+                        });
+                    }
                 }
             }
-            DirtyState::Modified | DirtyState::Deleted => {
-                if let Some(index) = index {
-                    let _ = self.extract_to_workdir(index);
-                }
-            }
+            DirtyState::Modified | DirtyState::Deleted => {}
+        }
+        // Restore the base content of anything that has an archive entry:
+        // the reverted node itself plus, for a folder, every descendant
+        // file — extracting a folder index only creates the empty directory
+        // (bit7z extracts each listed index without recursing).
+        if let Some(index) = index {
+            let _ = self.extract_to_workdir(index);
+        }
+        let mut file_indices = Vec::new();
+        collect_base_file_indices(self.overlay.base(), id, &mut file_indices);
+        for file_index in file_indices {
+            let _ = self.extract_to_workdir(file_index);
         }
         Ok(())
     }
@@ -475,6 +501,26 @@ impl Drop for ArchiveSession {
         // Stop watching before deleting the watched directory.
         self.watcher.take();
         let _ = std::fs::remove_dir_all(&self.work_dir);
+    }
+}
+
+/// Collects the archive indices of every file under `id` in `tree` (the
+/// node itself excluded). Used by `discard_change` to restore a reverted
+/// folder's contents: extracting a folder's own index only recreates the
+/// empty directory.
+fn collect_base_file_indices(tree: &vfs::Tree, id: NodeId, out: &mut Vec<u32>) {
+    let Some(children) = tree.children(id) else {
+        return;
+    };
+    for child in children.iter().copied().collect::<Vec<_>>() {
+        let Some(node) = tree.node(child) else {
+            continue;
+        };
+        if node.is_directory {
+            collect_base_file_indices(tree, child, out);
+        } else if let Some(index) = node.archive_index() {
+            out.push(index);
+        }
     }
 }
 

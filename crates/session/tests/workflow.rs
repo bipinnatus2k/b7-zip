@@ -286,3 +286,83 @@ fn session_store_roundtrip() {
     store.remove(501).expect("remove");
     assert!(!store.contains(501));
 }
+
+#[test]
+fn discarding_a_renamed_directory_removes_the_renamed_copy() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    temp::register_temp_root(dir.path().join("temp6")).unwrap();
+
+    // An archive that carries a folder entry: mydir/inner.txt.
+    let folder = dir.path().join("mydir");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("inner.txt"), "inside the folder\n").unwrap();
+    let archive = dir.path().join("folders.7z");
+    engine
+        .compress(&[folder], &archive, &CompressOptions::default())
+        .expect("compress folder");
+    let mut session = ArchiveSession::open(401, engine.clone(), &archive, None).expect("open");
+
+    let dir_index = session
+        .overlay()
+        .base()
+        .nodes()
+        .values()
+        .find(|n| n.is_directory && n.name == "mydir")
+        .and_then(|n| n.archive_index())
+        .expect("the archive stores the folder entry");
+
+    // Materialize the folder in the work dir (the folder entry itself is
+    // an empty directory; the file comes out lazily, per entry), then
+    // rename it on disk the way an external file manager would.
+    session
+        .extract_to_workdir(dir_index)
+        .expect("extract folder");
+    let inner_index = session
+        .overlay()
+        .base()
+        .nodes()
+        .values()
+        .find(|n| n.name == "inner.txt")
+        .and_then(|n| n.archive_index())
+        .expect("inner.txt entry");
+    session
+        .extract_to_workdir(inner_index)
+        .expect("extract inner");
+    assert!(session.work_dir().join("mydir/inner.txt").exists());
+    std::fs::rename(
+        session.work_dir().join("mydir"),
+        session.work_dir().join("moved"),
+    )
+    .unwrap();
+    session.apply_event(&FsEvent {
+        kind: FsEventKind::Rename {
+            from: session.work_dir().join("mydir"),
+        },
+        path: session.work_dir().join("moved"),
+    });
+
+    let rows = session.changes();
+    assert_eq!(rows.len(), 1, "rows: {rows:?}");
+    assert_eq!(rows[0].path, "moved");
+    assert_eq!(rows[0].state, vfs::DirtyState::Renamed);
+
+    // Discarding must remove the renamed copy (a directory — remove_file
+    // would fail on it and the next rescan would resurrect it as additions)
+    // and restore the base content under the original name.
+    session.discard_change(rows[0].id).expect("discard rename");
+    assert!(
+        !session.work_dir().join("moved").exists(),
+        "renamed copy removed from the work dir"
+    );
+    assert_eq!(
+        std::fs::read_to_string(session.work_dir().join("mydir/inner.txt")).unwrap(),
+        "inside the folder\n"
+    );
+    assert!(!session.has_changes());
+}
