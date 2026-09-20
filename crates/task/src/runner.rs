@@ -334,6 +334,12 @@ fn run_job_with_pause(
             encrypt_headers,
             ..
         } => {
+            // Same self-overwrite guard as `Compress`: the writer truncates
+            // the target before reading the inputs. Export targets are free
+            // text, so nothing upstream can promise the two never meet.
+            let input_paths: Vec<std::path::PathBuf> =
+                items.iter().map(|item| item.fs_path.clone()).collect();
+            ensure_compress_target_not_input(&input_paths, target)?;
             let progress = {
                 let tx = tx.clone();
                 Arc::new(move |processed: u64, total: u64| {
