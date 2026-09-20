@@ -2763,10 +2763,17 @@ impl ArchiveWorkspace {
     /// choice. OK builds the manifest and runs the CompressItems job.
     fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
+        // An absolute default: a bare "workspace.7z" would resolve against
+        // the process CWD, which for a GUI launch is out of our control.
+        let default_target = paths::home_dir()
+            .join("workspace.7z")
+            .to_string_lossy()
+            .into_owned();
         let state = cx.new(|cx| {
             let target = cx.new(|cx| {
-                let mut input = InputState::new(window, cx).placeholder("Archive path (.7z / .zip)");
-                input.set_value("workspace.7z", window, cx);
+                let mut input =
+                    InputState::new(window, cx).placeholder("Archive path (.7z / .zip)");
+                input.set_value(default_target, window, cx);
                 input
             });
             let password = cx.new(|cx| {
@@ -2831,7 +2838,7 @@ impl ArchiveWorkspace {
                 .on_ok({
                     let state = state.clone();
                     let weak = weak.clone();
-                    move |_, _, cx| {
+                    move |_, window, cx| {
                         let (target, password_text, format, keep_symlinks) = {
                             let state = state.read(cx);
                             (
@@ -2844,6 +2851,35 @@ impl ArchiveWorkspace {
                         let target = target.trim().to_string();
                         if target.is_empty() {
                             return false; // keep the dialog open
+                        }
+                        if PathBuf::from(&target).exists() {
+                            // The writer truncates the target before reading
+                            // the inputs, so overwriting an existing file
+                            // silently would destroy it. Confirm first; the
+                            // dialog stays open until the prompt is answered.
+                            let answer = window.prompt(
+                                PromptLevel::Warning,
+                                &format!("{target} already exists.\nOverwrite it?"),
+                                None,
+                                &["Overwrite", "Cancel"],
+                                cx,
+                            );
+                            let weak = weak.clone();
+                            let window_handle = window.window_handle();
+                            cx.spawn(async move |cx| {
+                                if answer.await != Ok(0) {
+                                    return; // keep the file, keep the dialog
+                                }
+                                let _ = window_handle.update(cx, |_, window, cx| {
+                                    window.close_dialog(cx);
+                                });
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.keep_symlinks = keep_symlinks;
+                                    this.export_to(target, format, password_text, cx);
+                                });
+                            })
+                            .detach();
+                            return false; // keep the dialog open for now
                         }
                         weak.update(cx, |this, cx| {
                             this.keep_symlinks = keep_symlinks;

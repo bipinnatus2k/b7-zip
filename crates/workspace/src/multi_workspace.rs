@@ -390,41 +390,82 @@ impl MultiWorkspace {
                                 if source.is_empty() || target.is_empty() {
                                     return false; // keep the dialog open
                                 }
-                                let password = (!password_text.is_empty())
-                                    .then(|| password::Password::new(password_text));
-                                let spec = task::JobSpec::Compress {
-                                    inputs: vec![PathBuf::from(&source)],
-                                    target: PathBuf::from(&target),
-                                    format,
-                                    level: task::LevelSpec::default(),
-                                    solid: None,
-                                    volume: None,
-                                    threads: None,
-                                    encrypt_headers,
-                                    password_hint: password.is_some(),
+                                // Starts the compress job as a center progress
+                                // panel. A separate closure so the confirmed-
+                                // overwrite path can call it from the async
+                                // prompt callback too.
+                                let start_job = {
+                                    let source = source.clone();
+                                    let target = target.clone();
+                                    move |window: &mut Window, cx: &mut App| -> bool {
+                                        let password = (!password_text.is_empty())
+                                            .then(|| password::Password::new(password_text));
+                                        let spec = task::JobSpec::Compress {
+                                            inputs: vec![PathBuf::from(&source)],
+                                            target: PathBuf::from(&target),
+                                            format,
+                                            level: task::LevelSpec::default(),
+                                            solid: None,
+                                            volume: None,
+                                            threads: None,
+                                            encrypt_headers,
+                                            password_hint: password.is_some(),
+                                        };
+                                        let Some(engine) = globals::engine(cx) else {
+                                            return true;
+                                        };
+                                        let cancel =
+                                            Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                        let pause =
+                                            Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                        let rx = task::TaskRunner::new(engine).run_with_controls(
+                                            spec,
+                                            password.as_ref(),
+                                            cancel.clone(),
+                                            pause.clone(),
+                                        );
+                                        let panel = cx.new(|cx| {
+                                            crate::progress_panel::ProgressPanel::new(
+                                                format!("Compressing to {target}"),
+                                                rx,
+                                                cancel,
+                                                pause,
+                                                cx,
+                                            )
+                                        });
+                                        globals::open_center_panel(cx, panel, window);
+                                        true
+                                    }
                                 };
-                                let Some(engine) = globals::engine(cx) else {
-                                    return true;
-                                };
-                                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                                let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                                let rx = task::TaskRunner::new(engine).run_with_controls(
-                                    spec,
-                                    password.as_ref(),
-                                    cancel.clone(),
-                                    pause.clone(),
-                                );
-                                let panel = cx.new(|cx| {
-                                    crate::progress_panel::ProgressPanel::new(
-                                        format!("Compressing to {target}"),
-                                        rx,
-                                        cancel,
-                                        pause,
+                                if PathBuf::from(&target).exists() {
+                                    // The compress job truncates the target
+                                    // before reading the source folder, so
+                                    // overwriting an existing file silently
+                                    // would destroy it. Confirm first; the
+                                    // dialog stays open until the prompt is
+                                    // answered.
+                                    let answer = window.prompt(
+                                        PromptLevel::Warning,
+                                        &format!("{target} already exists.\nOverwrite it?"),
+                                        None,
+                                        &["Overwrite", "Cancel"],
                                         cx,
-                                    )
-                                });
-                                globals::open_center_panel(cx, panel, window);
-                                true
+                                    );
+                                    let job_for_prompt = start_job.clone();
+                                    let window_handle = window.window_handle();
+                                    cx.spawn(async move |cx| {
+                                        if answer.await != Ok(0) {
+                                            return; // keep the file, keep the dialog
+                                        }
+                                        let _ = window_handle.update(cx, |_, window, cx| {
+                                            window.close_dialog(cx);
+                                            job_for_prompt(window, cx);
+                                        });
+                                    })
+                                    .detach();
+                                    return false; // keep the dialog open for now
+                                }
+                                start_job(window, cx)
                             }
                         })
                 });
