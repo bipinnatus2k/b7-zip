@@ -85,6 +85,11 @@ pub struct ArchiveWorkspace {
     status: Option<SharedString>,
     /// A failed open: the tab stays closable and shows a retry button.
     failed: bool,
+    /// Whether the bound session is file-backed (vs. a blank workspace-mode
+    /// document). Fixed at bind time, so the render path reads this cached
+    /// flag instead of blocking on the session mutex — a running commit
+    /// holds that mutex for its whole duration.
+    has_archive: bool,
     /// Whether exporting the workspace keeps symbolic links as-is (the
     /// workspace-mode document records the choice; export filters reparse
     /// points when it is off).
@@ -214,6 +219,7 @@ impl ArchiveWorkspace {
             dirty: false,
             status: None,
             failed: false,
+            has_archive: false,
             keep_symlinks: true,
             needs_password: false,
             password_entry: None,
@@ -254,6 +260,7 @@ impl ArchiveWorkspace {
                 dirty: false,
                 status: None,
                 failed: false,
+                has_archive: false,
                 keep_symlinks: true,
                 needs_password: false,
                 password_entry: None,
@@ -359,6 +366,7 @@ impl ArchiveWorkspace {
         cx: &mut Context<Self>,
     ) {
         self.status = None;
+        self.has_archive = false;
         self.session = Some(session.clone());
         self.refresh_dirty(cx);
         self.explorer
@@ -396,7 +404,8 @@ impl ArchiveWorkspace {
                 dirty: false,
                 status: Some("Opening…".into()),
                 failed: false,
-            keep_symlinks: true,
+                has_archive: true,
+                keep_symlinks: true,
                 needs_password: false,
                 password_entry: None,
                 pending_open: None,
@@ -599,6 +608,7 @@ impl ArchiveWorkspace {
                 .unwrap_or_else(|| "Archive".into())
                 .into();
             self.tree_fingerprint = overlay_fingerprint(&bound);
+            self.has_archive = bound.has_archive();
         }
         self.status = None;
         self.session = Some(session.clone());
@@ -2268,6 +2278,9 @@ impl ArchiveWorkspace {
         let border = cx.theme().border;
         let changes = self.snapshot_changes();
         let changes_count = changes.len();
+        // Cached at bind time (see the `has_archive` field): reading it off
+        // the session mutex here would block every frame while a commit runs.
+        let has_archive = self.has_archive;
 
         let mut toolbar = div()
             .flex()
@@ -2279,10 +2292,6 @@ impl ArchiveWorkspace {
             .flex_shrink_0()
             .border_b_1()
             .border_color(border);
-        let has_archive = self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.lock().expect("session lock poisoned").has_archive());
         if self.session.is_some() && has_archive {
             toolbar = toolbar
                 .child(
@@ -2639,12 +2648,7 @@ impl Render for ArchiveWorkspace {
         } else {
             let table = div().flex_1().min_h_0().child(self.explorer.clone());
             if self.dirty || self.changes_open {
-                let has_archive = self
-                    .session
-                    .as_ref()
-                    .is_some_and(|session| {
-                        session.lock().expect("session lock poisoned").has_archive()
-                    });
+                let has_archive = self.has_archive;
                 let strip = self.render_changes_strip(&changes, has_archive, cx);
                 div()
                     .flex_1()

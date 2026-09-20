@@ -115,10 +115,19 @@ impl PreviewPanel {
             self.reset(PreviewState::Idle, cx);
             return;
         };
-        let key: PreviewKey = {
-            let session = session.lock().expect("session lock poisoned");
-            (session.archive_path().to_string_lossy().into_owned(), index)
+        // Snapshot the request parameters under `try_lock`: a running commit
+        // holds the session mutex for its whole duration, and blocking on it
+        // here would freeze the UI thread — skip and retry on the next poll
+        // tick instead.
+        let Some((archive_path, password)) = session.try_lock().ok().map(|session| {
+            (
+                session.archive_path().to_path_buf(),
+                session.password().cloned(),
+            )
+        }) else {
+            return;
         };
+        let key: PreviewKey = (archive_path.to_string_lossy().into_owned(), index);
 
         if let Some(content) = self.cache.get(&key) {
             let content = content.clone();
@@ -129,20 +138,10 @@ impl PreviewPanel {
             return; // already loading this entry
         }
 
-        // Kick off a background load. The session lock is only held to
-        // snapshot the request parameters.
-        let (engine, password) = {
-            let session = session.lock().expect("session lock poisoned");
-            (
-                globals::engine(cx),
-                session.password().cloned(),
-            )
-        };
-        let Some(engine) = engine else {
+        let Some(engine) = globals::engine(cx) else {
             self.reset(PreviewState::Unsupported("Engine unavailable".into()), cx);
             return;
         };
-        let archive_path = Path::new(&key.0).to_path_buf();
 
         self.load_gen += 1;
         let generation = self.load_gen;
@@ -151,8 +150,14 @@ impl PreviewPanel {
         cx.notify();
 
         let name = row.name.clone();
+        // Extraction *and* classification run on the background executor:
+        // decoding a multi-megabyte image on the main thread would stall the
+        // very frame that shows the loading spinner.
         let load = cx.background_spawn(async move {
-            engine.extract_to_buffer(&archive_path, index, password.as_ref())
+            match engine.extract_to_buffer(&archive_path, index, password.as_ref()) {
+                Ok(bytes) => classify(&name, &bytes).map(|content| (bytes, content)),
+                Err(err) => Err(format!("Extract failed: {err}")),
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = load.await;
@@ -164,17 +169,11 @@ impl PreviewPanel {
                 }
                 this.loading_key = None;
                 match result {
-                    Ok(bytes) => match classify(&name, &bytes) {
-                        Ok(content) => {
-                            this.cache_insert(key, content.clone());
-                            this.state = PreviewState::Ready(content);
-                        }
-                        Err(reason) => this.state = PreviewState::Unsupported(reason.into()),
-                    },
-                    Err(err) => {
-                        this.state =
-                            PreviewState::Unsupported(format!("Extract failed: {err}").into())
+                    Ok((_bytes, content)) => {
+                        this.cache_insert(key, content.clone());
+                        this.state = PreviewState::Ready(content);
                     }
+                    Err(reason) => this.state = PreviewState::Unsupported(reason.into()),
                 }
                 cx.notify();
             })
