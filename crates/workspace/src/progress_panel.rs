@@ -339,7 +339,8 @@ impl ProgressPanel {
         }
         let next = !self.pause.load(Ordering::Relaxed);
         self.pause.store(next, Ordering::Relaxed);
-        self.paused = next;        cx.notify();
+        self.paused = next;
+        cx.notify();
     }
 
     fn cancel_job(&mut self, cx: &mut Context<Self>) {
