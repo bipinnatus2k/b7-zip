@@ -7,7 +7,7 @@
 
 pub mod multi_workspace;
 pub mod constants;
-pub mod archive_workspace;
+pub mod document;
 pub mod progress_panel;
 pub mod globals;
 mod providers;

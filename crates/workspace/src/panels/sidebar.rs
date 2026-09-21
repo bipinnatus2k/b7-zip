@@ -11,9 +11,9 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{tree as tree_view, TreeEntry, TreeEvent, TreeItem, TreeState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 
-use crate::archive_workspace::{DirChildren, FilesTree, TreeRow};
+use crate::document::{DirChildren, FilesTree, TreeRow};
+use crate::components::panel_title;
 use crate::globals;
-use crate::panels::panel_title;
 
 /// Poll cadence for mirroring the active archive's tree snapshot.
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);

@@ -20,9 +20,8 @@ use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, IconName, Sizable};
-
+use crate::components::panel_title;
 use crate::globals;
-use crate::panels::panel_title;
 
 /// Poll cadence for mirroring the active archive's selection.
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
@@ -278,9 +277,8 @@ impl Focusable for PreviewPanel {
 
 impl Render for PreviewPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
         match &self.state {
-            PreviewState::Idle => placeholder("Select a file to preview", muted),
+            PreviewState::Idle => placeholder("Select a file to preview", cx.theme().muted_foreground),
             PreviewState::Loading => div()
                 .id("preview-loading")
                 .size_full()
@@ -289,10 +287,10 @@ impl Render for PreviewPanel {
                 .justify_center()
                 .gap_2()
                 .text_xs()
-                .text_color(muted)
+                .text_color(cx.theme().muted_foreground)
                 .child(Spinner::new().xsmall())
                 .child("Loading preview…"),
-            PreviewState::Unsupported(reason) => placeholder(reason, muted),
+            PreviewState::Unsupported(reason) => placeholder(reason, cx.theme().muted_foreground),
             PreviewState::Ready(content) => match content {
                 PreviewContent::Image(image) => div()
                     .id("preview-image")

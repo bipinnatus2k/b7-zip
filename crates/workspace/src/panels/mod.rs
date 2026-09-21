@@ -1,15 +1,17 @@
-use gpui::{div, AnyElement, Styled, ParentElement, IntoElement, App, AppContext, SharedString};
+use crate::document::ArchiveWorkspace;
+pub(crate) use crate::panels::preview::PreviewPanel;
+pub(crate) use crate::panels::sidebar::{CommentPanel, FilesPanel};
+use gpui::{AnyElement, App, AppContext, IntoElement, ParentElement, SharedString, Styled, div};
 use gpui_kit::component::dock::{panel_handle, register_panel};
 use gpui_kit::component::{Icon, IconName, Sizable};
 use std::sync::Arc;
-use crate::archive_workspace::ArchiveWorkspace;
-use crate::diff_panel::{self, DiffPanel};
-use crate::settings_panel::SettingsPanel;
-pub(crate) use crate::panels::preview::PreviewPanel;
-pub(crate) use crate::panels::sidebar::{CommentPanel, FilesPanel};
+use crate::panels::diff_panel::DiffPanel;
 
 pub mod preview;
 pub mod sidebar;
+pub mod devtools_panel;
+pub mod diff_panel;
+pub mod settings_panel;
 
 /// The canonical panel-name sets. `zone_of` in `multi_workspace` reads these
 /// so the layout-zone policy and the [`register_panels`] factories cannot
@@ -63,10 +65,10 @@ pub(crate) fn register_panels(cx: &mut App) {
     // panel fall back to the registry miss path instead of showing dev UI.
     #[cfg(debug_assertions)]
     register_panel(cx, "devtools", |_, _, cx| {
-        panel_handle(cx.new(|cx| crate::devtools_panel::DevToolsPanel::new(cx)))
+        panel_handle(cx.new(|cx| devtools_panel::DevToolsPanel::new(cx)))
     });
     register_panel(cx, "settings", |_, window, cx| {
-        panel_handle(cx.new(|cx| crate::settings_panel::SettingsPanel::new(window, cx)))
+        panel_handle(cx.new(|cx| settings_panel::SettingsPanel::new(window, cx)))
     });
     register_panel(cx, "FilesPanel", |_, _, cx| {
         panel_handle(FilesPanel::new(cx))
@@ -81,13 +83,4 @@ pub(crate) fn register_panels(cx: &mut App) {
     });
 }
 
-/// The element drawn inside a tab: an icon plus a label.
-fn panel_title(icon: IconName, label: SharedString) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .child(Icon::new(icon).xsmall())
-        .child(label)
-        .into_any_element()
-}
+

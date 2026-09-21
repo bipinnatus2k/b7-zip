@@ -7,8 +7,7 @@ use session::SessionStore;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::archive_workspace::ArchiveWorkspace;
-use crate::diff_panel::DiffPanel;
+use crate::document::ArchiveWorkspace;
 
 /// The process-wide archive engine, `None` when the 7-Zip runtime failed to
 /// load. All engine access is serialized behind one Mutex per the bit7z

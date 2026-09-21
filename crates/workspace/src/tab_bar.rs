@@ -112,34 +112,6 @@ impl TabGroupRenderer for TabBarGroupRenderer {
         self.default.content_frame(group, window, cx)
     }
 
-    fn render_active_panel(
-        &self,
-        panel: AnyView,
-        group: &TabGroupContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        self.default.render_active_panel(panel, group, window, cx)
-    }
-
-    fn render_drop_indicator(
-        &self,
-        indicator: DropIndicator,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        self.default.render_drop_indicator(indicator, window, cx)
-    }
-
-    fn render_empty(
-        &self,
-        group: &TabGroupContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        self.default.render_empty(group, window, cx)
-    }
-
     fn render_tab_bar(
         &self,
         group: &TabGroupContext,
@@ -343,6 +315,34 @@ impl TabGroupRenderer for TabBarGroupRenderer {
             })
             .child(controls);
         bar.into_any_element()
+    }
+
+    fn render_active_panel(
+        &self,
+        panel: AnyView,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.default.render_active_panel(panel, group, window, cx)
+    }
+
+    fn render_drop_indicator(
+        &self,
+        indicator: DropIndicator,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.default.render_drop_indicator(indicator, window, cx)
+    }
+
+    fn render_empty(
+        &self,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.default.render_empty(group, window, cx)
     }
 }
 

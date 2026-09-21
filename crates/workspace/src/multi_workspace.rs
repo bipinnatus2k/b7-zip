@@ -1,5 +1,5 @@
-use crate::archive_workspace::ArchiveWorkspace;
-use crate::archive_workspace::field_label as field_label_pub;
+use crate::document::ArchiveWorkspace;
+use crate::document::dialogs::field_label as field_label_pub;
 use crate::globals;
 use crate::panels;
 use crate::tab_bar;

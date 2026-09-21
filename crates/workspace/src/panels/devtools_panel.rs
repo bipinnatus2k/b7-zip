@@ -3,16 +3,20 @@
 //! `debug_assertions` is on; release builds never surface it.
 
 use crate::globals;
-use gpui::{div, px, App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable,
+use gpui::{div, App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable,
            InteractiveElement, IntoElement, ParentElement, Render, SharedString,
            StatefulInteractiveElement, Styled, UniformListScrollHandle, Window};
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, IconName, Sizable};
-use settings::SettingsStore;
+use gpui_kit::component::{ActiveTheme, Disableable as _, IconName, Sizable};
+use crate::components::{info_row, panel_title};
 
 pub struct DevToolsPanel {
+    loaded: bool,
+    session_count: usize,
+    telemetry_enabled: bool,
+    dsn: bool,
     focus_handle: FocusHandle,
 }
 
@@ -32,44 +36,13 @@ impl BasePanel for DevToolsPanel {
 
 impl Panel for DevToolsPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(Icon::new(IconName::SquareTerminal).xsmall())
-            .child("DevTools")
+        panel_title(IconName::SquareTerminal, SharedString::from("Devtools"))
     }
 }
 
 impl DevToolsPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            focus_handle: cx.focus_handle(),
-        }
-    }
-}
 
-pub(crate) fn info_row(label: &'static str, value: String, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .gap_3()
-        .child(
-            div()
-                .w(px(160.0))
-                .flex_shrink_0()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(label),
-        )
-        .child(div().text_xs().child(value))
-}
-
-impl Render for DevToolsPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (muted, border, success, warning) =
-            (theme.muted_foreground, theme.border, theme.success, theme.warning);
         let engine = globals::engine(cx).is_some();
         let session_count = globals::sessions(cx).all().len();
         let telemetry = settings::global(cx).telemetry_enabled;
@@ -79,6 +52,20 @@ impl Render for DevToolsPanel {
             .unwrap_or("")
             .trim()
             .is_empty();
+
+        Self {
+            loaded: engine,
+            session_count,
+            telemetry_enabled: telemetry,
+            dsn,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+}
+
+
+impl Render for DevToolsPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let version = env!("CARGO_PKG_VERSION");
         let profile = if cfg!(debug_assertions) {
             "debug"
@@ -86,7 +73,7 @@ impl Render for DevToolsPanel {
             "release"
         };
 
-        let mut panel = div()
+        div()
             .id("devtools-panel")
             .track_focus(&self.focus_handle)
             .size_full()
@@ -100,24 +87,24 @@ impl Render for DevToolsPanel {
             .child(
                 div()
                     .text_xs()
-                    .text_color(muted)
+                    .text_color(cx.theme().muted)
                     .child("APPLICATION"),
             )
             .child(info_row("Version", format!("{version} ({profile})"), cx))
             .child(info_row(
                 "7-Zip engine",
-                if engine {
+                if self.loaded {
                     "loaded".into()
                 } else {
                     "NOT loaded".into()
                 },
                 cx,
             ))
-            .child(info_row("Open sessions", session_count.to_string(), cx))
-            .child(div().text_xs().text_color(muted).child("TELEMETRY"))
+            .child(info_row("Open sessions", self.session_count.to_string(), cx))
+            .child(div().text_xs().text_color(cx.theme().muted).child("TELEMETRY"))
             .child(info_row(
                 "Enabled",
-                if telemetry {
+                if self.telemetry_enabled {
                     "yes".into()
                 } else {
                     "no (opt-in)".to_string()
@@ -126,7 +113,7 @@ impl Render for DevToolsPanel {
             ))
             .child(info_row(
                 "Sentry DSN",
-                if dsn {
+                if self.dsn {
                     "not configured".into()
                 } else {
                     "configured".into()
@@ -140,7 +127,7 @@ impl Render for DevToolsPanel {
                     .gap_2()
                     .child(
                         Button::new("toggle-telemetry")
-                            .label(if telemetry {
+                            .label(if self.telemetry_enabled {
                                 "Disable telemetry"
                             } else {
                                 "Enable telemetry"
@@ -159,7 +146,7 @@ impl Render for DevToolsPanel {
                             .label("Send pending reports")
                             .ghost()
                             .xsmall()
-                            .disabled(!telemetry || dsn)
+                            .disabled(!self.telemetry_enabled || self.dsn)
                             .on_click(cx.listener(|_, _, _, cx| {
                                 let Some(dsn) = settings::global(cx)
                                     .telemetry_dsn
@@ -190,12 +177,8 @@ impl Render for DevToolsPanel {
             .child(
                 div()
                     .text_xs()
-                    .text_color(muted)
+                    .text_color(cx.theme().muted)
                     .child("Crash reports pending upload stay on disk until sent or discarded."),
-            );
-
-        let _ = (warning, success);
-        panel = panel.child(div().flex_1().min_h_0());
-        panel
+            )
     }
 }
