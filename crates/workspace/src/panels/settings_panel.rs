@@ -2,18 +2,17 @@
 //! confirmation preference. Edits persist immediately to settings.json.
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    div, px, App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window,
+use gpui::{App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable,
+           InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+           StatefulInteractiveElement, Styled, Window,
+           div, px,
 };
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, IconName, Sizable};
-use crate::devtools_panel::info_row;
-use settings::SettingsStore;
+use crate::components::info_row;
 
 pub struct SettingsPanel {
     focus_handle: FocusHandle,

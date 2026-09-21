@@ -2,8 +2,10 @@
 //! [`ArchiveSession`]. Edits land in the session's working overlay; only an
 //! explicit commit writes them back into the archive.
 
-use crate::diff_panel::{DiffContentProvider, DiffPanel, Side};
 use crate::globals;
+use crate::panels::diff_panel::{DiffContentProvider, DiffPanel, Side};
+use crate::providers::{CrossWorkspaceProvider, SessionDiffProvider};
+use crate::record::{RecordItem, WorkspaceEditRecord, WORKSPACE_RECORD_VERSION, collect_manifest};
 use app_action::{
     AddFiles, ChecksumSelected, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces,
     ExtractSelected, NavigateUp, OpenSelected, RenameEntry, SelectAllEntries, ShowProperties,
@@ -2700,27 +2702,6 @@ fn open_with_association(path: &std::path::Path) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
-/// The JSON workspace edit record: the manifest of a workspace-mode
-/// document. Saving it materializes the current work-dir layout; opening
-/// one re-ingests every item that still exists.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct WorkspaceEditRecord {
-    version: u32,
-    keep_symlinks: bool,
-    items: Vec<RecordItem>,
-}
-
-/// One recorded entry: where it came from on disk and where it sits inside
-/// the workspace (forward slashes).
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct RecordItem {
-    fs_path: PathBuf,
-    archive_path: String,
-}
-
-/// The record format this build writes and accepts.
-const WORKSPACE_RECORD_VERSION: u32 = 1;
-
 /// Live inputs of the workspace export dialog.
 struct ExportDialogState {
     target: Entity<InputState>,
@@ -2997,43 +2978,6 @@ impl ArchiveWorkspace {
     }
 }
 
-/// Walks the work directory into `(fs path, archive path)` pairs, skipping
-/// reparse points when `keep_symlinks` is off. Empty directories cannot be
-/// represented by the engine and are left out by construction.
-fn collect_manifest(
-    work_dir: &std::path::Path,
-    keep_symlinks: bool,
-) -> Vec<(PathBuf, String)> {
-    fn walk(dir: &std::path::Path, rel: &str, keep: bool, out: &mut Vec<(PathBuf, String)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let child_rel = if rel.is_empty() {
-                name
-            } else {
-                format!("{rel}/{name}")
-            };
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() && !keep {
-                continue;
-            }
-            if meta.is_dir() {
-                walk(&path, &child_rel, keep, out);
-            } else if meta.is_file() {
-                out.push((path, child_rel));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(work_dir, "", keep_symlinks, &mut out);
-    out
-}
-
 fn browse_for_destination(
     state: Entity<ExtractDialogState>,
     window: AnyWindowHandle,
@@ -3072,113 +3016,6 @@ fn job_result_message(
         match error {
             Some(task::TaskErrorKind::Cancelled) => "Cancelled".into(),
             _ => format!("Failed: {message}").into(),
-        }
-    }
-}
-
-/// Serves diff-panel content out of two open sessions: the Base side is the
-/// source workspace, the Working side the comparison target. Both sides read
-/// from their archive (falling back from working to base for unmodified
-/// entries), so this also works for entries the target never extracted.
-struct CrossWorkspaceProvider {
-    source: Arc<Mutex<ArchiveSession>>,
-    target: Arc<Mutex<ArchiveSession>>,
-    engine: Arc<dyn bit7z_rs::ArchiveEngine>,
-}
-
-impl DiffContentProvider for CrossWorkspaceProvider {
-    fn content(&self, path: &str, side: Side) -> Option<Vec<u8>> {
-        let session = match side {
-            Side::Base => &self.source,
-            Side::Working => &self.target,
-        };
-        let (archive_path, index, password) = {
-            let session = session.lock().expect("session lock poisoned");
-            let overlay = session.overlay();
-            let node_id = overlay
-                .working()
-                .resolve_path(path)
-                .or_else(|| overlay.base().resolve_path(path))?;
-            let index = overlay
-                .working()
-                .node(node_id)
-                .and_then(|n| n.archive_index())
-                .or_else(|| overlay.base().node(node_id).and_then(|n| n.archive_index()))?;
-            (
-                session.archive_path().to_path_buf(),
-                index,
-                session.password().cloned(),
-            )
-        };
-        self.engine
-            .extract_to_buffer(&archive_path, index, password.as_ref())
-            .ok()
-    }
-}
-
-/// Serves diff-panel content requests out of one session: the base side is
-/// extracted from the archive on demand, the working side is read from the
-/// session's work directory (falling back to base content for entries that
-/// were never extracted, which by definition are unchanged).
-struct SessionDiffProvider {
-    session: Arc<Mutex<ArchiveSession>>,
-    engine: Arc<dyn bit7z_rs::ArchiveEngine>,
-}
-
-impl SessionDiffProvider {
-    fn new(session: Arc<Mutex<ArchiveSession>>, engine: Arc<dyn bit7z_rs::ArchiveEngine>) -> Self {
-        Self { session, engine }
-    }
-
-    /// The archive index of `path` in the base tree, if it is a file there.
-    fn base_index(&self, path: &str) -> Option<u32> {
-        let session = self.session.lock().expect("session lock poisoned");
-        let id = session.overlay().base().resolve_path(path)?;
-        session.overlay().base().node(id)?.archive_index()
-    }
-}
-
-impl DiffContentProvider for SessionDiffProvider {
-    fn content(&self, path: &str, side: Side) -> Option<Vec<u8>> {
-        match side {
-            Side::Base => {
-                let index = self.base_index(path)?;
-                let (archive_path, password) = {
-                    let session = self.session.lock().expect("session lock poisoned");
-                    (
-                        session.archive_path().to_path_buf(),
-                        session.password().cloned(),
-                    )
-                };
-                self.engine
-                    .extract_to_buffer(&archive_path, index, password.as_ref())
-                    .ok()
-            }
-            Side::Working => {
-                // Extracted-but-unedited entries have no work-dir file; their
-                // content is identical to base by definition.
-                let (work_dir, password) = {
-                    let session = self.session.lock().expect("session lock poisoned");
-                    (
-                        session.work_dir().to_path_buf(),
-                        session.password().cloned(),
-                    )
-                };
-                let fs_path = work_dir.join(temp::sanitize_relative(std::path::Path::new(path)));
-                if let Ok(bytes) = std::fs::read(&fs_path) {
-                    return Some(bytes);
-                }
-                let index = self.base_index(path)?;
-                let archive_path = self
-                    .session
-                    .lock()
-                    .expect("session lock poisoned")
-                    .archive_path()
-                    .to_path_buf();
-                self.engine
-                    .extract_to_buffer(&archive_path, index, password.as_ref())
-                    .ok()
-            }
         }
     }
 }

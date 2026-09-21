@@ -8,13 +8,13 @@
 pub mod multi_workspace;
 pub mod constants;
 pub mod archive_workspace;
-pub mod diff_panel;
 pub mod progress_panel;
-pub mod devtools_panel;
-pub mod settings_panel;
 pub mod globals;
+mod providers;
+mod record;
 pub(crate) mod tab_bar;
 pub mod panels;
+pub mod components;
 
 use gpui::{App, Global};
 use std::path::PathBuf;

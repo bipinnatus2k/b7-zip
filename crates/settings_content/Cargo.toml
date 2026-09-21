@@ -1,0 +1,17 @@
+[package]
+name = "settings_content"
+publish = ["rsproxy-sparse"]
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+authors.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+categories.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
