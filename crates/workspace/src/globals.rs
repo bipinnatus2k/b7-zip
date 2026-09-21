@@ -9,7 +9,6 @@ use std::sync::Arc;
 use crate::document::ArchiveWorkspace;
 
 pub use crate::registry::WorkspaceRegistry;
-pub(crate) use crate::registry::{register_workspace, unregister_workspace};
 
 /// The process-wide archive engine, `None` when the 7-Zip runtime failed to
 /// load. All engine access is serialized behind one Mutex per the bit7z

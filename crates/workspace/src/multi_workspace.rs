@@ -20,7 +20,6 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// Bump when the default layout changes; stale saved layouts then offer a
@@ -628,7 +627,7 @@ impl MultiWorkspace {
     /// Forgets workspaces whose panel the dock removed (tab close). Their
     /// sessions are dropped — deleting the temp work dir — and the container
     /// is repaired with the same three-phase removal the core prescribes.
-    fn prune(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn prune(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let live: std::collections::HashSet<u64> = self
             .dock_area
             .read(cx)

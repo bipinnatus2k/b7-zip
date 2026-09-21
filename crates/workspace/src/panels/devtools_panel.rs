@@ -3,9 +3,9 @@
 //! `debug_assertions` is on; release builds never surface it.
 
 use crate::globals;
-use gpui::{div, App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable,
-           InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-           StatefulInteractiveElement, Styled, UniformListScrollHandle, Window};
+use gpui::{div, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+           IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
+           Styled, Window};
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};

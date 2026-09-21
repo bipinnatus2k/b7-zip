@@ -787,8 +787,7 @@ impl ArchiveWorkspace {
         has_archive: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let theme = cx.theme();
-        let (muted, border, success, warning, danger, primary, secondary, selected_bg) = {
+        let (muted, border, success, warning, danger, primary, secondary) = {
             let t = cx.theme();
             (
                 t.muted_foreground,
@@ -798,7 +797,6 @@ impl ArchiveWorkspace {
                 t.danger,
                 t.primary,
                 t.secondary,
-                hsla(t.primary.h, t.primary.s, t.primary.l, 0.18),
             )
         };
         let entity = cx.entity().clone();
@@ -864,7 +862,7 @@ impl ArchiveWorkspace {
             .border_color(border)
             .child(header)
             .child(
-                uniform_list("changes-rows", row_count, move |range, _window, cx| {
+                uniform_list("changes-rows", row_count, move |range, _window, _cx| {
                     let snapshot: Vec<(usize, ChangeEntry)> = range
                         .clone()
                         .filter_map(|ix| rows.get(ix).map(|entry| (ix, entry.clone())))
@@ -1113,7 +1111,6 @@ impl Render for ArchiveWorkspace {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let changes = self.snapshot_changes();
-        let changes_count = changes.len();
 
         // Inline password entry: rendered inside this panel (never a dialog),
         // so focus, typing, and dismissal all behave like any other control.

@@ -1,6 +1,6 @@
 use gpui::{div, px, App, Div, ElementId, ParentElement, SharedString, Styled, AnyElement, IntoElement, Action};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable as _, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable as _};
 
 use crate::keymap::WORKSPACE_CONTEXT;
 

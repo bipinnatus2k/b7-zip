@@ -11,7 +11,7 @@ use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, IconName, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use crate::components::info_row;
 
 pub struct SettingsPanel {
@@ -92,10 +92,9 @@ fn toggle_button(
 }
 
 impl Render for SettingsPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, border, success, warning) =
-            (theme.muted_foreground, theme.border, theme.success, theme.warning);
+        let (muted, success, warning) = (theme.muted_foreground, theme.success, theme.warning);
         let telemetry = settings::global(cx).telemetry_enabled;
         let confirm_close = settings::global(cx).confirm_close_with_changes;
         let dsn_configured = settings::global(cx)
@@ -135,7 +134,7 @@ impl Render for SettingsPanel {
                         "toggle-telemetry",
                         telemetry,
                         cx,
-                        |this, cx| {
+                        |_, cx| {
                             settings::update(cx, |settings| {
                                 settings.telemetry_enabled = !settings.telemetry_enabled;
                             });
@@ -165,7 +164,7 @@ impl Render for SettingsPanel {
                                 .ghost()
                                 .xsmall()
                                 .when_some(dsn_entry.clone(), |btn, entry| {
-                                    btn.on_click(cx.listener(move |this, _, _, cx| {
+                                    btn.on_click(cx.listener(move |_, _, _, cx| {
                                         let value = entry.read(cx).value().trim().to_string();
                                         let value =
                                             if value.is_empty() { None } else { Some(value) };
@@ -194,7 +193,7 @@ impl Render for SettingsPanel {
                         "toggle-confirm-close",
                         confirm_close,
                         cx,
-                        |this, cx| {
+                        |_, cx| {
                             settings::update(cx, |settings| {
                                 settings.confirm_close_with_changes =
                                     !settings.confirm_close_with_changes;

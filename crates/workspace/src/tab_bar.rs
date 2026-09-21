@@ -152,7 +152,6 @@ impl TabGroupRenderer for TabBarGroupRenderer {
             .into_iter()
             .map(|(ix, panel)| -> AnyElement {
                 let panel_id = panel.panel_id(cx);
-                let panel_name = panel.panel_name(cx);
                 let handle = PanelHandle::of(&panel);
                 let drag = if draggable {
                     group.drag_panel(ix, cx)

@@ -7,17 +7,16 @@
 //! engine inside its progress callback; cancel aborts it there.
 
 use crate::globals;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    div, hsla, px, App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, SystemNotification,
-    SystemNotificationAction, Task, Window,
+    div, px, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, Styled, SystemNotification, SystemNotificationAction,
+    Task, Window,
 };
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, IconName, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc::{Receiver, SyncSender}};
 use std::time::Instant;
@@ -379,7 +378,6 @@ fn format_duration(secs: u64) -> String {
 
 impl Render for ProgressPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let (fg, muted, border, success_color, warning, danger) = {
             let t = cx.theme();
             (
@@ -397,7 +395,7 @@ impl Render for ProgressPanel {
                 .label("Close")
                 .primary()
                 .xsmall()
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_click(cx.listener(|_, _, window, cx| {
                     // App-level defer: removing this panel synchronously (or
                     // through Context::defer_in, which wraps view.update)
                     // re-enters the borrow when the dock calls on_removed.

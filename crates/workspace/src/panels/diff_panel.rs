@@ -10,9 +10,9 @@ use compare::{
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext, Context, Div, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, div, hsla, px, uniform_list,
+    App, Context, Div, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, UniformListScrollHandle, Window, div, hsla, px, uniform_list,
 };
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::dock::{BasePanel, Panel};
@@ -151,7 +151,7 @@ impl DiffPanel {
 }
 
 fn build_content_view(
-    entry: &DiffEntry,
+    _entry: &DiffEntry,
     base: Option<Vec<u8>>,
     working: Option<Vec<u8>>,
 ) -> ContentView {
@@ -488,7 +488,7 @@ fn diff_row(
         LineKind::Removed => (Some(removed_bg), fg, muted),
         LineKind::Changed => (Some(changed_bg), fg, fg),
     };
-    let line_no = |cell: &Option<(u32, String)>, width_of_other: bool| {
+    let line_no = |cell: &Option<(u32, String)>, _width_of_other: bool| {
         div()
             .w(px(36.0))
             .flex_shrink_0()

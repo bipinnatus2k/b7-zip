@@ -562,7 +562,7 @@ impl Focusable for CommentPanel {
 }
 
 impl Render for CommentPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("comment-panel")
             .size_full()

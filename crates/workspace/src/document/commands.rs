@@ -11,11 +11,6 @@ use crate::record::{
     RecordItem, WorkspaceEditRecord, WORKSPACE_RECORD_VERSION, collect_manifest,
 };
 use crate::session_lock::{self, SessionSnapshot};
-use app_action::{
-    AddFiles, ChecksumSelected, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces,
-    ExtractSelected, NavigateUp, OpenSelected, RenameEntry, SelectAllEntries, ShowProperties,
-    TestActiveArchive, ToggleChanges,
-};
 use compare::tree_vs_tree;
 use gpui::{
     AppContext, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement,
@@ -77,7 +72,7 @@ impl ArchiveWorkspace {
             return;
         };
         let weak = cx.weak_entity();
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -441,7 +436,6 @@ impl ArchiveWorkspace {
             let weak = weak.clone();
             let input = dialog_input.clone();
             let parent = parent.clone();
-            let old_name = old_name.clone();
             let old_path = old_path.clone();
             dialog
                 .title("Rename")
@@ -615,7 +609,6 @@ impl ArchiveWorkspace {
             cx.notify();
             return;
         }
-        let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let rows: Vec<(SharedString, SharedString)> = if selected.len() == 1 {
@@ -706,9 +699,9 @@ impl ArchiveWorkspace {
     /// chosen one against this one (both working views), opening the result
     /// in a diff panel.
     pub(crate) fn compare_with(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
+        if self.session.is_none() {
             return;
-        };
+        }
         let others = globals::other_archive_sessions(cx, cx.entity().entity_id());
         if others.is_empty() {
             self.status = Some("Open another archive to compare with".into());

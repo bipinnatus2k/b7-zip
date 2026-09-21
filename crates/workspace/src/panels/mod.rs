@@ -1,9 +1,8 @@
 use crate::document::ArchiveWorkspace;
 pub(crate) use crate::panels::preview::PreviewPanel;
 pub(crate) use crate::panels::sidebar::{CommentPanel, FilesPanel};
-use gpui::{AnyElement, App, AppContext, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{App, AppContext};
 use gpui_kit::component::dock::{panel_handle, register_panel};
-use gpui_kit::component::{Icon, IconName, Sizable};
 use std::sync::Arc;
 use crate::panels::diff_panel::DiffPanel;
 
