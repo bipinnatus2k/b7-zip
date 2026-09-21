@@ -1,18 +1,18 @@
+mod dialogs;
+
+mod layout;
+
+use crate::registry::WorkspaceAdapter;
 use crate::document::ArchiveWorkspace;
-use crate::components::labeled_field as labeled_field_pub;
 use crate::globals;
 use crate::panels;
 use crate::tab_bar;
 use crate::take_pending_open;
-use anyhow::Context as _;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{Anchor, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, Styled, Task, WeakEntity, Window, div, px};
+use gpui::{Anchor, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render, Styled, Task, Window, div, px};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dock::{DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, panel_handle};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::dock::{DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, PaneRef, PanelStyle, panel_handle};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::radio::Radio;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{ActiveTheme, IconName, Root, Sizable, TitleBar, WindowExt, h_flex};
 use multi_workspace_core::{Core, RemovalIntent};
@@ -20,86 +20,6 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
-
-/// Bump when the default layout changes; stale saved layouts then offer a
-/// reset instead of restoring something outdated.
-const DOCK_AREA_VERSION: usize = 2;
-
-const MAIN_DOCK_AREA: DockAreaTab = DockAreaTab {
-    id: "main-dock",
-    version: DOCK_AREA_VERSION,
-};
-
-/// The dock layout persists in the app's state directory — never CWD-relative
-/// (a CWD-relative path silently broke load/save for every launch whose
-/// working directory wasn't the repo root).
-fn state_file() -> PathBuf {
-    paths::state_dir().join("dock-tabs.json")
-}
-
-/// Which region of the layout a panel kind belongs to. The rule is keyed by
-/// `panel_name`, so it survives save/load round trips.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Zone {
-    /// Files and projects — the center workspace.
-    Workspace,
-    /// Tool panels — the side and bottom docks.
-    Tools,
-}
-
-fn zone_of(panel_name: &str) -> Option<Zone> {
-    // The names come from `panels::{CENTER_PANELS, TOOL_PANELS}`, the same
-    // set the factories are registered under, so adding a panel there is
-    // enough — no second hand-typed list to keep in sync (a stale entry
-    // would silently make `enforce_zones` evict the panel on the next
-    // LayoutChanged).
-    if crate::panels::CENTER_PANELS.contains(&panel_name) {
-        Some(Zone::Workspace)
-    } else if crate::panels::TOOL_PANELS.contains(&panel_name) {
-        Some(Zone::Tools)
-    } else {
-        None
-    }
-}
-
-fn zone_of_placement(placement: DockPlacement) -> Option<Zone> {
-    match placement {
-        DockPlacement::Center => Some(Zone::Workspace),
-        DockPlacement::Left | DockPlacement::Right | DockPlacement::Bottom => Some(Zone::Tools),
-    }
-}
-
-/// A drop target inside the panel's home zone: its first tab group. A dock
-/// can never be emptied by dragging — the last visible panel of a lone group
-/// is not draggable — so the home zone always has a group to receive the
-/// panel back.
-fn home_target(area: &DockArea, home: Zone) -> Option<InsertTarget> {
-    let placements: &[DockPlacement] = match home {
-        Zone::Workspace => &[DockPlacement::Center],
-        Zone::Tools => &[DockPlacement::Left, DockPlacement::Bottom],
-    };
-    for placement in placements {
-        let Some(tree) = area.layout(*placement) else {
-            continue;
-        };
-        for node_id in tree.node_ids() {
-            let Some(node) = tree.find_node(node_id) else {
-                continue;
-            };
-            if matches!(node.kind(), PaneRef::Tabs { .. }) {
-                return Some(InsertTarget::Tabs {
-                    node: node_id,
-                    ix: None,
-                    activate: true,
-                });
-            }
-        }
-    }
-    None
-}
-
-use crate::registry::WorkspaceAdapter;
 
 /// One OS window holding any number of [`ArchiveWorkspace`] tabs. The
 /// container state (which tabs exist, which is displayed, removal
@@ -122,12 +42,6 @@ pub struct MultiWorkspace {
     /// window toolbar and status line follow the active one).
     _workspace_observers: Vec<gpui::Subscription>,
 }
-
-struct DockAreaTab {
-    id: &'static str,
-    version: usize,
-}
-
 impl MultiWorkspace {
     /// Registers panels, keybindings, and the archive globals. Call once at
     /// startup, before any window is opened.
@@ -190,17 +104,6 @@ impl MultiWorkspace {
     ) {
         let panel = cx.new(|cx| crate::panels::settings_panel::SettingsPanel::new(window, cx));
         globals::open_center_panel(cx, panel, window);
-    }
-
-    /// New-archive dialog (folder mode): pick a folder, name the archive,
-    /// and compress it as one job.
-    fn on_new_archive_dialog(
-        &mut self,
-        _: &app_action::NewArchiveDialog,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_new_archive_dialog(window, cx);
     }
 
     /// Creates a blank workspace-mode document in a new tab.
@@ -282,176 +185,15 @@ impl MultiWorkspace {
         cx.notify();
     }
 
-    /// The new-archive dialog (folder mode): a source folder, the target
-    /// archive path, the format, and optional encryption. OK starts a
-    /// Compress job with the shared progress page.
-    fn open_new_archive_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(engine) = globals::engine(cx) else {
-            window.push_notification("7-Zip engine is not loaded", cx);
-            return;
-        };
-        let _ = engine;
-        let state = cx.new(|cx| NewArchiveDialogState::new(window, cx));
-        let window_handle = window.window_handle();
-        cx.spawn(async move |_, cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                window.open_dialog(cx, move |dialog, _window, _cx| {
-                    let dialog_state = state.clone();
-                    dialog
-                        .title("New Archive")
-                        .w(px(440.0))
-                        .content(move |content, _window, cx| {
-                            let muted = cx.theme().muted_foreground;
-                            let state = dialog_state.read(cx);
-                            let state_entity = dialog_state.clone();
-                            content
-                                .child(labeled_field_pub(
-                                    "Source folder",
-                                    h_flex()
-                                        .gap_2()
-                                        .child(
-                                            div().flex_1().min_w(px(0.0)).child(Input::new(&state.source)),
-                                        )
-                                        .child(
-                                            Button::new("browse-source")
-                                                .label("Browse…")
-                                                .ghost()
-                                                .xsmall()
-                                                .on_click({
-                                                    let state_entity = state_entity.clone();
-                                                    move |_, window, cx| {
-                                                        pick_source_folder(
-                                                            state_entity.clone(),
-                                                            window.window_handle(),
-                                                            cx,
-                                                        )
-                                                    }
-                                                }),
-                                        ),
-                                    muted,
-                                ))
-                                .child(labeled_field_pub(
-                                    "Archive",
-                                    div().w_full().child(Input::new(&state.target)),
-                                    muted,
-                                ))
-                                .child(labeled_field_pub(
-                                    "Format",
-                                    h_flex().gap_3().children(
-                                        vec![
-                                            (task::FormatSpec::SevenZip, ".7z"),
-                                            (task::FormatSpec::Zip, ".zip"),
-                                        ]
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(ix, (spec, label))| {
-                                            let state_entity = state_entity.clone();
-                                            Radio::new(("new-archive-format", ix))
-                                                .label(label.to_string())
-                                                .checked(state.format == spec)
-                                                .on_click(move |_, _, cx| {
-                                                    state_entity.update(cx, |state, _| {
-                                                        state.format = spec;
-                                                    });
-                                                })
-                                        }),
-                                    ),
-                                    muted,
-                                ))
-                                .child(labeled_field_pub(
-                                    "Password",
-                                    div().w(px(240.0)).child(Input::new(&state.password)),
-                                    muted,
-                                ))
-                                .child(
-                                    Checkbox::new("encrypt-headers")
-                                        .label("Encrypt file names")
-                                        .checked(state.encrypt_headers)
-                                        .on_click({
-                                            let state_entity = state_entity.clone();
-                                            move |checked, _, cx| {
-                                                state_entity.update(cx, |state, _| {
-                                                    state.encrypt_headers = *checked;
-                                                });
-                                            }
-                                        }),
-                                )
-                        })
-                        .on_ok({
-                            let dialog_state = state.clone();
-                            move |_, window, cx| {
-                                let (source, target, format, password_text, encrypt_headers) = {
-                                    let state = dialog_state.read(cx);
-                                    (
-                                        state.source.read(cx).value().to_string(),
-                                        state.target.read(cx).value().to_string(),
-                                        state.format,
-                                        state.password.read(cx).value().to_string(),
-                                        state.encrypt_headers,
-                                    )
-                                };
-                                let source = source.trim().to_string();
-                                let target = target.trim().to_string();
-                                if source.is_empty() || target.is_empty() {
-                                    return false; // keep the dialog open
-                                }
-                                // Starts the compress job as a center progress
-                                // panel; a closure so the confirmed-overwrite
-                                // path can call it from the async prompt
-                                // callback too. The job assembly itself lives
-                                // in document::jobs.
-                                let start_job = {
-                                    let source = source.clone();
-                                    let target = target.clone();
-                                    move |window: &mut Window, cx: &mut App| -> bool {
-                                        let password = (!password_text.is_empty())
-                                            .then(|| password::Password::new(password_text));
-                                        crate::document::jobs::start_compress_job(
-                                            PathBuf::from(&source),
-                                            PathBuf::from(&target),
-                                            format,
-                                            password,
-                                            encrypt_headers,
-                                            window,
-                                            cx,
-                                        )
-                                    }
-                                };
-                                if PathBuf::from(&target).exists() {
-                                    // The compress job truncates the target
-                                    // before reading the source folder, so
-                                    // overwriting an existing file silently
-                                    // would destroy it. Confirm first; the
-                                    // dialog stays open until the prompt is
-                                    // answered.
-                                    let answer = window.prompt(
-                                        PromptLevel::Warning,
-                                        &format!("{target} already exists.\nOverwrite it?"),
-                                        None,
-                                        &["Overwrite", "Cancel"],
-                                        cx,
-                                    );
-                                    let job_for_prompt = start_job.clone();
-                                    let window_handle = window.window_handle();
-                                    cx.spawn(async move |cx| {
-                                        if answer.await != Ok(0) {
-                                            return; // keep the file, keep the dialog
-                                        }
-                                        let _ = window_handle.update(cx, |_, window, cx| {
-                                            window.close_dialog(cx);
-                                            job_for_prompt(window, cx);
-                                        });
-                                    })
-                                    .detach();
-                                    return false; // keep the dialog open for now
-                                }
-                                start_job(window, cx)
-                            }
-                        })
-                });
-            });
-        })
-        .detach();
+    /// New-archive dialog (folder mode): pick a folder, name the archive,
+    /// and compress it as one job. The form itself lives in [`dialogs`].
+    fn on_new_archive_dialog(
+        &mut self,
+        _: &app_action::NewArchiveDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        dialogs::open_new_archive(window, cx);
     }
 
     /// Shows the native open dialog and opens the chosen archive.
@@ -500,7 +242,13 @@ impl MultiWorkspace {
             let built = DockSkin::new(cx);
             let renderer = tab_bar::TabBarSkin::new(built.clone());
             skin = Some(built);
-            DockArea::new(MAIN_DOCK_AREA.id, Some(MAIN_DOCK_AREA.version), window, cx).with_renderer(renderer)
+            DockArea::new(
+                layout::MAIN_DOCK_AREA.id,
+                Some(layout::MAIN_DOCK_AREA.version),
+                window,
+                cx,
+            )
+            .with_renderer(renderer)
         });
         let skin = skin.expect("DockSkin::new ran inside the constructor");
         // The custom tab bar always draws real tabs; keep the stock style in
@@ -695,190 +443,7 @@ impl MultiWorkspace {
         self.after_mutation(cx);
     }
 
-    fn save_layout(
-        &mut self,
-        dock_area: &Entity<DockArea>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let dock_area = dock_area.clone();
-        self._save_layout_task = Some(cx.spawn_in(window, async move |workspace, window| {
-            window
-                .background_executor()
-                .timer(Duration::from_secs(10))
-                .await;
 
-            _ = workspace.update_in(window, move |this, _, cx| {
-                let dock_area = dock_area.read(cx);
-                let state = dock_area.dump(cx);
-
-                let last_layout_state = this.last_layout_state.clone();
-                if Some(&state) == last_layout_state.as_ref() {
-                    return;
-                }
-
-                if let Err(err) = Self::save_state(&state) {
-                    eprintln!("save layout error: {err}");
-                }
-                this.last_layout_state = Some(state);
-            });
-        }));
-    }
-
-    /// Roll back any panel sitting in a zone its kind does not belong to.
-    /// Runs on every `LayoutChanged`; a legal layout makes it a no-op, so the
-    /// revert's own `LayoutChanged` event does not loop.
-    fn enforce_zones(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let misplaced = self.dock_area.update(cx, |area, cx| {
-            let mut misplaced = Vec::new();
-            for placement in [
-                DockPlacement::Center,
-                DockPlacement::Left,
-                DockPlacement::Bottom,
-            ] {
-                let Some(zone) = zone_of_placement(placement) else {
-                    continue;
-                };
-                let Some(tree) = area.layout(placement) else {
-                    continue;
-                };
-                for panel_id in tree.panels() {
-                    let home = area
-                        .panel(panel_id)
-                        .map(|panel| panel.panel_name(cx))
-                        .and_then(zone_of);
-                    if let Some(home) = home.filter(|home| *home != zone) {
-                        misplaced.push((panel_id, home));
-                    }
-                }
-            }
-            misplaced
-        });
-
-        if misplaced.is_empty() {
-            return;
-        }
-
-        let mut reverted: Vec<&'static str> = Vec::new();
-        self.dock_area.update(cx, |area, cx| {
-            for (panel_id, home) in misplaced {
-                let name = area
-                    .panel(panel_id)
-                    .map(|panel| panel.panel_name(cx))
-                    .unwrap_or("");
-                let Some(target) = home_target(area, home) else {
-                    continue;
-                };
-                area.move_panel(panel_id, target, window, cx);
-                println!("zone violation: {name} sent back to its home zone");
-                reverted.push(name);
-            }
-        });
-
-        if !reverted.is_empty() {
-            window.push_notification(
-                format!("{} cannot live in this zone", reverted.join(", ")),
-                cx,
-            );
-        }
-    }
-
-    fn save_state(state: &DockAreaState) -> std::io::Result<()> {
-        let json = serde_json::to_string_pretty(state)?;
-        let file = state_file();
-        if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(file, json)?;
-        Ok(())
-    }
-
-    /// Restores the saved dock layout, if any. Returns `Ok(false)` when no
-    /// layout file exists yet (a fresh install is not an error — the caller
-    /// just builds the default layout).
-    fn load_layout(
-        dock_area: Entity<DockArea>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<bool> {
-        let file = state_file();
-        if !file.exists() {
-            return Ok(false);
-        }
-        let json = std::fs::read_to_string(file)?;
-        let state = serde_json::from_str::<DockAreaState>(&json)?;
-
-        // Bump DOCK_AREA_VERSION when the default layout changes; offer the
-        // user a reset instead of silently restoring an outdated layout.
-        if state.version != Some(DOCK_AREA_VERSION) {
-            let answer = window.prompt(
-                PromptLevel::Info,
-                "The default layout has been updated.\n\
-                Do you want to reset the layout to default?",
-                None,
-                &["Yes", "No"],
-                cx,
-            );
-
-            let weak_dock_area = dock_area.downgrade();
-            cx.spawn_in(window, async move |this, window| {
-                if answer.await == Ok(0) {
-                    _ = this.update_in(window, |this, window, cx| {
-                        // Re-center the tracked home, not a fresh orphan.
-                        let home = this.home.clone();
-                        Self::reset_default_layout(weak_dock_area, &home, window, cx);
-                    });
-                }
-            })
-                .detach();
-        }
-
-        dock_area.update(cx, |dock_area, cx| {
-            dock_area.load(state, window, cx).context("load layout")?;
-            for placement in [DockPlacement::Left, DockPlacement::Bottom] {
-                dock_area.set_dock_collapsible(placement, true, window, cx);
-            }
-
-            Ok::<(), anyhow::Error>(())
-        })?;
-        Ok(true)
-    }
-
-    fn reset_default_layout(
-        dock_area: WeakEntity<DockArea>,
-        home: &Entity<ArchiveWorkspace>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        // Panels go in through `panel_handle` — that carries the presentation
-        // handle, so tabs draw the panel's `title` and not its `panel_name`.
-        // `home` is the already-tracked retained workspace, so the reset never
-        // orphans a registered home or leaves an untracked one in the center.
-        let center = DockLayout::tabs()
-            .panel_view(panel_handle(home.clone()), cx)
-            .active_index(0);
-
-        // The left dock holds its own tab group. The Comment tab only shows
-        // for archives that carry a comment (`Panel::visible`).
-        let left = DockLayout::tabs()
-            .panel_view(panel_handle(panels::FilesPanel::new(cx)), cx)
-            .panel_view(panel_handle(panels::CommentPanel::new(cx)), cx);
-
-        let bottom = DockLayout::tabs().panel_view(panel_handle(panels::PreviewPanel::new(cx)), cx);
-
-        _ = dock_area.update(cx, |view, cx| {
-            view.set_center(center, window, cx);
-            for (placement, layout, size) in [
-                (DockPlacement::Left, left, px(240.)),
-                (DockPlacement::Bottom, bottom, px(180.)),
-            ] {
-                view.set_dock(placement, layout, window, cx);
-                view.set_dock_size(placement, size, window, cx);
-            }
-
-            let _ = Self::save_state(&view.dump(cx));
-        });
-    }
 }
 
 impl MultiWorkspace {
@@ -923,62 +488,6 @@ impl MultiWorkspace {
             workspace.update(cx, f);
         }
     }
-}
-
-/// Live inputs of the new-archive (folder mode) dialog.
-struct NewArchiveDialogState {
-    source: Entity<InputState>,
-    target: Entity<InputState>,
-    password: Entity<InputState>,
-    format: task::FormatSpec,
-    encrypt_headers: bool,
-}
-
-impl NewArchiveDialogState {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self {
-            source: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Folder to compress")
-            }),
-            target: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Archive path (.7z / .zip)")
-            }),
-            password: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Password (optional)")
-                    .masked(true)
-            }),
-            format: task::FormatSpec::SevenZip,
-            encrypt_headers: false,
-        }
-    }
-}
-
-/// Folder picker for the new-archive dialog's source field. Async rfd only:
-/// the synchronous API re-enters the message loop under an App borrow.
-fn pick_source_folder(
-    state: Entity<NewArchiveDialogState>,
-    window: AnyWindowHandle,
-    cx: &mut App,
-) {
-    cx.spawn(async move |cx| {
-        let Some(picked) = rfd::AsyncFileDialog::new()
-            .set_title("Folder to compress")
-            .pick_folder()
-            .await
-        else {
-            return;
-        };
-        let path = picked.path().to_string_lossy().into_owned();
-        let _ = window.update(cx, |_, window, cx| {
-            state.update(cx, |state, cx| {
-                state.source.update(cx, |input, cx| {
-                    input.set_value(path, window, cx);
-                });
-            });
-        });
-    })
-    .detach();
 }
 
 /// The app menu at the right end of the built-in title bar. Items carry the
