@@ -5,9 +5,28 @@
 use super::ArchiveWorkspace;
 use crate::globals;
 use crate::session_lock;
-use gpui::{AppContext, Context, SharedString};
+use gpui::{App, AppContext, Context, SharedString, Window};
+use gpui_kit::component::WindowExt as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use task::{JobSpec, TaskRunner};
+
+/// The progress page headline for a job.
+fn progress_title(spec: &JobSpec) -> SharedString {
+    match spec {
+        JobSpec::Extract { archive, .. } => format!("Extracting {}", archive.display()).into(),
+        JobSpec::Compress { target, .. } => format!("Compressing to {}", target.display()).into(),
+        JobSpec::CompressItems { target, .. } => {
+            format!("Compressing to {}", target.display()).into()
+        }
+        JobSpec::Test { archive, .. } => format!("Testing {}", archive.display()).into(),
+        JobSpec::Add { archive, .. } => format!("Updating {}", archive.display()).into(),
+        JobSpec::Delete { archive, .. } => format!("Deleting from {}", archive.display()).into(),
+        JobSpec::Rename { archive, .. } => format!("Renaming in {}", archive.display()).into(),
+        JobSpec::NewFolder { archive, .. } => format!("Updating {}", archive.display()).into(),
+        JobSpec::Checksum { path, .. } => format!("Checksum {}", path.display()).into(),
+    }
+}
 
 impl ArchiveWorkspace {
     /// Runs a job on the shared TaskRunner and reports the outcome in the
@@ -55,23 +74,7 @@ impl ArchiveWorkspace {
         // The WinRAR-style progress page owns the job: status fields, pause
         // and cancel controls, and the finished-card. This workspace listens
         // for the terminal event to refresh its tree.
-        let panel_title: SharedString = match &spec {
-            JobSpec::Extract { archive, .. } => format!("Extracting {}", archive.display()).into(),
-            JobSpec::Compress { target, .. } => {
-                format!("Compressing to {}", target.display()).into()
-            }
-            JobSpec::CompressItems { target, .. } => {
-                format!("Compressing to {}", target.display()).into()
-            }
-            JobSpec::Test { archive, .. } => format!("Testing {}", archive.display()).into(),
-            JobSpec::Add { archive, .. } => format!("Updating {}", archive.display()).into(),
-            JobSpec::Delete { archive, .. } => {
-                format!("Deleting from {}", archive.display()).into()
-            }
-            JobSpec::Rename { archive, .. } => format!("Renaming in {}", archive.display()).into(),
-            JobSpec::NewFolder { archive, .. } => format!("Updating {}", archive.display()).into(),
-            JobSpec::Checksum { path, .. } => format!("Checksum {}", path.display()).into(),
-        };
+        let panel_title = progress_title(&spec);
         let weak = cx.weak_entity();
         let password_was_supplied = password.is_some();
         // In-place archive rewrites change the entry tree behind the
@@ -194,6 +197,56 @@ impl ArchiveWorkspace {
         })
         .detach();
     }
+}
+
+/// Starts a folder-compress job on the shared TaskRunner and opens the
+/// progress page for it. The shell's new-archive dialog and any future
+/// compress entry point share this one assembly. `true` when the dialog
+/// that asked may close (even if the engine was missing — that failure is
+/// announced through a notification, not left hanging).
+pub(crate) fn start_compress_job(
+    source: PathBuf,
+    target: PathBuf,
+    format: task::FormatSpec,
+    password: Option<password::Password>,
+    encrypt_headers: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(engine) = globals::engine(cx) else {
+        window.push_notification("7-Zip engine is not loaded", cx);
+        return true;
+    };
+    let spec = JobSpec::Compress {
+        inputs: vec![source],
+        target,
+        format,
+        level: task::LevelSpec::default(),
+        solid: None,
+        volume: None,
+        threads: None,
+        encrypt_headers,
+        password_hint: password.is_some(),
+    };
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rx = TaskRunner::new(engine).run_with_controls(
+        spec.clone(),
+        password.as_ref(),
+        cancel.clone(),
+        pause.clone(),
+    );
+    let panel = cx.new(|cx| {
+        crate::progress_panel::ProgressPanel::new(
+            progress_title(&spec),
+            rx,
+            cancel,
+            pause,
+            cx,
+        )
+    });
+    globals::open_center_panel(cx, panel, window);
+    true
 }
 
 /// One-line, user-visible outcome of a background job. Kept in the status

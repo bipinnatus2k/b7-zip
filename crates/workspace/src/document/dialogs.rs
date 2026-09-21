@@ -1,11 +1,18 @@
-//! The archive document's form dialogs: extraction options and the
-//! workspace export. Shared scaffolding lives here too (field captions,
-//! the async folder picker) - the synchronous rfd API is banned in this
-//! crate: it re-enters the message loop under an App borrow and crashes
-//! on the first timer tick.
+//! The archive document's form dialogs and the scaffolding they stand on.
+//!
+//! [`FormDialog`] centralizes what every dialog here used to hand-roll: the
+//! state entity shared by the per-frame field renderer and the OK handler,
+//! the open/title/width boilerplate, and the veto rule (commit returning
+//! `false` keeps the dialog up). The synchronous rfd API is banned in this
+//! crate — it re-enters the message loop under an App borrow and crashes on
+//! the first timer tick — so file and folder pickers go through the async
+//! one (see `browse_for_destination`).
 
 use super::ArchiveWorkspace;
-use gpui::{AnyWindowHandle, App, AppContext, Context, Div, Entity, ParentElement, PromptLevel, Styled, Window, div, px};
+use gpui::{
+    AnyWindowHandle, App, AppContext, Context, Div, Entity, ParentElement, PromptLevel, Styled,
+    Window, div, px,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -14,19 +21,52 @@ use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
 use std::path::PathBuf;
 use task::{JobSpec, OverwriteSpec};
 
-/// Live inputs of the workspace export dialog.
-struct ExportDialogState {
-    target: Entity<InputState>,
-    password: Entity<InputState>,
-    format: task::FormatSpec,
-    keep_symlinks: bool,
+/// Indices into a prompt's button list — `window.prompt` resolves the
+/// answer to the button position, and raw numbers at the call sites
+/// invited drift when the button order changed.
+pub(crate) mod prompt_answer {
+    pub const FIRST: usize = 0;
 }
 
-/// Live inputs of the extraction dialog, in an entity so the per-frame
-/// content builder and the OK handler share the same state.
+/// The form-dialog contract: one state entity, one field renderer, one
+/// commit step.
+pub(crate) trait FormDialog: Sized + 'static {
+    const TITLE: &'static str;
+    const WIDTH: f32;
+    /// Draws the fields; called once per frame while the dialog is up.
+    /// Takes the state entity (not `&self`) so control handlers can clone
+    /// and update it.
+    fn fields(state: &Entity<Self>, cx: &App) -> Div;
+    /// Validates and acts on OK. Takes the entity so inputs can be read in
+    /// a short borrow before any `&mut App` work. `false` keeps the dialog
+    /// open.
+    fn commit(state: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool;
+}
+
+/// Opens `state` as a form dialog. Every dialog in this module goes through
+/// here, so behavior like the veto rule stays uniform.
+pub(crate) fn open_form<T: FormDialog>(window: &mut Window, cx: &mut App, state: Entity<T>) {
+    window.open_dialog(cx, move |dialog, _window, _cx| {
+        let fields_state = state.clone();
+        let ok_state = state.clone();
+        dialog
+            .title(T::TITLE)
+            .w(px(T::WIDTH))
+            .content(move |content, _window, cx| content.child(T::fields(&fields_state, cx)))
+            .on_ok(move |_, window, cx| T::commit(&ok_state, window, cx))
+    });
+}
+
+/// Live inputs of the extraction dialog, plus everything the OK step needs:
+/// the job inputs are captured once, at open time.
 struct ExtractDialogState {
+    archive_path: PathBuf,
+    indices: Vec<u32>,
+    /// The session's stored password; a typed one wins if non-empty.
+    password: Option<password::Password>,
+    weak: gpui::WeakEntity<ArchiveWorkspace>,
     destination: Entity<InputState>,
-    password: Entity<InputState>,
+    password_input: Entity<InputState>,
     overwrite: OverwriteSpec,
     entire_archive: bool,
 }
@@ -39,6 +79,229 @@ impl ExtractDialogState {
         (OverwriteSpec::Skip, "Skip existing files"),
         (OverwriteSpec::AutoRename, "Auto-rename extracted files"),
     ];
+}
+
+impl FormDialog for ExtractDialogState {
+    const TITLE: &'static str = "Extract";
+    const WIDTH: f32 = 440.0;
+
+    fn fields(state: &Entity<Self>, cx: &App) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let this = state.read(cx);
+        let overwrite = this.overwrite;
+        let entire_archive = this.entire_archive;
+        let state_entity = state.clone();
+
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .child(field_label("Destination folder", muted))
+            .child(
+                h_flex().gap_2().child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(Input::new(&this.destination)),
+                ),
+            )
+            .child(
+                Button::new("browse-destination")
+                    .label("Browse…")
+                    .ghost()
+                    .xsmall()
+                    .on_click({
+                        let state_entity = state_entity.clone();
+                        move |_, window, cx| {
+                            browse_for_destination(state_entity.clone(), window.window_handle(), cx)
+                        }
+                    }),
+            )
+            .child(field_label("Overwrite policy", muted))
+            .child(v_flex().gap_1().children(
+                Self::OVERWRITE_OPTIONS
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, (spec, label))| {
+                        let state_entity = state_entity.clone();
+                        Radio::new(("overwrite-policy", ix))
+                            .label(*label)
+                            .checked(overwrite == *spec)
+                            .on_click(move |_, _, cx| {
+                                state_entity.update(cx, |state, _| {
+                                    state.overwrite = *spec;
+                                });
+                            })
+                    }),
+            ))
+            .child(field_label("Password", muted))
+            .child(div().w(px(240.0)).child(Input::new(&this.password_input)))
+            .child(
+                Checkbox::new("entire-archive")
+                    .label("Extract the entire archive")
+                    .checked(entire_archive)
+                    .on_click({
+                        let state_entity = state_entity.clone();
+                        move |checked, _, cx| {
+                            state_entity.update(cx, |state, _| {
+                                state.entire_archive = *checked;
+                            });
+                        }
+                    }),
+            );
+        if entire_archive {
+            content = content.child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Every entry will be extracted."),
+            );
+        }
+        content
+    }
+
+    fn commit(state: &Entity<Self>, _window: &mut Window, cx: &mut App) -> bool {
+        let (destination, password_text, overwrite, entire_archive) = {
+            let this = state.read(cx);
+            (
+                this.destination.read(cx).value().trim().to_string(),
+                this.password_input.read(cx).value().to_string(),
+                this.overwrite,
+                this.entire_archive,
+            )
+        };
+        if destination.is_empty() {
+            return false; // keep the dialog open
+        }
+        // Build the spec and drop the read borrow before the update below.
+        let (spec, effective_password, weak) = {
+            let this = state.read(cx);
+            let effective_password = (!password_text.is_empty())
+                .then(|| password::Password::new(password_text))
+                .or_else(|| this.password.clone());
+            let spec = JobSpec::Extract {
+                archive: this.archive_path.clone(),
+                items: if entire_archive {
+                    Vec::new()
+                } else {
+                    this.indices.clone()
+                },
+                target: PathBuf::from(destination),
+                overwrite,
+                password_hint: effective_password.is_some(),
+            };
+            (spec, effective_password, this.weak.clone())
+        };
+        weak.update(cx, |this, cx| this.run_job(spec, effective_password, cx))
+            .is_ok()
+    }
+}
+
+/// Live inputs of the workspace export dialog, plus the owning document
+/// (the OK step records the keep-symlinks choice back onto it).
+struct ExportDialogState {
+    weak: gpui::WeakEntity<ArchiveWorkspace>,
+    target: Entity<InputState>,
+    password: Entity<InputState>,
+    format: task::FormatSpec,
+    keep_symlinks: bool,
+}
+
+impl FormDialog for ExportDialogState {
+    const TITLE: &'static str = "Export workspace";
+    const WIDTH: f32 = 440.0;
+
+    fn fields(state: &Entity<Self>, cx: &App) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let this = state.read(cx);
+        let state_entity = state.clone();
+        let formats: Vec<(task::FormatSpec, &'static str)> = vec![
+            (task::FormatSpec::SevenZip, ".7z"),
+            (task::FormatSpec::Zip, ".zip"),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .child(field_label("Archive", muted))
+            .child(div().w_full().child(Input::new(&this.target)))
+            .child(field_label("Format", muted))
+            .child(h_flex().gap_3().children(
+                formats.into_iter().enumerate().map(|(ix, (spec, label))| {
+                    let state_entity = state_entity.clone();
+                    Radio::new(("export-format", ix))
+                        .label(label.to_string())
+                        .checked(this.format == spec)
+                        .on_click(move |_, _, cx| {
+                            state_entity.update(cx, |state, _| {
+                                state.format = spec;
+                            });
+                        })
+                }),
+            ))
+            .child(field_label("Password", muted))
+            .child(div().w(px(240.0)).child(Input::new(&this.password)))
+            .child(
+                Checkbox::new("keep-symlinks")
+                    .label("Keep symbolic links")
+                    .checked(this.keep_symlinks)
+                    .on_click({
+                        let state_entity = state_entity.clone();
+                        move |checked, _, cx| {
+                            state_entity.update(cx, |state, _| {
+                                state.keep_symlinks = *checked;
+                            });
+                        }
+                    }),
+            )
+    }
+
+    fn commit(state: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {
+        let (target, password_text, format, keep_symlinks) = {
+            let this = state.read(cx);
+            (
+                this.target.read(cx).value().trim().to_string(),
+                this.password.read(cx).value().to_string(),
+                this.format,
+                this.keep_symlinks,
+            )
+        };
+        if target.is_empty() {
+            return false; // keep the dialog open
+        }
+        if PathBuf::from(&target).exists() {
+            // The writer truncates the target before reading the inputs, so
+            // overwriting an existing file silently would destroy it.
+            // Confirm first; the dialog stays open until the prompt answers.
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                &format!("{target} already exists.\nOverwrite it?"),
+                None,
+                &["Overwrite", "Cancel"],
+                cx,
+            );
+            let weak = state.read(cx).weak.clone();
+            let window_handle = window.window_handle();
+            cx.spawn(async move |cx| {
+                if answer.await != Ok(prompt_answer::FIRST) {
+                    return; // keep the file, keep the dialog
+                }
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    window.close_dialog(cx);
+                });
+                let _ = weak.update(cx, |this, cx| {
+                    this.keep_symlinks = keep_symlinks;
+                    this.export_to(target, format, password_text, cx);
+                });
+            })
+            .detach();
+            return false; // keep the dialog open for now
+        }
+        let weak = state.read(cx).weak.clone();
+        weak.update(cx, |this, cx| {
+            this.keep_symlinks = keep_symlinks;
+            this.export_to(target, format, password_text, cx);
+        })
+        .is_ok()
+    }
 }
 
 impl ArchiveWorkspace {
@@ -71,128 +334,17 @@ impl ArchiveWorkspace {
                     .masked(true)
             });
             ExtractDialogState {
+                archive_path,
+                indices,
+                password,
+                weak,
                 destination,
-                password: password_input,
+                password_input,
                 overwrite: OverwriteSpec::Ask,
                 entire_archive: false,
             }
         });
-
-        window.open_dialog(cx, move |dialog, _window, _cx| {
-            let dialog_state = state.clone();
-            dialog
-                .title("Extract")
-                .w(px(440.0))
-                .content(move |content, _window, cx| {
-                    let muted = cx.theme().muted_foreground;
-                    let state = dialog_state.read(cx);
-                    let overwrite = state.overwrite;
-                    let entire_archive = state.entire_archive;
-                    let state_entity = dialog_state.clone();
-
-                    let mut content = content
-                        .child(field_label("Destination folder", muted))
-                        .child(
-                            h_flex().gap_2().child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .child(Input::new(&state.destination)),
-                            ),
-                        )
-                        .child(
-                            Button::new("browse-destination")
-                                .label("Browse…")
-                                .ghost()
-                                .xsmall()
-                                .on_click({
-                                    let state_entity = state_entity.clone();
-                                    move |_, window, cx| {
-                                        browse_for_destination(
-                                            state_entity.clone(),
-                                            window.window_handle(),
-                                            cx,
-                                        )
-                                    }
-                                }),
-                        )
-                        .child(field_label("Overwrite policy", muted))
-                        .child(v_flex().gap_1().children(
-                            ExtractDialogState::OVERWRITE_OPTIONS
-                                .iter()
-                                .enumerate()
-                                .map(|(ix, (spec, label))| {
-                                    let state_entity = state_entity.clone();
-                                    Radio::new(("overwrite-policy", ix))
-                                        .label(*label)
-                                        .checked(overwrite == *spec)
-                                        .on_click(move |_, _, cx| {
-                                            state_entity.update(cx, |state, _| {
-                                                state.overwrite = *spec;
-                                            });
-                                        })
-                                }),
-                        ))
-                        .child(field_label("Password", muted))
-                        .child(div().w(px(240.0)).child(Input::new(&state.password)))
-                        .child(
-                            Checkbox::new("entire-archive")
-                                .label("Extract the entire archive")
-                                .checked(entire_archive)
-                                .on_click({
-                                    let state_entity = state_entity.clone();
-                                    move |checked, _, cx| {
-                                        state_entity.update(cx, |state, _| {
-                                            state.entire_archive = *checked;
-                                        });
-                                    }
-                                }),
-                        );
-                    if entire_archive {
-                        content = content.child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child("Every entry will be extracted."),
-                        );
-                    }
-                    content
-                })
-                .on_ok({
-                    let state = state.clone();
-                    let archive_path = archive_path.clone();
-                    let indices = indices.clone();
-                    let password = password.clone();
-                    let weak = weak.clone();
-                    move |_, _, cx| {
-                        let (destination, password_text, overwrite, entire_archive) = {
-                            let state = state.read(cx);
-                            (
-                                state.destination.read(cx).value().to_string(),
-                                state.password.read(cx).value().to_string(),
-                                state.overwrite,
-                                state.entire_archive,
-                            )
-                        };
-                        let destination = destination.trim().to_string();
-                        if destination.is_empty() {
-                            return false; // keep the dialog open
-                        }
-                        let effective_password = (!password_text.is_empty())
-                            .then(|| password::Password::new(password_text))
-                            .or_else(|| password.clone());
-                        let spec = JobSpec::Extract {
-                            archive: archive_path.clone(),
-                            items: if entire_archive { Vec::new() } else { indices.clone() },
-                            target: PathBuf::from(destination),
-                            overwrite,
-                            password_hint: effective_password.is_some(),
-                        };
-                        weak.update(cx, |this, cx| this.run_job(spec, effective_password, cx))
-                            .is_ok()
-                    }
-                })
-        });
+        open_form(window, cx, state);
     }
 
     /// Opens the export dialog for a blank (workspace-mode) document:
@@ -219,113 +371,14 @@ impl ArchiveWorkspace {
                     .masked(true)
             });
             ExportDialogState {
+                weak,
                 target,
                 password,
                 format: task::FormatSpec::SevenZip,
                 keep_symlinks: self.keep_symlinks,
             }
         });
-
-        window.open_dialog(cx, move |dialog, _window, _cx| {
-            let dialog_state = state.clone();
-            dialog
-                .title("Export workspace")
-                .w(px(440.0))
-                .content(move |content, _window, cx| {
-                    let muted = cx.theme().muted_foreground;
-                    let state = dialog_state.read(cx);
-                    let state_entity = dialog_state.clone();
-                    let formats: Vec<(task::FormatSpec, &'static str)> = vec![
-                        (task::FormatSpec::SevenZip, ".7z"),
-                        (task::FormatSpec::Zip, ".zip"),
-                    ];
-                    content
-                        .child(field_label("Archive", muted))
-                        .child(div().w_full().child(Input::new(&state.target)))
-                        .child(field_label("Format", muted))
-                        .child(h_flex().gap_3().children(
-                            formats.into_iter().enumerate().map(|(ix, (spec, label))| {
-                                let state_entity = state_entity.clone();
-                                Radio::new(("export-format", ix))
-                                    .label(label.to_string())
-                                    .checked(state.format == spec)
-                                    .on_click(move |_, _, cx| {
-                                        state_entity.update(cx, |state, _| {
-                                            state.format = spec;
-                                        });
-                                    })
-                            }),
-                        ))
-                        .child(field_label("Password", muted))
-                        .child(div().w(px(240.0)).child(Input::new(&state.password)))
-                        .child(
-                            Checkbox::new("keep-symlinks")
-                                .label("Keep symbolic links")
-                                .checked(state.keep_symlinks)
-                                .on_click({
-                                    let state_entity = state_entity.clone();
-                                    move |checked, _, cx| {
-                                        state_entity.update(cx, |state, _| {
-                                            state.keep_symlinks = *checked;
-                                        });
-                                    }
-                                }),
-                        )
-                })
-                .on_ok({
-                    let state = state.clone();
-                    let weak = weak.clone();
-                    move |_, window, cx| {
-                        let (target, password_text, format, keep_symlinks) = {
-                            let state = state.read(cx);
-                            (
-                                state.target.read(cx).value().to_string(),
-                                state.password.read(cx).value().to_string(),
-                                state.format,
-                                state.keep_symlinks,
-                            )
-                        };
-                        let target = target.trim().to_string();
-                        if target.is_empty() {
-                            return false; // keep the dialog open
-                        }
-                        if PathBuf::from(&target).exists() {
-                            // The writer truncates the target before reading
-                            // the inputs, so overwriting an existing file
-                            // silently would destroy it. Confirm first; the
-                            // dialog stays open until the prompt is answered.
-                            let answer = window.prompt(
-                                PromptLevel::Warning,
-                                &format!("{target} already exists.\nOverwrite it?"),
-                                None,
-                                &["Overwrite", "Cancel"],
-                                cx,
-                            );
-                            let weak = weak.clone();
-                            let window_handle = window.window_handle();
-                            cx.spawn(async move |cx| {
-                                if answer.await != Ok(0) {
-                                    return; // keep the file, keep the dialog
-                                }
-                                let _ = window_handle.update(cx, |_, window, cx| {
-                                    window.close_dialog(cx);
-                                });
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.keep_symlinks = keep_symlinks;
-                                    this.export_to(target, format, password_text, cx);
-                                });
-                            })
-                            .detach();
-                            return false; // keep the dialog open for now
-                        }
-                        weak.update(cx, |this, cx| {
-                            this.keep_symlinks = keep_symlinks;
-                            this.export_to(target, format, password_text, cx);
-                        })
-                        .is_ok()
-                    }
-                })
-        });
+        open_form(window, cx, state);
     }
 }
 
@@ -342,7 +395,6 @@ pub(crate) fn field_label(text: &'static str, color: gpui::Hsla) -> Div {
 /// Folder picker for the extraction dialog's destination field. Runs on the
 /// async rfd API: the synchronous one re-enters the message loop under an
 /// App borrow and crashes on the first timer tick.
-
 fn browse_for_destination(
     state: Entity<ExtractDialogState>,
     window: AnyWindowHandle,
