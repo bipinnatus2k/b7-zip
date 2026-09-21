@@ -1,5 +1,5 @@
 use crate::document::ArchiveWorkspace;
-use crate::document::dialogs::field_label as field_label_pub;
+use crate::components::labeled_field as labeled_field_pub;
 use crate::globals;
 use crate::panels;
 use crate::tab_bar;
@@ -305,8 +305,8 @@ impl MultiWorkspace {
                             let state = dialog_state.read(cx);
                             let state_entity = dialog_state.clone();
                             content
-                                .child(field_label_pub("Source folder", muted))
-                                .child(
+                                .child(labeled_field_pub(
+                                    "Source folder",
                                     h_flex()
                                         .gap_2()
                                         .child(
@@ -328,31 +328,41 @@ impl MultiWorkspace {
                                                     }
                                                 }),
                                         ),
-                                )
-                                .child(field_label_pub("Archive", muted))
-                                .child(div().w_full().child(Input::new(&state.target)))
-                                .child(field_label_pub("Format", muted))
-                                .child(h_flex().gap_3().children(
-                                    vec![
-                                        (task::FormatSpec::SevenZip, ".7z"),
-                                        (task::FormatSpec::Zip, ".zip"),
-                                    ]
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(ix, (spec, label))| {
-                                        let state_entity = state_entity.clone();
-                                        Radio::new(("new-archive-format", ix))
-                                            .label(label.to_string())
-                                            .checked(state.format == spec)
-                                            .on_click(move |_, _, cx| {
-                                                state_entity.update(cx, |state, _| {
-                                                    state.format = spec;
-                                                });
-                                            })
-                                    }),
+                                    muted,
                                 ))
-                                .child(field_label_pub("Password", muted))
-                                .child(div().w(px(240.0)).child(Input::new(&state.password)))
+                                .child(labeled_field_pub(
+                                    "Archive",
+                                    div().w_full().child(Input::new(&state.target)),
+                                    muted,
+                                ))
+                                .child(labeled_field_pub(
+                                    "Format",
+                                    h_flex().gap_3().children(
+                                        vec![
+                                            (task::FormatSpec::SevenZip, ".7z"),
+                                            (task::FormatSpec::Zip, ".zip"),
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(ix, (spec, label))| {
+                                            let state_entity = state_entity.clone();
+                                            Radio::new(("new-archive-format", ix))
+                                                .label(label.to_string())
+                                                .checked(state.format == spec)
+                                                .on_click(move |_, _, cx| {
+                                                    state_entity.update(cx, |state, _| {
+                                                        state.format = spec;
+                                                    });
+                                                })
+                                        }),
+                                    ),
+                                    muted,
+                                ))
+                                .child(labeled_field_pub(
+                                    "Password",
+                                    div().w(px(240.0)).child(Input::new(&state.password)),
+                                    muted,
+                                ))
                                 .child(
                                     Checkbox::new("encrypt-headers")
                                         .label("Encrypt file names")

@@ -12,7 +12,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
-use crate::components::info_row;
+use crate::components::kv_row;
 
 pub struct SettingsPanel {
     focus_handle: FocusHandle,
@@ -203,7 +203,7 @@ impl Render for SettingsPanel {
                     )),
             )
             .child(div().text_xs().text_color(muted).child("ABOUT"))
-            .child(info_row("Settings file", settings_file.display().to_string(), cx))
+            .child(kv_row("Settings file", settings_file.display().to_string(), 160.0, cx))
             .child(
                 div()
                     .flex()

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    div, AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
     ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, SharedString,
     StatefulInteractiveElement as _, Styled, StyledImage as _, Task, Window,
 };
@@ -278,7 +278,9 @@ impl Focusable for PreviewPanel {
 impl Render for PreviewPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.state {
-            PreviewState::Idle => placeholder("Select a file to preview", cx.theme().muted_foreground),
+            PreviewState::Idle => {
+                empty_state("Select a file to preview").into_any_element()
+            }
             PreviewState::Loading => div()
                 .id("preview-loading")
                 .size_full()
@@ -289,8 +291,9 @@ impl Render for PreviewPanel {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(Spinner::new().xsmall())
-                .child("Loading preview…"),
-            PreviewState::Unsupported(reason) => placeholder(reason, cx.theme().muted_foreground),
+                .child("Loading preview…")
+                .into_any_element(),
+            PreviewState::Unsupported(reason) => empty_state(&reason).into_any_element(),
             PreviewState::Ready(content) => match content {
                 PreviewContent::Image(image) => div()
                     .id("preview-image")
@@ -302,27 +305,23 @@ impl Render for PreviewPanel {
                             .object_fit(ObjectFit::Contain)
                             .max_w_full()
                             .max_h_full(),
-                    ),
+                    )
+                    .into_any_element(),
                 PreviewContent::Text(text) => div()
                     .id("preview-text")
                     .size_full()
                     .overflow_y_scroll()
                     .p_2()
                     .text_xs()
-                    .child(text.clone()),
+                    .child(text.clone())
+                    .into_any_element(),
             },
         }
     }
 }
 
-fn placeholder(text: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id("preview-placeholder")
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .text_color(color)
-        .child(text.to_string())
+
+/// The panel's shared empty/unavailable state, from the `ui` design system.
+fn empty_state(text: &str) -> AnyElement {
+    ui::components::EmptyState::new(text).into_any_element()
 }

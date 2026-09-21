@@ -457,17 +457,16 @@ impl Focusable for FilesPanel {
 }
 
 impl Render for FilesPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         if self.snapshot.is_none() {
             return div()
                 .id("files-panel")
                 .size_full()
                 .p_2()
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Open an archive to browse its folders"),
+                    ui::components::EmptyState::new("No archive open")
+                        .description("Open an archive to browse its folders")
+                        .into_any_element(),
                 );
         }
 

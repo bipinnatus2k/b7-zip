@@ -10,10 +10,12 @@ use compare::{
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Context, Div, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
+    AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement,
     Styled, UniformListScrollHandle, Window, div, hsla, px, uniform_list,
 };
+use ui::components::EmptyState;
+
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
@@ -220,21 +222,28 @@ impl Render for DiffPanel {
             .w_full(),
         );
 
-        let content: Div = match &self.content {
-            None => placeholder(
-                if selected.is_some() {
-                    "Loading contents…"
-                } else {
-                    "Select an entry to compare"
-                },
-                muted,
-            ),
-            Some(ContentView::Unavailable(reason)) => placeholder(reason, muted),
+        let content: AnyElement = match &self.content {
+            None => empty_state(if selected.is_some() {
+                "Loading contents…"
+            } else {
+                "Select an entry to compare"
+            })
+            .into_any_element(),
+            Some(ContentView::Unavailable(reason)) => empty_state(reason).into_any_element(),
             Some(ContentView::Binary { base, working }) => {
-                binary_card(base, working, muted, border, success, danger)
+                binary_card(base, working, muted, border, success, danger).into_any_element()
             }
             Some(ContentView::Text { rows }) => {
-                text_rows(Rc::clone(&rows), fg, muted, border, success, danger, &self.rows_scroll)
+                text_rows(
+                    Rc::clone(&rows),
+                    fg,
+                    muted,
+                    border,
+                    success,
+                    danger,
+                    &self.rows_scroll,
+                )
+                .into_any_element()
             }
         };
 
@@ -348,17 +357,7 @@ fn entry_row(
         .child(div().text_xs().text_color(muted).child(summary))
 }
 
-fn placeholder(text: &str, muted: Hsla) -> Div {
-    div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_sm()
-        .text_color(muted)
-        .child(text.to_string())
-}
+
 
 fn binary_card(
     base: &BlobInfo,
@@ -541,4 +540,9 @@ fn diff_row(
                 .child(SharedString::from(right_text)),
         );
     el
+}
+
+/// The panel's shared empty/loading state, from the `ui` design system.
+fn empty_state(text: &str) -> AnyElement {
+    EmptyState::new(text).into_any_element()
 }

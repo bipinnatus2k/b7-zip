@@ -9,6 +9,7 @@
 //! one (see `browse_for_destination`).
 
 use super::ArchiveWorkspace;
+use crate::components::{labeled_field, open_form, prompt_answer, FormDialog};
 use gpui::{
     AnyWindowHandle, App, AppContext, Context, Div, Entity, ParentElement, PromptLevel, Styled,
     Window, div, px,
@@ -20,42 +21,6 @@ use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
 use std::path::PathBuf;
 use task::{JobSpec, OverwriteSpec};
-
-/// Indices into a prompt's button list — `window.prompt` resolves the
-/// answer to the button position, and raw numbers at the call sites
-/// invited drift when the button order changed.
-pub(crate) mod prompt_answer {
-    pub const FIRST: usize = 0;
-}
-
-/// The form-dialog contract: one state entity, one field renderer, one
-/// commit step.
-pub(crate) trait FormDialog: Sized + 'static {
-    const TITLE: &'static str;
-    const WIDTH: f32;
-    /// Draws the fields; called once per frame while the dialog is up.
-    /// Takes the state entity (not `&self`) so control handlers can clone
-    /// and update it.
-    fn fields(state: &Entity<Self>, cx: &App) -> Div;
-    /// Validates and acts on OK. Takes the entity so inputs can be read in
-    /// a short borrow before any `&mut App` work. `false` keeps the dialog
-    /// open.
-    fn commit(state: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool;
-}
-
-/// Opens `state` as a form dialog. Every dialog in this module goes through
-/// here, so behavior like the veto rule stays uniform.
-pub(crate) fn open_form<T: FormDialog>(window: &mut Window, cx: &mut App, state: Entity<T>) {
-    window.open_dialog(cx, move |dialog, _window, _cx| {
-        let fields_state = state.clone();
-        let ok_state = state.clone();
-        dialog
-            .title(T::TITLE)
-            .w(px(T::WIDTH))
-            .content(move |content, _window, cx| content.child(T::fields(&fields_state, cx)))
-            .on_ok(move |_, window, cx| T::commit(&ok_state, window, cx))
-    });
-}
 
 /// Live inputs of the extraction dialog, plus everything the OK step needs:
 /// the job inputs are captured once, at open time.
@@ -95,15 +60,16 @@ impl FormDialog for ExtractDialogState {
         let mut content = div()
             .flex()
             .flex_col()
-            .child(field_label("Destination folder", muted))
-            .child(
+            .child(labeled_field(
+                "Destination folder",
                 h_flex().gap_2().child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .child(Input::new(&this.destination)),
                 ),
-            )
+                muted,
+            ))
             .child(
                 Button::new("browse-destination")
                     .label("Browse…")
@@ -116,8 +82,9 @@ impl FormDialog for ExtractDialogState {
                         }
                     }),
             )
-            .child(field_label("Overwrite policy", muted))
-            .child(v_flex().gap_1().children(
+            .child(labeled_field(
+                "Overwrite policy",
+                v_flex().gap_1().children(
                 Self::OVERWRITE_OPTIONS
                     .iter()
                     .enumerate()
@@ -132,9 +99,14 @@ impl FormDialog for ExtractDialogState {
                                 });
                             })
                     }),
+                ),
+                muted,
             ))
-            .child(field_label("Password", muted))
-            .child(div().w(px(240.0)).child(Input::new(&this.password_input)))
+            .child(labeled_field(
+                "Password",
+                div().w(px(240.0)).child(Input::new(&this.password_input)),
+                muted,
+            ))
             .child(
                 Checkbox::new("entire-archive")
                     .label("Extract the entire archive")
@@ -221,24 +193,33 @@ impl FormDialog for ExportDialogState {
         div()
             .flex()
             .flex_col()
-            .child(field_label("Archive", muted))
-            .child(div().w_full().child(Input::new(&this.target)))
-            .child(field_label("Format", muted))
-            .child(h_flex().gap_3().children(
-                formats.into_iter().enumerate().map(|(ix, (spec, label))| {
-                    let state_entity = state_entity.clone();
-                    Radio::new(("export-format", ix))
-                        .label(label.to_string())
-                        .checked(this.format == spec)
-                        .on_click(move |_, _, cx| {
-                            state_entity.update(cx, |state, _| {
-                                state.format = spec;
-                            });
-                        })
-                }),
+            .child(labeled_field(
+                "Archive",
+                div().w_full().child(Input::new(&this.target)),
+                muted,
             ))
-            .child(field_label("Password", muted))
-            .child(div().w(px(240.0)).child(Input::new(&this.password)))
+            .child(labeled_field(
+                "Format",
+                h_flex().gap_3().children(
+                    formats.into_iter().enumerate().map(|(ix, (spec, label))| {
+                        let state_entity = state_entity.clone();
+                        Radio::new(("export-format", ix))
+                            .label(label.to_string())
+                            .checked(this.format == spec)
+                            .on_click(move |_, _, cx| {
+                                state_entity.update(cx, |state, _| {
+                                    state.format = spec;
+                                });
+                            })
+                    }),
+                ),
+                muted,
+            ))
+            .child(labeled_field(
+                "Password",
+                div().w(px(240.0)).child(Input::new(&this.password)),
+                muted,
+            ))
             .child(
                 Checkbox::new("keep-symlinks")
                     .label("Keep symbolic links")
@@ -380,16 +361,6 @@ impl ArchiveWorkspace {
         });
         open_form(window, cx, state);
     }
-}
-
-/// A small muted caption above a dialog field.
-pub(crate) fn field_label(text: &'static str, color: gpui::Hsla) -> Div {
-    div()
-        .pt_2()
-        .pb_1()
-        .text_xs()
-        .text_color(color)
-        .child(text)
 }
 
 /// Folder picker for the extraction dialog's destination field. Runs on the

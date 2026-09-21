@@ -1,23 +1,44 @@
-use gpui::{div, px, App, Div, ElementId, ParentElement, SharedString, Styled, AnyElement, IntoElement, Action};
+//! The crate's shared UI building blocks: the action button, tab titles,
+//! key-value rows, and the form-dialog scaffolding ([`dialog`]). Anything a
+//! second view needs is a candidate for this module; the `ui` design-system
+//! components (e.g. `ui::components::EmptyState`) stay the first choice
+//! before anything is added here.
+
+pub(crate) mod dialog;
+
+pub(crate) use dialog::{FormDialog, labeled_field, open_form, prompt_answer};
+
+use gpui::{
+    div, px, Action, AnyElement, App, Div, ElementId, IntoElement, ParentElement, SharedString,
+    Styled,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable as _};
 
 use crate::keymap::WORKSPACE_CONTEXT;
 
-pub(crate) fn info_row(label: &'static str, value: String, cx: &App) -> Div {
+/// A `label: value` row, the shape every details view (properties,
+/// checksums, devtools, settings paths) renders. `label_width` varies per
+/// caller; the muted label column is shared.
+pub(crate) fn kv_row(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    label_width: f32,
+    cx: &App,
+) -> Div {
     div()
         .flex()
         .flex_row()
         .gap_3()
         .child(
             div()
-                .w(px(160.0))
+                .w(px(label_width))
                 .flex_shrink_0()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(label),
+                .child(label.into()),
         )
-        .child(div().text_xs().child(value))
+        .child(div().text_xs().child(value.into()))
 }
 
 /// The element drawn inside a tab: an icon plus a label.

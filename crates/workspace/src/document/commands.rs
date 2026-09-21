@@ -4,6 +4,7 @@
 //! the dialogs call in.
 
 use super::ArchiveWorkspace;
+use crate::components::kv_row;
 use crate::globals;
 use crate::panels::diff_panel::{DiffContentProvider, DiffPanel};
 use crate::providers::{CrossWorkspaceProvider, SessionDiffProvider};
@@ -17,7 +18,7 @@ use gpui::{
     PromptLevel, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, hsla, px,
 };
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, WindowExt};
+use gpui_kit::component::WindowExt;
 use session::ArchiveSession;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -246,7 +247,6 @@ impl ArchiveWorkspace {
             };
             let _ = window.update(cx, |_, window, cx| {
                 window.open_dialog(cx, move |dialog, _window, cx| {
-                    let muted = cx.theme().muted_foreground;
                     let results = results.clone();
                     let items: Vec<gpui::AnyElement> = results
                         .into_iter()
@@ -254,27 +254,8 @@ impl ArchiveWorkspace {
                             let rows: Vec<gpui::AnyElement> = digests
                                 .into_iter()
                                 .map(|(label, digest)| {
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .gap_3()
+                                    kv_row(label, digest, 70.0, cx)
                                         .py_0p5()
-                                        .child(
-                                            div()
-                                                .w(px(70.0))
-                                                .flex_shrink_0()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(label),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .truncate()
-                                                .text_xs()
-                                                .child(digest),
-                                        )
                                         .into_any_element()
                                 })
                                 .collect();
@@ -655,33 +636,11 @@ impl ArchiveWorkspace {
                     ]
                 };
                 window.open_dialog(cx, move |dialog, window, cx| {
-                    let muted = cx.theme().muted_foreground;
                     let rows = rows.clone();
                     let items: Vec<gpui::AnyElement> = rows
                         .into_iter()
                         .map(|(label, value)| {
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap_3()
-                                .py_0p5()
-                                .child(
-                                    div()
-                                        .w(px(110.0))
-                                        .flex_shrink_0()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(label),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .truncate()
-                                        .text_xs()
-                                        .child(value),
-                                )
-                                .into_any_element()
+                            kv_row(label, value, 110.0, cx).py_0p5().into_any_element()
                         })
                         .collect();
                     let _ = window;

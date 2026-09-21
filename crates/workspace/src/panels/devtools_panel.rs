@@ -10,7 +10,7 @@ use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::{ActiveTheme, Disableable as _, IconName, Sizable};
-use crate::components::{info_row, panel_title};
+use crate::components::{kv_row, panel_title};
 
 pub struct DevToolsPanel {
     focus_handle: FocusHandle,
@@ -96,34 +96,37 @@ impl Render for DevToolsPanel {
                     .text_color(cx.theme().muted)
                     .child("APPLICATION"),
             )
-            .child(info_row("Version", format!("{version} ({profile})"), cx))
-            .child(info_row(
+            .child(kv_row("Version", format!("{version} ({profile})"), 160.0, cx))
+            .child(kv_row(
                 "7-Zip engine",
                 if snap.loaded {
-                    "loaded".into()
+                    "loaded".to_string()
                 } else {
-                    "NOT loaded".into()
+                    "NOT loaded".to_string()
                 },
+                160.0,
                 cx,
             ))
-            .child(info_row("Open sessions", snap.session_count.to_string(), cx))
+            .child(kv_row("Open sessions", snap.session_count.to_string(), 160.0, cx))
             .child(div().text_xs().text_color(cx.theme().muted).child("TELEMETRY"))
-            .child(info_row(
+            .child(kv_row(
                 "Enabled",
                 if snap.telemetry_enabled {
-                    "yes".into()
+                    "yes".to_string()
                 } else {
                     "no (opt-in)".to_string()
                 },
+                160.0,
                 cx,
             ))
-            .child(info_row(
+            .child(kv_row(
                 "Sentry DSN",
                 if snap.dsn_missing {
-                    "not configured".into()
+                    "not configured".to_string()
                 } else {
-                    "configured".into()
+                    "configured".to_string()
                 },
+                160.0,
                 cx,
             ))
             .child(
