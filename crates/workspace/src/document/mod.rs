@@ -425,13 +425,20 @@ impl ArchiveWorkspace {
             let (opened, content_encrypted, path) = opened;
             match opened {
                 Ok(session) => {
-                    let bound = cx.update(|cx| globals::sessions(cx).insert(session).ok());
+                    let bound = cx.update(|cx| globals::sessions(cx).insert(session));
                     let _ = weak.update(cx, |this, cx| {
                         this.failed = false;
                         this.needs_password = false;
                         this.pending_open = None;
-                        if let Some(session) = bound {
-                            this.bind_session(session, cx);
+                        match bound {
+                            Ok(session) => this.bind_session(session, cx),
+                            // The session store rejected the id (an
+                            // existing session with it): surface it instead
+                            // of leaving the tab on "Opening…" forever.
+                            Err(err) => {
+                                this.failed = true;
+                                this.status = Some(format!("Open failed: {err}").into());
+                            }
                         }
                         // Content-encrypted without a stored password: warn
                         // before the first extraction fails.

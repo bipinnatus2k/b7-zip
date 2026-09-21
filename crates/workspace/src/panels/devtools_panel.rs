@@ -13,10 +13,6 @@ use gpui_kit::component::{ActiveTheme, Disableable as _, IconName, Sizable};
 use crate::components::{info_row, panel_title};
 
 pub struct DevToolsPanel {
-    loaded: bool,
-    session_count: usize,
-    telemetry_enabled: bool,
-    dsn: bool,
     focus_handle: FocusHandle,
 }
 
@@ -42,30 +38,40 @@ impl Panel for DevToolsPanel {
 
 impl DevToolsPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-
-        let engine = globals::engine(cx).is_some();
-        let session_count = globals::sessions(cx).all().len();
-        let telemetry = settings::global(cx).telemetry_enabled;
-        let dsn = settings::global(cx)
-            .telemetry_dsn
-            .as_deref()
-            .unwrap_or("")
-            .trim()
-            .is_empty();
-
         Self {
-            loaded: engine,
-            session_count,
-            telemetry_enabled: telemetry,
-            dsn,
             focus_handle: cx.focus_handle(),
         }
     }
+
+    /// Reads engine/session/settings state at render time: this panel
+    /// displays live app status, so a construction-time snapshot went stale
+    /// the first time the user flipped a toggle.
+    fn snapshot(&self, cx: &App) -> DevToolsSnapshot {
+        DevToolsSnapshot {
+            loaded: globals::engine(cx).is_some(),
+            session_count: globals::sessions(cx).all().len(),
+            telemetry_enabled: settings::global(cx).telemetry_enabled,
+            dsn_missing: settings::global(cx)
+                .telemetry_dsn
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty(),
+        }
+    }
+}
+
+struct DevToolsSnapshot {
+    loaded: bool,
+    session_count: usize,
+    telemetry_enabled: bool,
+    dsn_missing: bool,
 }
 
 
 impl Render for DevToolsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snap = self.snapshot(cx);
         let version = env!("CARGO_PKG_VERSION");
         let profile = if cfg!(debug_assertions) {
             "debug"
@@ -93,18 +99,18 @@ impl Render for DevToolsPanel {
             .child(info_row("Version", format!("{version} ({profile})"), cx))
             .child(info_row(
                 "7-Zip engine",
-                if self.loaded {
+                if snap.loaded {
                     "loaded".into()
                 } else {
                     "NOT loaded".into()
                 },
                 cx,
             ))
-            .child(info_row("Open sessions", self.session_count.to_string(), cx))
+            .child(info_row("Open sessions", snap.session_count.to_string(), cx))
             .child(div().text_xs().text_color(cx.theme().muted).child("TELEMETRY"))
             .child(info_row(
                 "Enabled",
-                if self.telemetry_enabled {
+                if snap.telemetry_enabled {
                     "yes".into()
                 } else {
                     "no (opt-in)".to_string()
@@ -113,7 +119,7 @@ impl Render for DevToolsPanel {
             ))
             .child(info_row(
                 "Sentry DSN",
-                if self.dsn {
+                if snap.dsn_missing {
                     "not configured".into()
                 } else {
                     "configured".into()
@@ -127,7 +133,7 @@ impl Render for DevToolsPanel {
                     .gap_2()
                     .child(
                         Button::new("toggle-telemetry")
-                            .label(if self.telemetry_enabled {
+                            .label(if snap.telemetry_enabled {
                                 "Disable telemetry"
                             } else {
                                 "Enable telemetry"
@@ -146,7 +152,7 @@ impl Render for DevToolsPanel {
                             .label("Send pending reports")
                             .ghost()
                             .xsmall()
-                            .disabled(!self.telemetry_enabled || self.dsn)
+                            .disabled(!snap.telemetry_enabled || snap.dsn_missing)
                             .on_click(cx.listener(|_, _, _, cx| {
                                 let Some(dsn) = settings::global(cx)
                                     .telemetry_dsn

@@ -34,7 +34,10 @@ const RESTORE_ACTION_ID: &str = "restore";
 pub struct ProgressPanel {
     focus_handle: FocusHandle,
     title: SharedString,
-    finished: Option<(bool, String)>,
+    /// (success, message, typed error) of the terminal state. The kind —
+    /// not the message — is what distinguishes a cancellation from a
+    /// failure when the card renders.
+    finished: Option<(bool, String, Option<TaskErrorKind>)>,
     processed: u64,
     total: Option<u64>,
     current_file: Option<String>,
@@ -207,7 +210,7 @@ impl ProgressPanel {
                     message,
                     error,
                 } => {
-                    self.finished = Some((success, message.clone()));
+                    self.finished = Some((success, message.clone(), error));
                     self.paused = false;
                     self.pause.store(false, Ordering::Relaxed);
                     self.rx = None;
@@ -230,7 +233,7 @@ impl ProgressPanel {
         }
         if disconnected {
             self.finished =
-                Some((false, "task worker stopped unexpectedly".into()));
+                Some((false, "task worker stopped unexpectedly".into(), None));
             self.rx = None;
             self._poll = None;
             self.tray_percent = None;
@@ -408,8 +411,8 @@ impl Render for ProgressPanel {
                 }))
         };
 
-        if let Some((success, message)) = &self.finished {
-            let cancelled = message == "operation cancelled";
+        if let Some((success, message, error)) = &self.finished {
+            let cancelled = !success && *error == Some(TaskErrorKind::Cancelled);
             let (headline, accent): (SharedString, gpui::Hsla) = if *success {
                 ("Completed successfully".into(), success_color)
             } else if cancelled {

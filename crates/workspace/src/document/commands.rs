@@ -728,10 +728,11 @@ impl ArchiveWorkspace {
                     let weak = weak.clone();
                     let rows = items
                         .into_iter()
-                        .map(|(title, target_session)| {
+                        .enumerate()
+                        .map(|(ix, (title, target_session))| {
                             let weak = weak.clone();
                             div()
-                                .id(SharedString::from(format!("cmp-{title}")))
+                                .id(("cmp-row", ix))
                                 .px_2()
                                 .py_1p5()
                                 .rounded_sm()
@@ -972,8 +973,11 @@ impl ArchiveWorkspace {
                 return; // dialog dismissed
             };
             let path = picked.path().to_path_buf();
-            let json = serde_json::to_string_pretty(&record).unwrap_or_default();
-            let written = std::fs::write(&path, json).is_ok();
+            // A serialization failure must not write an empty "saved" file.
+            let written = match serde_json::to_string_pretty(&record) {
+                Ok(json) => std::fs::write(&path, json).is_ok(),
+                Err(_) => false,
+            };
             let _ = weak.update(cx, |this, cx| {
                 this.status = Some(if written {
                     format!("Saved edit record to {}", path.display()).into()
