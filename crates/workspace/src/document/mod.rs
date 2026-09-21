@@ -1110,12 +1110,6 @@ impl ArchiveWorkspace {
 
 impl Render for ArchiveWorkspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A hidden dock tab never renders, so this stamp is how the dock
-        // "Files" panel knows which archive is on screen.
-        if self.session.is_some() {
-            let entity = cx.entity();
-            globals::set_active_archive(cx, entity.downgrade());
-        }
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let changes = self.snapshot_changes();

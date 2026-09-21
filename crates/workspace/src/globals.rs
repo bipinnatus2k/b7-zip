@@ -36,12 +36,12 @@ pub struct DockAreaGlobal(Option<gpui::WeakEntity<gpui_kit::component::dock::Doc
 
 impl Global for DockAreaGlobal {}
 
-/// The archive workspace whose tab is currently displayed. Stamped by
-/// `ArchiveWorkspace::render` — a hidden dock tab never renders, so the last
-/// visible tab wins with no event plumbing. Single-slot by the same
-/// concession as the other host globals (multi-window overwrite is accepted
-/// debt); home tabs never stamp, so the tree keeps showing the last archive
-/// while the home tab is on screen.
+/// The archive workspace whose tab is currently displayed, derived from the
+/// dock layout by `MultiWorkspace::render` — the single source of truth for
+/// "which archive is on screen". When the center shows no archive (home,
+/// settings, …) the shell leaves the last value in place, so the sidebar
+/// keeps its tree across tab switches. Single-slot by the same concession
+/// as the other host globals (multi-window overwrite is accepted debt).
 #[derive(Default)]
 pub struct ActiveArchiveGlobal(Option<WeakEntity<ArchiveWorkspace>>);
 

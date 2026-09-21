@@ -538,6 +538,11 @@ impl MultiWorkspace {
             window,
             |this, dock_area, ev: &DockEvent, window, cx| match ev {
                 DockEvent::LayoutChanged => {
+                    // Repaint the shell: the active archive global is
+                    // derived from the layout at render time (Phase of the
+                    // toolbar/status line), so a tab switch or move must
+                    // re-render even when nothing else changed.
+                    cx.notify();
                     // Drop bookkeeping for panels the dock already removed.
                     this.prune(window, cx);
                     // Refuse cross-zone moves before persisting the layout.
@@ -1013,11 +1018,23 @@ impl Render for MultiWorkspace {
         let dialog_layer = Root::render_dialog_layer(window, cx);
         let notification_layer = Root::render_notification_layer(window, cx);
 
+        // The active archive is derived from the dock layout here — the
+        // single source of truth — and published for the sidebar panels,
+        // replacing the old "stamp it during the document's render" trick
+        // (a hidden tab never renders, so the stamp went stale whenever a
+        // non-document panel took the center). When the center shows no
+        // archive (home, settings, …) the last archive stays published, so
+        // the sidebar keeps its tree while switching tabs.
+        let active = self.active_center_workspace(cx);
+        if let Some(workspace) = &active {
+            globals::set_active_archive(cx, workspace.downgrade());
+        }
+
         // The toolbar follows the document on screen: the active center
         // tab's workspace draws it. `None` (home tab, settings, diff, …)
         // means no row at all — the dock simply moves up.
-        let toolbar = self
-            .active_center_workspace(cx)
+        let toolbar = active
+            .clone()
             .map(|workspace| {
                 workspace.update(cx, |workspace, cx| workspace.render_toolbar(window, cx))
             })
@@ -1118,8 +1135,8 @@ impl Render for MultiWorkspace {
                 // The merged status bar: the left half shows the focused
                 // workspace's status line (message / selection summary), the
                 // right half holds the dock visibility toggles.
-                let status = self
-                    .active_center_workspace(cx)
+                let status = active
+                    .as_ref()
                     .map(|workspace| workspace.read(cx).status_line(cx));
                 let (muted, primary) = (cx.theme().muted_foreground, cx.theme().primary);
                 let mut bar = StatusBar::new();
