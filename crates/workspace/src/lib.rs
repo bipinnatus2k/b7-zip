@@ -12,6 +12,7 @@ pub mod progress_panel;
 pub mod globals;
 mod providers;
 mod record;
+mod session_lock;
 pub(crate) mod tab_bar;
 pub mod panels;
 pub mod components;

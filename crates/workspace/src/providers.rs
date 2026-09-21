@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use session::ArchiveSession;
 
 use crate::panels::diff_panel::{DiffContentProvider, Side};
+use crate::session_lock::lock;
 
 /// Serves diff-panel content out of two open sessions: the Base side is the
 /// source workspace, the Working side the comparison target. Both sides read
@@ -24,7 +25,7 @@ impl DiffContentProvider for CrossWorkspaceProvider {
             Side::Working => &self.target,
         };
         let (archive_path, index, password) = {
-            let session = session.lock().expect("session lock poisoned");
+            let session = lock(&session);
             let overlay = session.overlay();
             let node_id = overlay
                 .working()
@@ -66,7 +67,7 @@ impl SessionDiffProvider {
 
     /// The archive index of `path` in the base tree, if it is a file there.
     fn base_index(&self, path: &str) -> Option<u32> {
-        let session = self.session.lock().expect("session lock poisoned");
+        let session = lock(&self.session);
         let id = session.overlay().base().resolve_path(path)?;
         session.overlay().base().node(id)?.archive_index()
     }
@@ -78,7 +79,7 @@ impl DiffContentProvider for SessionDiffProvider {
             Side::Base => {
                 let index = self.base_index(path)?;
                 let (archive_path, password) = {
-                    let session = self.session.lock().expect("session lock poisoned");
+                    let session = lock(&self.session);
                     (
                         session.archive_path().to_path_buf(),
                         session.password().cloned(),
@@ -92,7 +93,7 @@ impl DiffContentProvider for SessionDiffProvider {
                 // Extracted-but-unedited entries have no work-dir file; their
                 // content is identical to base by definition.
                 let (work_dir, password) = {
-                    let session = self.session.lock().expect("session lock poisoned");
+                    let session = lock(&self.session);
                     (
                         session.work_dir().to_path_buf(),
                         session.password().cloned(),
@@ -103,12 +104,7 @@ impl DiffContentProvider for SessionDiffProvider {
                     return Some(bytes);
                 }
                 let index = self.base_index(path)?;
-                let archive_path = self
-                    .session
-                    .lock()
-                    .expect("session lock poisoned")
-                    .archive_path()
-                    .to_path_buf();
+                let archive_path = lock(&self.session).archive_path().to_path_buf();
                 self.engine
                     .extract_to_buffer(&archive_path, index, password.as_ref())
                     .ok()

@@ -1,26 +1,26 @@
 use crate::archive_workspace::ArchiveWorkspace;
+use crate::archive_workspace::field_label as field_label_pub;
 use crate::globals;
 use crate::panels;
 use crate::tab_bar;
 use crate::take_pending_open;
 use anyhow::Context as _;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{Anchor, div, px, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, StatefulInteractiveElement, Styled, Task, WeakEntity, Window};
+use gpui::{Anchor, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div, px};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dock::{ClosePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, ToggleZoom, panel_handle};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dock::{ClosePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, ToggleZoom, panel_handle};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::radio::Radio;
-use crate::archive_workspace::field_label as field_label_pub;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{ActiveTheme, IconName, Root, Sizable, TitleBar, WindowExt, h_flex};
 use multi_workspace_core::{Adapter, Core, RemovalIntent};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Bump when the default layout changes; stale saved layouts then offer a
@@ -196,7 +196,7 @@ impl MultiWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = cx.new(|cx| crate::devtools_panel::DevToolsPanel::new(cx));
+        let panel = cx.new(|cx| crate::panels::devtools_panel::DevToolsPanel::new(cx));
         globals::open_center_panel(cx, panel, window);
     }
 
@@ -207,7 +207,7 @@ impl MultiWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = cx.new(|cx| crate::settings_panel::SettingsPanel::new(window, cx));
+        let panel = cx.new(|cx| crate::panels::settings_panel::SettingsPanel::new(window, cx));
         globals::open_center_panel(cx, panel, window);
     }
 
@@ -505,7 +505,7 @@ impl MultiWorkspace {
                 return;
             };
             let _ = window.update(cx, |_, window, cx| {
-                let _ = host.update(cx, |host, cx| host.open_archive(path, window, cx, true));
+                let _ = host.update(cx, |host, cx| host.open_archive(path, window, cx));
             });
         })
         .detach();
@@ -543,6 +543,7 @@ impl MultiWorkspace {
         home.update(cx, |home, _| home.set_window(window_handle));
 
         match Self::load_layout(dock_area.clone(), window, cx) {
+
             Ok(true) => {}
             // No saved layout yet (fresh install): build the default
             // quietly — this is the normal first-run path, not an error.
@@ -617,22 +618,14 @@ impl MultiWorkspace {
 
         // Archives requested on the command line open into tabs now.
         for path in take_pending_open(cx) {
-            this.open_archive(path, window, cx, false);
+            this.open_archive(path, window, cx);
         }
         this
     }
 
     /// Opens an archive into a new tab, or activates the tab that already
     /// holds it. Duplicate detection keys on the lowercased canonical path.
-    /// `interactive` reports whether the user just asked for this (dialogs
-    /// allowed) or it came from the startup arguments.
-    pub fn open_archive(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        interactive: bool,
-    ) {
+        pub fn open_archive(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let key = canonical.to_string_lossy().to_lowercase();
 
@@ -652,7 +645,7 @@ impl MultiWorkspace {
             return;
         }
 
-        let entity = ArchiveWorkspace::open_archive(canonical, window, cx, interactive);
+        let entity = ArchiveWorkspace::open_archive(canonical, window, cx);
         let id = entity.entity_id();
         self.adapter.keys.borrow_mut().insert(id, key);
         globals::register_workspace(cx, id.as_u64(), entity.downgrade());
@@ -1029,12 +1022,12 @@ fn app_menu_button() -> impl IntoElement {
         .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
             let menu = menu.menu(
                 "Open Archive…",
-                Box::new(app_action::OpenArchiveDialog) as Box<dyn gpui::Action>,
+                Box::new(app_action::OpenArchiveDialog),
             );
             let menu = menu
                 .menu(
                     "New Archive…",
-                    Box::new(app_action::NewArchiveDialog) as Box<dyn gpui::Action>,
+                    Box::new(app_action::NewArchiveDialog),
                 )
                 .menu(
                     "New Workspace",

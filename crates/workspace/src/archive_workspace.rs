@@ -6,6 +6,7 @@ use crate::globals;
 use crate::panels::diff_panel::{DiffContentProvider, DiffPanel, Side};
 use crate::providers::{CrossWorkspaceProvider, SessionDiffProvider};
 use crate::record::{RecordItem, WorkspaceEditRecord, WORKSPACE_RECORD_VERSION, collect_manifest};
+use crate::session_lock::{self, SessionSnapshot};
 use app_action::{
     AddFiles, ChecksumSelected, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces,
     ExtractSelected, NavigateUp, OpenSelected, RenameEntry, SelectAllEntries, ShowProperties,
@@ -209,8 +210,10 @@ impl Panel for ArchiveWorkspace {
 }
 
 impl ArchiveWorkspace {
-    /// An empty tab that offers opening an archive.
-    pub fn home(cx: &mut Context<Self>) -> Self {
+    /// The field defaults every constructor starts from; the entry points
+    /// below overwrite only what differs, so a new field has exactly one
+    /// place to gain its default.
+    fn blank(cx: &mut Context<Self>) -> Self {
         let (explorer, subscriptions) = Self::build_explorer(cx);
         Self {
             focus_handle: cx.focus_handle(),
@@ -237,6 +240,11 @@ impl ArchiveWorkspace {
         }
     }
 
+    /// An empty tab that offers opening an archive.
+    pub fn home(cx: &mut Context<Self>) -> Self {
+        Self::blank(cx)
+    }
+
     /// Fills in the hosting window so prompts and dialogs work from events
     /// that carry no window reference.
     pub fn set_window(&mut self, window: AnyWindowHandle) {
@@ -252,30 +260,10 @@ impl ArchiveWorkspace {
         cx: &mut App,
     ) -> Entity<Self> {
         let entity = cx.new(|cx| {
-            let (explorer, subscriptions) = Self::build_explorer(cx);
-            Self {
-                focus_handle: cx.focus_handle(),
-                explorer,
-                session: None,
-                archive_path: None,
-                title,
-                dirty: false,
-                status: None,
-                failed: false,
-                has_archive: false,
-                keep_symlinks: true,
-                needs_password: false,
-                password_entry: None,
-                pending_open: None,
-                changes_open: false,
-                changes_scroll: UniformListScrollHandle::new(),
-                changes_cache: Vec::new(),
-                tree_fingerprint: 0,
-                comment: None,
-                window: Some(window.window_handle()),
-                _subscriptions: subscriptions,
-                _watch: None,
-            }
+            let mut this = Self::blank(cx);
+            this.title = title;
+            this.window = Some(window.window_handle());
+            this
         });
 
         let Some(engine) = globals::engine(cx) else {
@@ -338,7 +326,7 @@ impl ArchiveWorkspace {
             };
             let mut missing = 0usize;
             {
-                let mut session = session.lock().expect("session lock poisoned");
+                let mut session = session_lock::lock(&session);
                 for item in &record.items {
                     if session.ingest_file(&item.fs_path, &item.archive_path).is_err() {
                         missing += 1;
@@ -379,47 +367,23 @@ impl ArchiveWorkspace {
 
     /// Creates the tab for `path` and loads its session in the background.
     /// Header-encrypted archives (encrypted file names) prompt for a password
-    /// before opening; wrong passwords offer a retry from the toolbar.
-    ///
-    /// `interactive` must be false on the startup path: the window is still
-    /// being built there and dialogs cannot open yet, so a pending password
-    /// is surfaced through the toolbar button instead.
-    pub fn open_archive(
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut App,
-        interactive: bool,
-    ) -> Entity<Self> {
+    /// before opening; wrong passwords offer a retry from the toolbar. The
+    /// startup path shares this code: a pending password there surfaces
+    /// through the toolbar button, which needs no dialog.
+    pub fn open_archive(path: PathBuf, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let title: SharedString = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string())
             .into();
         let entity = cx.new(|cx| {
-            let (explorer, subscriptions) = Self::build_explorer(cx);
-            Self {
-                focus_handle: cx.focus_handle(),
-                explorer,
-                session: None,
-                archive_path: Some(path.clone()),
-                title,
-                dirty: false,
-                status: Some("Opening…".into()),
-                failed: false,
-                has_archive: true,
-                keep_symlinks: true,
-                needs_password: false,
-                password_entry: None,
-                pending_open: None,
-                changes_open: false,
-                changes_scroll: UniformListScrollHandle::new(),
-                changes_cache: Vec::new(),
-                tree_fingerprint: 0,
-                comment: None,
-                window: Some(window.window_handle()),
-                _subscriptions: subscriptions,
-                _watch: None,
-            }
+            let mut this = Self::blank(cx);
+            this.archive_path = Some(path.clone());
+            this.title = title;
+            this.status = Some("Opening…".into());
+            this.has_archive = true;
+            this.window = Some(window.window_handle());
+            this
         });
 
         let Some(engine) = globals::engine(cx) else {
@@ -551,9 +515,7 @@ impl ArchiveWorkspace {
             // Content-encrypted archive already open: just store the password
             // for the next extraction.
             if let Some(session) = &self.session {
-                session
-                    .lock()
-                    .expect("session lock poisoned")
+                session_lock::lock(&session)
                     .set_password(Some(password::Password::new(password)));
                 self.needs_password = false;
                 self.status = Some("Password set — retry the operation".into());
@@ -599,7 +561,7 @@ impl ArchiveWorkspace {
         {
             // The lock is known to be free right after a bind; take what the
             // header and the sidebar's initial overlay digest need in one go.
-            let bound = session.lock().expect("session lock poisoned");
+            let bound = session_lock::lock(&session);
             settings::update(cx, |settings| {
                 settings.push_recent_archive(&bound.archive_path().display().to_string());
             });
@@ -726,7 +688,7 @@ impl ArchiveWorkspace {
         self.status = Some("Committing…".into());
         cx.notify();
         cx.background_spawn(async move {
-            let mut session = session.lock().expect("session lock poisoned");
+            let mut session = session_lock::lock(&session);
             session.commit().map(|_| ()).map_err(|err| err.to_string())
         })
     }
@@ -743,7 +705,7 @@ impl ArchiveWorkspace {
 
     pub fn discard(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = &self.session {
-            session.lock().expect("session lock poisoned").discard();
+            session_lock::lock(&session).discard();
         }
         self.after_write(Ok(()), cx);
     }
@@ -775,7 +737,7 @@ impl ArchiveWorkspace {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut session = session.lock().expect("session lock poisoned");
+                    let mut session = session_lock::lock(&session);
                     session.discard_change(id)
                 })
                 .await;
@@ -810,7 +772,7 @@ impl ArchiveWorkspace {
     /// not leak temp state in the session store.
     pub fn cleanup(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.session.take() {
-            let id = session.lock().expect("session lock poisoned").id();
+            let id = session_lock::lock(&session).id();
             globals::sessions(cx).remove(id);
         }
     }
@@ -1225,7 +1187,7 @@ impl ArchiveWorkspace {
                     let mut results = Vec::new();
                     for (name, index) in targets {
                         let extracted = {
-                            let mut session = session.lock().expect("session lock poisoned");
+                            let mut session = session_lock::lock(&session);
                             session.extract_to_workdir(index)
                         };
                         match extracted {
@@ -1342,7 +1304,7 @@ impl ArchiveWorkspace {
             let opened = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut session = session.lock().expect("session lock poisoned");
+                    let mut session = session_lock::lock(&session);
                     session.extract_to_workdir(index)
                 })
                 .await;
@@ -1380,13 +1342,10 @@ impl ArchiveWorkspace {
         if indices.is_empty() {
             return;
         }
-        let (archive_path, password) = {
-            let session = session.lock().expect("session lock poisoned");
-            (
-                session.archive_path().to_path_buf(),
-                session.password().cloned(),
-            )
-        };
+        let SessionSnapshot {
+            archive_path,
+            password,
+        } = SessionSnapshot::capture(session);
         let weak = cx.weak_entity();
         let count = indices.len();
         cx.spawn(async move |_, cx| {
@@ -1491,14 +1450,10 @@ impl ArchiveWorkspace {
                             let Some(session) = this.session.clone() else {
                                 return;
                             };
-                            let (archive, password) = {
-                                let session =
-                                    session.lock().expect("session lock poisoned");
-                                (
-                                    session.archive_path().to_path_buf(),
-                                    session.password().cloned(),
-                                )
-                            };
+                            let SessionSnapshot {
+                                archive_path: archive,
+                                password,
+                            } = SessionSnapshot::capture(&session);
                             let spec = JobSpec::Rename {
                                 archive,
                                 index: archive_index,
@@ -1550,7 +1505,7 @@ impl ArchiveWorkspace {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut session = session.lock().expect("session lock poisoned");
+                    let mut session = session_lock::lock(&session);
                     let mut added = 0usize;
                     for file in files {
                         let Some(name) = file.file_name() else {
@@ -1583,13 +1538,10 @@ impl ArchiveWorkspace {
         let Some(session) = &self.session else {
             return;
         };
-        let (archive_path, password) = {
-            let session = session.lock().expect("session lock poisoned");
-            (
-                session.archive_path().to_path_buf(),
-                session.password().cloned(),
-            )
-        };
+        let SessionSnapshot {
+            archive_path,
+            password,
+        } = SessionSnapshot::capture(session);
         let indices = self.explorer.read(cx).target_indices(cx);
         if indices.is_empty() {
             self.status = Some("Nothing selected to extract".into());
@@ -1775,13 +1727,10 @@ impl ArchiveWorkspace {
         let Some(session) = &self.session else {
             return;
         };
-        let (archive_path, password) = {
-            let session = session.lock().expect("session lock poisoned");
-            (
-                session.archive_path().to_path_buf(),
-                session.password().cloned(),
-            )
-        };
+        let SessionSnapshot {
+            archive_path,
+            password,
+        } = SessionSnapshot::capture(session);
         let spec = JobSpec::Test {
             archive: archive_path,
             password_hint: password.is_some(),
@@ -1979,15 +1928,15 @@ impl ArchiveWorkspace {
                 .background_executor()
                 .spawn(async move {
                     // Lock in ascending session-id order.
-                    let source_id = source.lock().expect("session lock poisoned").id();
-                    let target_id = target.lock().expect("session lock poisoned").id();
+                    let source_id = session_lock::lock(&source).id();
+                    let target_id = session_lock::lock(&target).id();
                     let (first, second, source_is_first) = if source_id <= target_id {
                         (source, target, true)
                     } else {
                         (target, source, false)
                     };
-                    let first = first.lock().expect("session lock poisoned");
-                    let second = second.lock().expect("session lock poisoned");
+                    let first = session_lock::lock(&first);
+                    let second = session_lock::lock(&second);
                     let first_tree = first.overlay().working();
                     let second_tree = second.overlay().working();
                     // DiffPanel's Base side is the source (this) workspace,
@@ -2050,7 +1999,7 @@ impl ArchiveWorkspace {
             let report = cx
                 .background_executor()
                 .spawn(async move {
-                    let session = report_session.lock().expect("session lock poisoned");
+                    let session = session_lock::lock(&report_session);
                     tree_vs_tree(session.overlay().base(), session.overlay().working())
                 })
                 .await;
@@ -2225,12 +2174,7 @@ impl ArchiveWorkspace {
         let Some(session) = self.session.clone() else {
             return;
         };
-        // Tolerate a poisoned lock instead of panicking from a completion
-        // callback; the reload that follows rebuilds the session state.
-        let mut session = match session.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut session = session_lock::lock(&session);
         if let Err(err) = session.rename_work_dir_entry(from_rel, to_rel) {
             self.status = Some(format!("Failed to move extracted copy: {err}").into());
         }
@@ -2250,9 +2194,7 @@ impl ArchiveWorkspace {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    session
-                        .lock()
-                        .expect("session lock poisoned")
+                    session_lock::lock(&session)
                         .reload()
                         .map_err(|err| err.to_string())
                 })
@@ -2590,7 +2532,7 @@ impl Render for ArchiveWorkspace {
                                 // and the swallowed error made these rows
                                 // dead.
                                 let _ = host.update(cx, |host, cx| {
-                                    host.open_archive(path, window, cx, true)
+                                    host.open_archive(path, window, cx)
                                 });
                             })
                             .into_any_element()
@@ -2889,7 +2831,7 @@ impl ArchiveWorkspace {
             return;
         };
         let items = {
-            let session = session.lock().expect("session lock poisoned");
+            let session = session_lock::lock(&session);
             collect_manifest(session.work_dir(), self.keep_symlinks)
         };
         if items.is_empty() {
@@ -2900,7 +2842,7 @@ impl ArchiveWorkspace {
         let password = (!password_text.is_empty())
             .then(|| password::Password::new(password_text))
             .or_else(|| {
-                let session = session.lock().expect("session lock poisoned");
+                let session = session_lock::lock(&session);
                 session.password().cloned()
             });
         let target_path = PathBuf::from(&target);
@@ -2932,7 +2874,7 @@ impl ArchiveWorkspace {
         };
         let keep = self.keep_symlinks;
         let items = {
-            let session = session.lock().expect("session lock poisoned");
+            let session = session_lock::lock(&session);
             collect_manifest(session.work_dir(), keep)
         };
         if items.is_empty() {
