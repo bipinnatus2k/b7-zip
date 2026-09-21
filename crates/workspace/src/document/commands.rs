@@ -39,7 +39,7 @@ const CHECKSUM_ALGORITHMS: [checksum::ChecksumAlgorithm; 6] = [
 ];
 
 impl ArchiveWorkspace {
-        /// Commits every pending change in the background (the change-list
+    /// Commits every pending change in the background (the change-list
     /// model: the whole dirty set is the next commit).
     pub fn commit(&mut self, cx: &mut Context<Self>) -> Task<Result<(), String>> {
         let Some(session) = self.session.clone() else {
@@ -53,7 +53,7 @@ impl ArchiveWorkspace {
         })
     }
 
-        /// Commits and refreshes afterwards; used by the toolbar action.
+    /// Commits and refreshes afterwards; used by the toolbar action.
     pub fn commit_and_notify(&mut self, cx: &mut Context<Self>) {
         let task = self.commit(cx);
         cx.spawn(async move |this, cx| {
@@ -63,14 +63,14 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        pub fn discard(&mut self, cx: &mut Context<Self>) {
+    pub fn discard(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = &self.session {
             session_lock::lock(&session).discard();
         }
         self.after_write(Ok(()), cx);
     }
 
-        /// Reverts one change list entry. The work-dir restore can re-extract
+    /// Reverts one change list entry. The work-dir restore can re-extract
     /// from the archive, so it runs off the UI thread.
     pub(crate) fn discard_change(&mut self, id: vfs::NodeId, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else {
@@ -99,49 +99,22 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        // --- Action handlers ---------------------------------------------------
+    // --- Action targets ----------------------------------------------------
     //
-    // The explorer's context menu (and future keybindings) dispatch unit
-    // actions; they resolve against the explorer's current selection, which
-    // the right-clicked row is part of by the time a command runs.
+    // The shell's root div forwards these actions here (see
+    // MultiWorkspace::render): the window-shell toolbar is a sibling of the
+    // dock, so keyboard and toolbar paths both need one authority at the
+    // root. Explorer context-menu commands route to the same methods.
 
-    pub(crate) fn on_extract_selected(
-        &mut self,
-        _: &ExtractSelected,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.extract_selected(window, cx);
-    }
-
-        pub(crate) fn on_add_files(&mut self, _: &AddFiles, _: &mut Window, cx: &mut Context<Self>) {
-        self.add_files(cx);
-    }
-
-        pub(crate) fn on_rename_entry(&mut self, _: &RenameEntry, window: &mut Window, cx: &mut Context<Self>) {
-        self.rename_selected_in(window, cx);
-    }
-
-        pub(crate) fn on_delete_selected(&mut self, _: &DeleteSelected, _: &mut Window, cx: &mut Context<Self>) {
-        self.delete_selected(cx);
-    }
-
-        pub(crate) fn on_test_active_archive(
-        &mut self,
-        _: &TestActiveArchive,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.test_archive(cx);
-    }
-
-        pub(crate) fn on_navigate_up(&mut self, _: &NavigateUp, _: &mut Window, cx: &mut Context<Self>) {
+    /// Walks up one directory level.
+    pub(crate) fn navigate_up(&mut self, cx: &mut Context<Self>) {
         if self.session.is_some() {
             self.explorer.update(cx, |explorer, cx| explorer.navigate_up(cx));
         }
     }
 
-        pub(crate) fn on_open_selected(&mut self, _: &OpenSelected, _: &mut Window, cx: &mut Context<Self>) {
+    /// Activates the focused entry: enters a directory, opens a file.
+    pub(crate) fn open_selected(&mut self, cx: &mut Context<Self>) {
         let Some(ix) = self.explorer.read(cx).active_index(cx) else {
             return;
         };
@@ -156,66 +129,31 @@ impl ArchiveWorkspace {
         }
     }
 
-        pub(crate) fn on_select_all_entries(
-        &mut self,
-        _: &SelectAllEntries,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn select_all_entries(&mut self, cx: &mut Context<Self>) {
         if self.session.is_some() {
             self.explorer.update(cx, |explorer, cx| explorer.select_all_rows(cx));
         }
     }
 
-        pub(crate) fn on_toggle_changes(&mut self, _: &ToggleChanges, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_changes(&mut self, cx: &mut Context<Self>) {
         if self.session.is_some() {
             self.changes_open = !self.changes_open;
             cx.notify();
         }
     }
 
-        pub(crate) fn on_diff_with_base(&mut self, _: &DiffWithBase, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_diff_panel(window, cx);
+    /// The toolbar's primary Commit button: file-backed sessions commit
+    /// in place, blank workspace-mode documents export to a new archive.
+    pub(crate) fn commit_or_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_archive {
+            self.commit_and_notify(cx);
+        } else {
+            self.open_export_dialog(window, cx);
+        }
     }
 
-        pub(crate) fn on_diff_workspaces(
-        &mut self,
-        _: &DiffWorkspaces,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.compare_with(window, cx);
-    }
-
-        pub(crate) fn on_show_properties(
-        &mut self,
-        _: &ShowProperties,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.show_properties(window, cx);
-    }
-
-        pub(crate) fn on_copy_selected_paths(
-        &mut self,
-        _: &CopySelectedPaths,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.copy_selected_paths(cx);
-    }
-
-        pub(crate) fn on_checksum_selected(
-        &mut self,
-        _: &ChecksumSelected,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.checksum_selected(cx);
-    }
-
-        /// Stages (or unstages) the selected rows' subtrees.
-    fn copy_selected_paths(&mut self, cx: &mut Context<Self>) {
+    /// Stages (or unstages) the selected rows' subtrees.
+    pub(crate) fn copy_selected_paths(&mut self, cx: &mut Context<Self>) {
         let rows = self.explorer.read(cx).selected_rows(cx);
         if rows.is_empty() {
             self.status = Some("Select entries to copy".into());
@@ -232,10 +170,10 @@ impl ArchiveWorkspace {
         cx.notify();
     }
 
-        /// Computes digests for the selected files: entries are extracted into
+    /// Computes digests for the selected files: entries are extracted into
     /// the work dir (already-extracted ones are reused) and hashed on the
     /// background executor; the digest table then opens as a dialog.
-    fn checksum_selected(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn checksum_selected(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -365,7 +303,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Extracts the activated file entry into the session work dir and opens
+    /// Extracts the activated file entry into the session work dir and opens
     /// it with the OS association.
     pub(crate) fn view_file(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(session) = &self.session else {
@@ -409,7 +347,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        pub(crate) fn delete_selected(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let Some(session) = &self.session else {
             return;
         };
@@ -457,7 +395,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Renames the single selected entry via a text-input dialog; the rename
+    /// Renames the single selected entry via a text-input dialog; the rename
     /// is applied to the archive on confirm.
     pub(crate) fn rename_selected(&mut self, cx: &mut Context<Self>) {
         let Some(window) = self.window else {
@@ -472,7 +410,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        pub(crate) fn rename_selected_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename_selected_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.is_none() {
             return;
         }
@@ -554,7 +492,7 @@ impl ArchiveWorkspace {
         });
     }
 
-        /// Copies picked files into the session work directory under the current
+    /// Copies picked files into the session work directory under the current
     /// path. They enter the working overlay as unstaged additions, like any
     /// other edit — nothing touches the archive until a commit.
     pub(crate) fn add_files(&mut self, cx: &mut Context<Self>) {
@@ -614,7 +552,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        pub(crate) fn extract_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn extract_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = &self.session else {
             return;
         };
@@ -649,7 +587,7 @@ impl ArchiveWorkspace {
         self.open_extract_dialog(archive_path, indices, password, window, cx);
     }
 
-        pub(crate) fn test_archive(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn test_archive(&mut self, cx: &mut Context<Self>) {
         let Some(session) = &self.session else {
             return;
         };
@@ -664,7 +602,7 @@ impl ArchiveWorkspace {
         self.run_job(spec, password, cx);
     }
 
-        /// Shows entry properties in a dialog: full details for a single
+    /// Shows entry properties in a dialog: full details for a single
     /// selection, totals for a multi-selection. Runs the dialog off the
     /// listener stack (spawn + window handle), like every other dialog.
     pub(crate) fn show_properties(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -764,7 +702,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Offers a picker of the other open archive workspaces and compares the
+    /// Offers a picker of the other open archive workspaces and compares the
     /// chosen one against this one (both working views), opening the result
     /// in a diff panel.
     pub(crate) fn compare_with(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -823,7 +761,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Runs the two-working-trees comparison against `target` off the UI
+    /// Runs the two-working-trees comparison against `target` off the UI
     /// thread and opens the diff panel. Both sessions are locked in a fixed
     /// order (by session id) so two concurrent comparisons cannot deadlock.
     fn spawn_cross_compare(
@@ -902,7 +840,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Compares the archive's base tree against the working view and opens
+    /// Compares the archive's base tree against the working view and opens
     /// the diff panel with the report.
     pub(crate) fn open_diff_panel(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = &self.session else {
@@ -947,7 +885,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Builds the work-dir manifest and starts the CompressItems job that
+    /// Builds the work-dir manifest and starts the CompressItems job that
     /// writes the new archive.
     pub(crate) fn export_to(
         &mut self,
@@ -995,7 +933,7 @@ impl ArchiveWorkspace {
         self.run_job(spec, password, cx);
     }
 
-        /// Saves the workspace edit record (JSON manifest) through the async
+    /// Saves the workspace edit record (JSON manifest) through the async
     /// save dialog.
     pub(crate) fn save_edit_record(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else {

@@ -10,6 +10,7 @@ pub(crate) mod commands;
 pub(crate) mod dialogs;
 pub(crate) mod jobs;
 
+use crate::components::action_button;
 use crate::globals;
 use crate::record::WorkspaceEditRecord;
 use crate::session_lock;
@@ -196,7 +197,7 @@ impl Panel for ArchiveWorkspace {
 }
 
 impl ArchiveWorkspace {
-        /// The field defaults every constructor starts from; the entry points
+    /// The field defaults every constructor starts from; the entry points
     /// below overwrite only what differs, so a new field has exactly one
     /// place to gain its default.
     fn blank(cx: &mut Context<Self>) -> Self {
@@ -226,18 +227,18 @@ impl ArchiveWorkspace {
         }
     }
 
-        /// An empty tab that offers opening an archive.
+    /// An empty tab that offers opening an archive.
     pub fn home(cx: &mut Context<Self>) -> Self {
         Self::blank(cx)
     }
 
-        /// Fills in the hosting window so prompts and dialogs work from events
+    /// Fills in the hosting window so prompts and dialogs work from events
     /// that carry no window reference.
     pub fn set_window(&mut self, window: AnyWindowHandle) {
         self.window = Some(window);
     }
 
-        /// A blank workspace-mode document ("new archive · workspace mode"):
+    /// A blank workspace-mode document ("new archive · workspace mode"):
     /// entries are added from disk, rearranged in the tree, and written out
     /// as a brand-new archive on export. `title` names the tab.
     pub fn new_workspace(
@@ -276,7 +277,7 @@ impl ArchiveWorkspace {
         entity
     }
 
-        /// Opens a saved workspace edit record (JSON) into a blank workspace
+    /// Opens a saved workspace edit record (JSON) into a blank workspace
     /// tab, re-ingesting every recorded item that still exists on disk.
     pub fn open_edit_record(
         record_path: PathBuf,
@@ -333,7 +334,7 @@ impl ArchiveWorkspace {
         entity
     }
 
-        /// Binds a blank (workspace-mode) session: no archive file and an empty
+    /// Binds a blank (workspace-mode) session: no archive file and an empty
     /// base tree — the work dir fills in as the user adds entries. Unlike
     /// [`Self::bind_session`] it does not touch recents or the title.
     fn bind_blank_session(
@@ -351,7 +352,7 @@ impl ArchiveWorkspace {
         cx.notify();
     }
 
-        /// Creates the tab for `path` and loads its session in the background.
+    /// Creates the tab for `path` and loads its session in the background.
     /// Header-encrypted archives (encrypted file names) prompt for a password
     /// before opening; wrong passwords offer a retry from the toolbar. The
     /// startup path shares this code: a pending password there surfaces
@@ -400,7 +401,7 @@ impl ArchiveWorkspace {
         entity
     }
 
-        /// Opens (or reopens) the pending archive in the background and binds the
+    /// Opens (or reopens) the pending archive in the background and binds the
     /// session on success. A wrong password flips the tab into the
     /// password-required state for a retry.
     fn spawn_open(
@@ -478,7 +479,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Opens the inline password entry under the toolbar. Must be called
+    /// Opens the inline password entry under the toolbar. Must be called
     /// from an event handler that carries the live window (button click);
     /// the startup path only flags `needs_password` instead.
     fn prompt_for_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -493,7 +494,7 @@ impl ArchiveWorkspace {
         cx.notify();
     }
 
-        /// Takes the pending open (or password-retry) and re-runs it with the
+    /// Takes the pending open (or password-retry) and re-runs it with the
     /// password the user just typed. Runs in the app context; the retry
     /// itself happens off the UI thread.
     fn apply_supplied_password(&mut self, password: String, cx: &mut Context<Self>) {
@@ -527,13 +528,13 @@ impl ArchiveWorkspace {
         Self::spawn_open(weak, engine, path, Some(password), cx);
     }
 
-        /// Toolbar entry point: asks for a password and retries the pending open
+    /// Toolbar entry point: asks for a password and retries the pending open
     /// (or stores it for an already-open encrypted archive).
-    fn enter_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn enter_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.prompt_for_password(window, cx);
     }
 
-        fn build_explorer(
+    fn build_explorer(
         cx: &mut Context<Self>,
     ) -> (Entity<ArchiveExplorer>, Vec<gpui::Subscription>) {
         let explorer = cx.new(ArchiveExplorer::new);
@@ -543,7 +544,7 @@ impl ArchiveWorkspace {
         (explorer, vec![subscription])
     }
 
-        fn bind_session(&mut self, session: Arc<Mutex<ArchiveSession>>, cx: &mut Context<Self>) {
+    fn bind_session(&mut self, session: Arc<Mutex<ArchiveSession>>, cx: &mut Context<Self>) {
         {
             // The lock is known to be free right after a bind; take what the
             // header and the sidebar's initial overlay digest need in one go.
@@ -570,7 +571,7 @@ impl ArchiveWorkspace {
         cx.notify();
     }
 
-        /// Drains the session's watcher events into the overlay. Returns false
+    /// Drains the session's watcher events into the overlay. Returns false
     /// once the workspace is gone, ending the poll loop.
     fn poll_watch(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(session) = &self.session else {
@@ -586,7 +587,7 @@ impl ArchiveWorkspace {
         true
     }
 
-        fn start_watch_loop(&mut self, cx: &mut Context<Self>) {
+    fn start_watch_loop(&mut self, cx: &mut Context<Self>) {
         self._watch = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(WATCH_POLL_INTERVAL).await;
@@ -597,7 +598,7 @@ impl ArchiveWorkspace {
         }));
     }
 
-        fn refresh_dirty(&mut self, cx: &mut Context<Self>) {
+    fn refresh_dirty(&mut self, cx: &mut Context<Self>) {
         let dirty = match self.session.clone() {
             None => false,
             Some(session) => {
@@ -623,7 +624,7 @@ impl ArchiveWorkspace {
         }
     }
 
-        /// Re-reads the archive comment on the background executor (a header
+    /// Re-reads the archive comment on the background executor (a header
     /// read; cheap) and updates the sidebar.
     fn fetch_comment(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else {
@@ -652,20 +653,20 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        pub fn is_dirty(&self) -> bool {
+    pub fn is_dirty(&self) -> bool {
         self.dirty
     }
 
-        pub fn session(&self) -> Option<&Arc<Mutex<ArchiveSession>>> {
+    pub fn session(&self) -> Option<&Arc<Mutex<ArchiveSession>>> {
         self.session.as_ref()
     }
 
-        /// (title, session) for cross-workspace pickers; `None` for home tabs.
+    /// (title, session) for cross-workspace pickers; `None` for home tabs.
     pub fn title_and_session(&self) -> Option<(String, Arc<Mutex<ArchiveSession>>)> {
         Some((self.title.to_string(), self.session.clone()?))
     }
 
-        // ----------------------------------------------------------------------
+    // ----------------------------------------------------------------------
     // Staging strip actions.
     // ----------------------------------------------------------------------
 
@@ -681,7 +682,7 @@ impl ArchiveWorkspace {
         self.changes_cache.clone()
     }
 
-        fn after_write(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn after_write(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         match result {
             Ok(()) => self.status = Some("Archive updated".into()),
             Err(err) => self.status = Some(format!("Write failed: {err}").into()),
@@ -694,7 +695,7 @@ impl ArchiveWorkspace {
         cx.notify();
     }
 
-        /// Drops the session (deleting its work directory) so a closed tab does
+    /// Drops the session (deleting its work directory) so a closed tab does
     /// not leak temp state in the session store.
     pub fn cleanup(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.session.take() {
@@ -703,7 +704,7 @@ impl ArchiveWorkspace {
         }
     }
 
-        /// The staging strip under the file table: every dirty entry with its
+    /// The staging strip under the file table: every dirty entry with its
     /// status letter; clicking a row toggles whether it takes part in the
     /// next commit.
     /// The left sidebar panel (dock "Files" tab) reads this: a cheap header
@@ -722,7 +723,7 @@ impl ArchiveWorkspace {
         })
     }
 
-        /// Fetches one level of the working tree: the subdirectories of `path`
+    /// Fetches one level of the working tree: the subdirectories of `path`
     /// ("" is the root) in display order. The sidebar calls this lazily as
     /// the user expands nodes, so opening an archive no longer walks every
     /// directory up front. `try_lock` keeps a running commit from blocking
@@ -768,12 +769,12 @@ impl ArchiveWorkspace {
         DirChildren::Found(rows)
     }
 
-        /// Sidebar navigation: enter the directory at `path` ("" is the root).
+    /// Sidebar navigation: enter the directory at `path` ("" is the root).
     pub fn navigate_tree(&mut self, path: &str, cx: &mut Context<Self>) {
         self.explorer.update(cx, |explorer, cx| explorer.navigate(path, cx));
     }
 
-        fn render_changes_strip(
+    fn render_changes_strip(
         &mut self,
         changes: &[ChangeEntry],
         has_archive: bool,
@@ -829,29 +830,21 @@ impl ArchiveWorkspace {
                     .child(summary),
             )
             .child(
-                Button::new("discard-all")
-                    .label("Discard all")
-                    .ghost()
-                    .xsmall()
-                    .disabled(changes.is_empty())
-                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
+                action_button("discard-all", "Discard all", app_action::DiscardUnstaged)
+                    .disabled(changes.is_empty()),
             )
             .child(if has_archive {
-                Button::new("commit-all")
-                    .label(format!("Commit ({})", changes.len()))
-                    .primary()
-                    .xsmall()
-                    .disabled(changes.is_empty())
-                    .on_click(cx.listener(|this, _, _, cx| this.commit_and_notify(cx)))
+                action_button(
+                    "commit-all",
+                    format!("Commit ({})", changes.len()),
+                    app_action::CommitStaged,
+                )
+                .primary()
+                .disabled(changes.is_empty())
             } else {
-                Button::new("export-all")
-                    .label("Export…")
+                action_button("export-all", "Export…", app_action::ExportWorkspace)
                     .primary()
-                    .xsmall()
                     .disabled(changes.is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_export_dialog(window, cx)
-                    }))
             });
 
         div()
@@ -920,7 +913,7 @@ impl ArchiveWorkspace {
             )
     }
 
-        fn on_explorer_event(&mut self, event: ExplorerEvent, cx: &mut Context<Self>) {
+    fn on_explorer_event(&mut self, event: ExplorerEvent, cx: &mut Context<Self>) {
         match event {
             ExplorerEvent::Activated(ix) => {
                 // A directory activates into navigation (the old explorer's
@@ -947,7 +940,7 @@ impl ArchiveWorkspace {
 }
 
 impl ArchiveWorkspace {
-        /// The toolbar row for this document, rendered by the host shell
+    /// The toolbar row for this document, rendered by the host shell
     /// (MultiWorkspace) between the title bar and the dock area so its
     /// content switches with the active tab's document type. `None` when no
     /// archive is bound — the home tab and non-document panels show no
@@ -964,6 +957,18 @@ impl ArchiveWorkspace {
         // Cached at bind time (see the `has_archive` field): reading it off
         // the session mutex here would block every frame while a commit runs.
         let has_archive = self.has_archive;
+        let changes_label: SharedString = if self.changes_open || self.dirty && changes_count > 0 {
+            format!("Changes ({changes_count})").into()
+        } else {
+            "Changes".into()
+        };
+        let commit_label: SharedString = if !has_archive {
+            "Export…".into()
+        } else if changes_count > 0 {
+            format!("Commit ({changes_count})").into()
+        } else {
+            "Commit".into()
+        };
 
         let mut toolbar = div()
             .flex()
@@ -977,126 +982,52 @@ impl ArchiveWorkspace {
             .border_color(border);
         if self.session.is_some() && has_archive {
             toolbar = toolbar
-                .child(
-                    Button::new("extract")
-                        .label("Extract")
-                        .ghost()
-                        .xsmall()
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.extract_selected(window, cx)),
-                        ),
-                )
-                .child(
-                    Button::new("rename")
-                        .label("Rename")
-                        .ghost()
-                        .xsmall()
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.rename_selected_in(window, cx)),
-                        ),
-                )
-                .child(
-                    Button::new("properties")
-                        .label("Properties")
-                        .ghost()
-                        .xsmall()
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.show_properties(window, cx)),
-                        ),
-                )
-                .child(
-                    Button::new("test")
-                        .label("Test")
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| this.test_archive(cx))),
-                )
-                .child(
-                    Button::new("diff").label("Diff").ghost().xsmall().on_click(
-                        cx.listener(|this, _, window, cx| this.open_diff_panel(window, cx)),
-                    ),
-                )
-                .child(
-                    Button::new("compare")
-                        .label("Compare with…")
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, window, cx| this.compare_with(window, cx))),
-                );
+                .child(action_button(
+                    "extract",
+                    "Extract",
+                    app_action::ExtractSelected,
+                ))
+                .child(action_button("rename", "Rename", app_action::RenameEntry))
+                .child(action_button(
+                    "properties",
+                    "Properties",
+                    app_action::ShowProperties,
+                ))
+                .child(action_button("test", "Test", app_action::TestActiveArchive))
+                .child(action_button("diff", "Diff", app_action::DiffWithBase))
+                .child(action_button(
+                    "compare",
+                    "Compare with…",
+                    app_action::DiffWorkspaces,
+                ));
         }
         if self.session.is_some() {
             toolbar = toolbar
+                .child(action_button("add", "Add", app_action::AddFiles))
                 .child(
-                    Button::new("add")
-                        .label("Add")
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| this.add_files(cx))),
-                )
-                .child(
-                    Button::new("toggle-changes")
-                        .label(if self.changes_open || self.dirty && changes_count > 0 {
-                            format!("Changes ({changes_count})")
-                        } else {
-                            "Changes".into()
-                        })
-                        .ghost()
-                        .xsmall()
-                        .selected(self.changes_open || self.dirty)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.changes_open = !this.changes_open;
-                            cx.notify();
-                        })),
+                    action_button("toggle-changes", changes_label, app_action::ToggleChanges)
+                        .selected(self.changes_open || self.dirty),
                 );
         }
         if self.session.is_some() && !has_archive {
-            toolbar = toolbar.child(
-                Button::new("save-record")
-                    .label("Save Edit Record…")
-                    .ghost()
-                    .xsmall()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.save_edit_record(window, cx)
-                    })),
-            );
+            toolbar = toolbar.child(action_button(
+                "save-record",
+                "Save Edit Record…",
+                app_action::SaveEditRecord,
+            ));
         }
         if self.needs_password {
             toolbar = toolbar.child(
-                Button::new("enter-password")
-                    .label("Enter password")
-                    .primary()
-                    .xsmall()
-                    .on_click(cx.listener(|this, _, window, cx| this.enter_password(window, cx))),
+                action_button("enter-password", "Enter password", app_action::EnterPassword)
+                    .primary(),
             );
         }
         if self.dirty {
             toolbar = toolbar
                 .child(
-                    Button::new("commit")
-                        .label(if !has_archive {
-                            "Export…".into()
-                        } else if changes_count > 0 {
-                            format!("Commit ({changes_count})")
-                        } else {
-                            "Commit".into()
-                        })
-                        .primary()
-                        .xsmall()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if has_archive {
-                                this.commit_and_notify(cx);
-                            } else {
-                                this.open_export_dialog(window, cx);
-                            }
-                        })),
+                    action_button("commit", commit_label, app_action::CommitStaged).primary(),
                 )
-                .child(
-                    Button::new("discard")
-                        .label("Discard")
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
-                );
+                .child(action_button("discard", "Discard", app_action::DiscardUnstaged));
         }
 
         // Breadcrumb navigation: the root and every path segment jump to that
@@ -1134,7 +1065,7 @@ impl ArchiveWorkspace {
         Some(toolbar.into_any_element())
     }
 
-        /// The single selected file entry for the preview panel; `None` unless
+    /// The single selected file entry for the preview panel; `None` unless
     /// exactly one non-directory row is selected.
     pub(crate) fn preview_target(&self, cx: &App) -> Option<explorer::model::EntryRow> {
         self.session.as_ref()?;
@@ -1145,7 +1076,7 @@ impl ArchiveWorkspace {
         selection.into_iter().next()
     }
 
-        /// This document's status line for the window status bar: an explicit
+    /// This document's status line for the window status bar: an explicit
     /// message (emphasized) or the default entry/selection summary (muted).
     pub(crate) fn status_line(&self, cx: &App) -> (SharedString, bool) {
         match &self.status {
@@ -1261,19 +1192,17 @@ impl Render for ArchiveWorkspace {
                             .max_w(px(420.0))
                             .child(SharedString::from(path.clone()))
                             .on_click(move |_, window, cx| {
-                                let Some(host) = globals::host(cx) else {
-                                    return;
-                                };
-                                let path = PathBuf::from(&path);
-                                // Use the `window` the click handler already
-                                // carries: re-entering the window through
-                                // `globals::host_window().update()` fails —
-                                // the window is mid-update during dispatch —
-                                // and the swallowed error made these rows
-                                // dead.
-                                let _ = host.update(cx, |host, cx| {
-                                    host.open_archive(path, window, cx)
-                                });
+                                // Dispatch the payload action instead of
+                                // re-entering the host manually: re-entering
+                                // the window through
+                                // `globals::host_window().update()` fails
+                                // mid-dispatch, and the swallowed error made
+                                // these rows dead. The root handles
+                                // OpenArchive, on the bubble path from here.
+                                window.dispatch_action(
+                                    Box::new(app_action::OpenArchive(PathBuf::from(&path))),
+                                    cx,
+                                );
                             })
                             .into_any_element()
                     })
@@ -1314,18 +1243,14 @@ impl Render for ArchiveWorkspace {
                             Button::new("open-archive")
                                 .label("Open Archive…")
                                 .primary()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    // Direct host call: the action bubble is
-                                    // the Ctrl+O path, not needed here.
-                                    let Some(host) = globals::host(cx) else {
-                                        this.status = Some("No window host".into());
-                                        cx.notify();
-                                        return;
-                                    };
-                                    let _ = host.update(cx, |host, cx| {
-                                        host.open_archive_dialog(window, cx)
-                                    });
-                                })),
+                                .on_click(move |_, window, cx| {
+                                    // Same command as Ctrl+O, one handler:
+                                    // dispatch and let the root act on it.
+                                    window.dispatch_action(
+                                        Box::new(app_action::OpenArchiveDialog),
+                                        cx,
+                                    );
+                                }),
                         )
                         .children(recent_list),
                 )
@@ -1348,21 +1273,14 @@ impl Render for ArchiveWorkspace {
 
         div()
             .id("archive-workspace")
+            // Keyboard scope for the document commands (see keymap): with
+            // this on the dispatch path, `delete`/`f2` & co. resolve here
+            // and never fire while a text input (deeper `Input` context)
+            // has focus. The action handlers themselves live on the shell's
+            // root — the window toolbar is a sibling of this div, so the
+            // bubble from a toolbar click never passes through here.
+            .key_context(crate::keymap::WORKSPACE_CONTEXT)
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::on_extract_selected))
-            .on_action(cx.listener(Self::on_add_files))
-            .on_action(cx.listener(Self::on_rename_entry))
-            .on_action(cx.listener(Self::on_delete_selected))
-            .on_action(cx.listener(Self::on_test_active_archive))
-            .on_action(cx.listener(Self::on_navigate_up))
-            .on_action(cx.listener(Self::on_open_selected))
-            .on_action(cx.listener(Self::on_select_all_entries))
-            .on_action(cx.listener(Self::on_toggle_changes))
-            .on_action(cx.listener(Self::on_diff_with_base))
-            .on_action(cx.listener(Self::on_diff_workspaces))
-            .on_action(cx.listener(Self::on_show_properties))
-            .on_action(cx.listener(Self::on_copy_selected_paths))
-            .on_action(cx.listener(Self::on_checksum_selected))
             .size_full()
             .flex()
             .flex_col()

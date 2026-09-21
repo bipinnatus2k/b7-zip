@@ -69,5 +69,11 @@ actions!(
         NewWorkspaceDialog,
         /// Opens a saved workspace edit record (JSON) into a new tab.
         OpenWorkspaceRecord,
+        /// Opens the export dialog for the blank workspace-mode document.
+        ExportWorkspace,
+        /// Saves the workspace edit record of the active document.
+        SaveEditRecord,
+        /// Opens the inline password entry on the active document.
+        EnterPassword,
     ]
 );

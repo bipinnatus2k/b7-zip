@@ -6,10 +6,10 @@ use crate::tab_bar;
 use crate::take_pending_open;
 use anyhow::Context as _;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{Anchor, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div, px};
+use gpui::{Anchor, AnyWindowHandle, App, AppContext, Context, Entity, EntityId, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, Styled, Task, WeakEntity, Window, div, px};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dock::{ClosePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, ToggleZoom, panel_handle};
+use gpui_kit::component::dock::{DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelStyle, panel_handle};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::radio::Radio;
@@ -169,13 +169,18 @@ impl MultiWorkspace {
             }
         });
 
-        cx.bind_keys(vec![
-            KeyBinding::new("shift-escape", ToggleZoom, None),
-            KeyBinding::new("ctrl-w", ClosePanel, None),
-            KeyBinding::new("ctrl-o", app_action::OpenArchiveDialog, None),
-            KeyBinding::new("ctrl-alt-i", app_action::ToggleDevTools, None),
-            KeyBinding::new("ctrl-,", app_action::ToggleSettings, None),
-        ]);
+        // The default keymap lives in one table (crate::keymap) next to the
+        // action vocabulary; document commands resolve at this shell's root.
+        crate::keymap::install(cx);
+    }
+
+    fn on_open_archive(
+        &mut self,
+        action: &app_action::OpenArchive,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_archive(action.0.clone(), window, cx);
     }
 
     fn on_open_archive_dialog(
@@ -953,6 +958,18 @@ impl MultiWorkspace {
         }
         None
     }
+
+    /// Runs `f` against the active archive tab, if the center shows one.
+    /// The forwarding point for the document actions registered in render.
+    fn with_active_document(
+        &self,
+        cx: &mut App,
+        f: impl FnOnce(&mut ArchiveWorkspace, &mut Context<ArchiveWorkspace>),
+    ) {
+        if let Some(workspace) = self.active_center_workspace(cx) {
+            workspace.update(cx, f);
+        }
+    }
 }
 
 /// Live inputs of the new-archive (folder mode) dialog.
@@ -1070,12 +1087,78 @@ impl Render for MultiWorkspace {
         div()
             .id("story-workspace")
             .track_focus(&self.focus_handle)
+            // Window-level commands.
+            .on_action(cx.listener(Self::on_open_archive))
             .on_action(cx.listener(Self::on_open_archive_dialog))
             .on_action(cx.listener(Self::on_toggle_dev_tools))
             .on_action(cx.listener(Self::on_toggle_settings))
             .on_action(cx.listener(Self::on_new_archive_dialog))
             .on_action(cx.listener(Self::on_new_workspace_dialog))
             .on_action(cx.listener(Self::on_open_workspace_record))
+            // Document commands, forwarded to the active archive tab. They
+            // are registered here rather than on the document: the
+            // window-shell toolbar is a sibling of the dock, so with focus
+            // on a toolbar button the bubble never passes through the
+            // document's div. Registering at the root gives the keyboard
+            // path (focus inside the table) and the toolbar path one
+            // handler set.
+            .on_action(cx.listener(|this, _: &app_action::ExtractSelected, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.extract_selected(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::AddFiles, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.add_files(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::RenameEntry, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.rename_selected_in(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::DeleteSelected, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.delete_selected(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::TestActiveArchive, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.test_archive(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::NavigateUp, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.navigate_up(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::OpenSelected, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.open_selected(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::SelectAllEntries, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.select_all_entries(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::ToggleChanges, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.toggle_changes(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::DiffWithBase, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.open_diff_panel(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::DiffWorkspaces, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.compare_with(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::ShowProperties, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.show_properties(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::CopySelectedPaths, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.copy_selected_paths(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::ChecksumSelected, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.checksum_selected(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::CommitStaged, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.commit_or_export(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::DiscardUnstaged, _, cx| {
+                this.with_active_document(cx, |ws, cx| ws.discard(cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::ExportWorkspace, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.open_export_dialog(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::SaveEditRecord, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.save_edit_record(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &app_action::EnterPassword, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.enter_password(window, cx))
+            }))
             .relative()
             .size_full()
             .flex()

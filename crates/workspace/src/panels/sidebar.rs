@@ -473,6 +473,10 @@ impl Render for FilesPanel {
 
         div()
             .id("files-panel")
+            // The sidebar operates on the active archive, so it shares the
+            // document's keyboard scope: with focus in the tree, the
+            // document commands (Delete, F2, …) still resolve.
+            .key_context(crate::keymap::WORKSPACE_CONTEXT)
             .size_full()
             .flex()
             .flex_col()

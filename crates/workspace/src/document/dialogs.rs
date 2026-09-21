@@ -42,7 +42,7 @@ impl ExtractDialogState {
 }
 
 impl ArchiveWorkspace {
-        /// Opens the extraction options dialog (destination folder, overwrite
+    /// Opens the extraction options dialog (destination folder, overwrite
     /// policy, optional password, selection vs. entire archive) and starts
     /// the job on OK.
     pub(crate) fn open_extract_dialog(
@@ -195,7 +195,7 @@ impl ArchiveWorkspace {
         });
     }
 
-        /// Opens the export dialog for a blank (workspace-mode) document:
+    /// Opens the export dialog for a blank (workspace-mode) document:
     /// target archive, format, optional password, and the keep-symlinks
     /// choice. OK builds the manifest and runs the CompressItems job.
     pub(crate) fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {

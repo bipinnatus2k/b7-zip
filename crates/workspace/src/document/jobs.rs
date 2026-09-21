@@ -10,7 +10,7 @@ use std::sync::Arc;
 use task::{JobSpec, TaskRunner};
 
 impl ArchiveWorkspace {
-        /// Runs a job on the shared TaskRunner and reports the outcome in the
+    /// Runs a job on the shared TaskRunner and reports the outcome in the
     /// status line. Long ops move to the WinRAR-style progress page in P4.
     pub(crate) fn run_job(
         &mut self,
@@ -21,7 +21,7 @@ impl ArchiveWorkspace {
         self.run_job_with_work_dir_move(spec, password, None, cx);
     }
 
-        /// Like [`Self::run_job`], but moves a materialized work-dir entry from
+    /// Like [`Self::run_job`], but moves a materialized work-dir entry from
     /// `work_dir_move.0` to `.1` after a successful in-place rewrite — used
     /// by rename so extracted copies follow the archive-side rename instead
     /// of resurfacing as local additions on the next rescan.
@@ -156,7 +156,7 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-        /// Moves an extracted copy under the work dir after an archive-side
+    /// Moves an extracted copy under the work dir after an archive-side
     /// rename. Failures only surface in the status line: the reload that
     /// follows is authoritative and never leaves the archive wrong.
     fn move_work_dir_entry(&mut self, from_rel: &str, to_rel: &str) {
@@ -169,7 +169,7 @@ impl ArchiveWorkspace {
         }
     }
 
-        /// Re-reads the archive into the session overlay after an in-place
+    /// Re-reads the archive into the session overlay after an in-place
     /// rewrite (Delete/Rename/NewFolder ran on the archive file directly, so
     /// the overlay's base tree and entry indices are now stale). The reload
     /// runs on the background executor (it re-lists via the engine) and the

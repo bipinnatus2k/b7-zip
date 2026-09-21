@@ -1,6 +1,6 @@
 //! Workspace layer: the GPUI view tree built on `gpui-kit` docks.
 //!
-//! [`multi_workspace::MultiWorkspace`] hosts one [`archive_workspace::ArchiveWorkspace`]
+//! [`multi_workspace::MultiWorkspace`] hosts one [`document::ArchiveWorkspace`]
 //! per tab — each wrapping a 7zFM-style [`explorer`](bit7z_explorer) file table
 //! over an editing session — with the staging strip, progress panel, diff panel,
 //! settings panel and devtools panel as dockable `Panel`s.
@@ -8,6 +8,7 @@
 pub mod multi_workspace;
 pub mod constants;
 pub mod document;
+pub(crate) mod keymap;
 pub mod progress_panel;
 pub mod globals;
 mod providers;
