@@ -1,13 +1,15 @@
 //! App-level globals: the shared archive engine, the session store, and the
-//! workspace registry the tab bar consults for dirty flags.
+//! host handles. The workspace registry lives in [`crate::registry`].
 
 use bit7z_rs::{ArchiveEngine, Bit7zEngine};
 use gpui::{App, Global, WeakEntity};
 use session::SessionStore;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::document::ArchiveWorkspace;
+
+pub use crate::registry::WorkspaceRegistry;
+pub(crate) use crate::registry::{register_workspace, unregister_workspace};
 
 /// The process-wide archive engine, `None` when the 7-Zip runtime failed to
 /// load. All engine access is serialized behind one Mutex per the bit7z
@@ -44,33 +46,6 @@ impl Global for DockAreaGlobal {}
 pub struct ActiveArchiveGlobal(Option<WeakEntity<ArchiveWorkspace>>);
 
 impl Global for ActiveArchiveGlobal {}
-
-/// Maps dock panel ids to their workspace entity so the tab bar can ask a
-/// panel whether it is dirty before closing it, without downcasting views.
-#[derive(Default)]
-pub struct WorkspaceRegistry {
-    by_panel: HashMap<u64, WeakEntity<ArchiveWorkspace>>,
-}
-
-impl Global for WorkspaceRegistry {}
-
-impl WorkspaceRegistry {
-    fn register(&mut self, panel_id: u64, workspace: WeakEntity<ArchiveWorkspace>) {
-        self.by_panel.insert(panel_id, workspace);
-    }
-
-    fn unregister(&mut self, panel_id: u64) {
-        self.by_panel.remove(&panel_id);
-    }
-
-    pub fn get(&self, panel_id: u64) -> Option<WeakEntity<ArchiveWorkspace>> {
-        self.by_panel.get(&panel_id).cloned()
-    }
-
-    pub fn all(&self) -> impl Iterator<Item = WeakEntity<ArchiveWorkspace>> + '_ {
-        self.by_panel.values().cloned()
-    }
-}
 
 /// Creates the engine, session store, and workspace registry. Call once at
 /// startup, before any window is opened.
@@ -131,12 +106,8 @@ pub fn other_archive_sessions(
     cx: &App,
     exclude: gpui::EntityId,
 ) -> Vec<(String, std::sync::Arc<std::sync::Mutex<session::ArchiveSession>>)> {
-    let registry = cx.try_global::<WorkspaceRegistry>();
-    let Some(registry) = registry else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for weak in registry.all() {
+    for weak in crate::registry::all_workspaces(cx) {
         let Some(entity) = weak.upgrade() else {
             continue;
         };
@@ -205,16 +176,4 @@ where
     let _ = area.update(cx, |area, cx| {
         area.remove_panel(panel, window, cx);
     });
-}
-
-pub(crate) fn register_workspace(
-    cx: &mut App,
-    panel_id: u64,
-    workspace: WeakEntity<ArchiveWorkspace>,
-) {
-    cx.global_mut::<WorkspaceRegistry>().register(panel_id, workspace);
-}
-
-pub(crate) fn unregister_workspace(cx: &mut App, panel_id: u64) {
-    cx.global_mut::<WorkspaceRegistry>().unregister(panel_id);
 }

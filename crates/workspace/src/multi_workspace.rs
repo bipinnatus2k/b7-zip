@@ -15,8 +15,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{ActiveTheme, IconName, Root, Sizable, TitleBar, WindowExt, h_flex};
-use multi_workspace_core::{Adapter, Core, RemovalIntent};
-use std::cell::{Cell, RefCell};
+use multi_workspace_core::{Core, RemovalIntent};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -100,30 +100,7 @@ fn home_target(area: &DockArea, home: Zone) -> Option<InsertTarget> {
     None
 }
 
-/// Maps a workspace entity to its group key: the normalized archive path, or
-/// the empty string for the home tab. Shared with the [`Core`] through
-/// [`WorkspaceAdapter`], mirroring zed's "query the key off the entity" rule.
-#[derive(Default)]
-struct WorkspaceAdapter {
-    keys: Rc<RefCell<HashMap<EntityId, String>>>,
-}
-
-impl Adapter for WorkspaceAdapter {
-    type Workspace = EntityId;
-    type Key = String;
-
-    fn group_key(&self, workspace: &EntityId) -> String {
-        self.keys
-            .borrow()
-            .get(workspace)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn is_available(&self, _workspace: &EntityId) -> bool {
-        true
-    }
-}
+use crate::registry::WorkspaceAdapter;
 
 /// One OS window holding any number of [`ArchiveWorkspace`] tabs. The
 /// container state (which tabs exist, which is displayed, removal
@@ -280,8 +257,22 @@ impl MultiWorkspace {
     ) {
         let id = entity.entity_id();
         let key = format!("workspace:{id}");
-        self.adapter.keys.borrow_mut().insert(id, key);
-        globals::register_workspace(cx, id.as_u64(), entity.downgrade());
+        self.attach(entity, key, window, cx);
+    }
+
+    /// The one registration path for a center tab: registry, strong map,
+    /// change observation, dock insertion, activation. Every entry point
+    /// (open archive, new workspace, open record) funnels through here, so
+    /// no bookkeeping step can be forgotten on a new one.
+    fn attach(
+        &mut self,
+        entity: Entity<ArchiveWorkspace>,
+        group_key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = entity.entity_id();
+        crate::registry::register_workspace(cx, id.as_u64(), entity.downgrade(), group_key);
         self.workspaces.insert(id, entity.clone());
         self._workspace_observers
             .push(cx.observe(&entity, |_, _, cx| cx.notify()));
@@ -539,11 +530,10 @@ impl MultiWorkspace {
         // by the home tab; tool docks stay as restored. The home is built
         // *before* the layout load/reset so a reset re-centers this same
         // tracked entity instead of spawning an unregistered replacement.
-        let keys = Rc::new(RefCell::new(HashMap::new()));
+        let registry = cx.global::<globals::WorkspaceRegistry>().clone();
         let home = cx.new(|cx| ArchiveWorkspace::home(cx));
         let home_id = home.entity_id();
-        keys.borrow_mut().insert(home_id, String::new());
-        globals::register_workspace(cx, home_id.as_u64(), home.downgrade());
+        crate::registry::register_workspace(cx, home_id.as_u64(), home.downgrade(), String::new());
         let window_handle = window.window_handle();
         home.update(cx, |home, _| home.set_window(window_handle));
 
@@ -595,7 +585,7 @@ impl MultiWorkspace {
         })
             .detach();
 
-        let adapter = WorkspaceAdapter { keys: keys.clone() };
+        let adapter = WorkspaceAdapter::new(registry);
         let workspaces = HashMap::from([(home_id, home.clone())]);
         let core = Core::new(home_id, true);
         let focus_handle = cx.focus_handle();
@@ -630,17 +620,11 @@ impl MultiWorkspace {
 
     /// Opens an archive into a new tab, or activates the tab that already
     /// holds it. Duplicate detection keys on the lowercased canonical path.
-        pub fn open_archive(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_archive(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let key = canonical.to_string_lossy().to_lowercase();
 
-        let existing = self
-            .adapter
-            .keys
-            .borrow()
-            .iter()
-            .find_map(|(id, existing_key)| (existing_key == &key).then_some(*id));
-        if let Some(existing) = existing {
+        if let Some(existing) = crate::registry::find_by_group_key(cx, &key) {
             self.core.activate(existing, None, &self.adapter);
             window.push_notification(
                 format!("Already open: {}", canonical.display()),
@@ -651,26 +635,7 @@ impl MultiWorkspace {
         }
 
         let entity = ArchiveWorkspace::open_archive(canonical, window, cx);
-        let id = entity.entity_id();
-        self.adapter.keys.borrow_mut().insert(id, key);
-        globals::register_workspace(cx, id.as_u64(), entity.downgrade());
-        self.workspaces.insert(id, entity.clone());
-        self._workspace_observers
-            .push(cx.observe(&entity, |_, _, cx| cx.notify()));
-        self.dock_area.update(cx, |area, cx| {
-            // Hand the dock the presentation handle, so the tab draws the
-            // panel's `title` (archive name + dirty dot) instead of the
-            // bare `panel_name`.
-            area.add_panel_view(
-                panel_handle(entity),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
-        });
-        self.core.activate(id, None, &self.adapter);
-        cx.notify();
+        self.attach(entity, key, window, cx);
     }
 
     /// Drains container events; nothing downstream consumes them yet, but the
@@ -710,8 +675,7 @@ impl MultiWorkspace {
                 entity.update(cx, |workspace, cx| workspace.cleanup(cx));
             }
             self.workspaces.remove(&target);
-            self.adapter.keys.borrow_mut().remove(&target);
-            globals::unregister_workspace(cx, target.as_u64());
+            crate::registry::unregister_workspace(cx, target.as_u64());
 
             // Any surviving unclosable home tab serves as the replacement;
             // it always exists because the home tab can never be closed.
