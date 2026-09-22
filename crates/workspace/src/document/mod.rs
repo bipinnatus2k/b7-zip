@@ -65,6 +65,9 @@ pub struct ArchiveWorkspace {
     status: Option<SharedString>,
     /// A failed open: the tab stays closable and shows a retry button.
     failed: bool,
+    /// An archive read is in flight: the tab shows a non-interactive
+    /// placeholder instead of the clickable home page.
+    opening: bool,
     /// Whether the bound session is file-backed (vs. a blank workspace-mode
     /// document). Fixed at bind time, so the render path reads this cached
     /// flag instead of blocking on the session mutex — a running commit
@@ -201,6 +204,7 @@ impl ArchiveWorkspace {
             dirty: false,
             status: None,
             failed: false,
+            opening: false,
             has_archive: false,
             keep_symlinks: true,
             needs_password: false,
@@ -358,6 +362,7 @@ impl ArchiveWorkspace {
             this.archive_path = Some(path.clone());
             this.title = title;
             this.status = Some("Opening…".into());
+            this.opening = true;
             this.has_archive = true;
             this.window = Some(window.window_handle());
             this
@@ -381,8 +386,12 @@ impl ArchiveWorkspace {
             let _ = weak.update(cx, |this, cx| {
                 this.pending_open = Some(open);
                 this.needs_password = true;
-                this.status = Some("Password required — use the Enter password button".into());
-                cx.notify();
+                this.opening = false;
+                this.status = Some("Enter the archive password".into());
+                // The inline password entry opens right away — the toolbar
+                // it used to depend on does not render until a session is
+                // bound, which cannot happen before the password.
+                this.prompt_for_password(window, cx);
             });
             return entity;
         }
@@ -418,6 +427,7 @@ impl ArchiveWorkspace {
                     let bound = cx.update(|cx| globals::sessions(cx).insert(session));
                     let _ = weak.update(cx, |this, cx| {
                         this.failed = false;
+                        this.opening = false;
                         this.needs_password = false;
                         this.pending_open = None;
                         match bound {
@@ -457,6 +467,7 @@ impl ArchiveWorkspace {
                         // the door.
                         let awaiting_password =
                             this.pending_open.is_some() && this.session.is_none();
+                        this.opening = false;
                         if wrong_password || awaiting_password {
                             this.failed = true;
                             this.needs_password = true;
@@ -515,9 +526,11 @@ impl ArchiveWorkspace {
             password: Some(password.clone()),
         });
         self.status = Some("Opening…".into());
+        self.opening = true;
         cx.notify();
         let Some(engine) = globals::engine(cx) else {
             self.status = Some("7-Zip engine not loaded".into());
+            self.opening = false;
             cx.notify();
             return;
         };

@@ -13,6 +13,7 @@ use gpui::{
 use gpui_kit::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Selectable as _, Sizable as _};
 use session::ChangeEntry;
 use std::path::PathBuf;
@@ -32,7 +33,12 @@ impl ArchiveWorkspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.session.as_ref()?;
+        // No session yet is normal for two states that still need the
+        // toolbar: a header-encrypted open waiting for the password. An
+        // in-flight open renders no toolbar (nothing to interact with).
+        if self.session.is_none() && !self.needs_password {
+            return None;
+        }
         let border = cx.theme().border;
         let changes = self.snapshot_changes();
         let changes_count = changes.len();
@@ -382,7 +388,22 @@ impl Render for ArchiveWorkspace {
                 )
         });
 
-        let content = if self.session.is_none() {
+        let content = if self.opening {
+            // Mid-open: the home page stays interactive and would let the
+            // user double-open files, so a read-only placeholder replaces it
+            // until the session binds (or the open fails).
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_sm()
+                .text_color(muted)
+                .child(Spinner::new().xsmall())
+                .child("Opening archive…")
+        } else if self.session.is_none() {
             let recent: Vec<String> = settings::global(cx)
                 .recent_archives
                 .iter()
