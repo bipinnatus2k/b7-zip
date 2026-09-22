@@ -19,6 +19,16 @@ use std::path::PathBuf;
 
 use crate::globals;
 
+/// The compression-level radio options, in display order.
+const LEVEL_OPTIONS: [(task::LevelSpec, &str); 6] = [
+    (task::LevelSpec::None, "Store"),
+    (task::LevelSpec::Fastest, "Fastest"),
+    (task::LevelSpec::Fast, "Fast"),
+    (task::LevelSpec::Normal, "Normal"),
+    (task::LevelSpec::Max, "Max"),
+    (task::LevelSpec::Ultra, "Ultra"),
+];
+
 /// Opens the new-archive dialog. `Ok` starts a Compress job with the shared
 /// progress page.
 pub(crate) fn open_new_archive(window: &mut Window, cx: &mut App) {
@@ -35,7 +45,11 @@ struct NewArchiveDialogState {
     source: Entity<InputState>,
     target: Entity<InputState>,
     password: Entity<InputState>,
+    volume_input: Entity<InputState>,
     format: task::FormatSpec,
+    level: task::LevelSpec,
+    solid: Option<bool>,
+    volume: Option<u64>,
     encrypt_headers: bool,
 }
 
@@ -58,7 +72,18 @@ impl NewArchiveDialogState {
                     .placeholder("Password (optional)")
                     .masked(true)
             }),
+            volume_input: cx.new(|cx| {
+                let mut input = InputState::new(window, cx)
+                    .placeholder("Split to volumes, bytes (optional)");
+                if let Some(volume) = last_used.volume {
+                    input.set_value(volume.to_string(), window, cx);
+                }
+                input
+            }),
             format: last_used.format,
+            level: last_used.level,
+            solid: last_used.solid,
+            volume: last_used.volume,
             encrypt_headers: last_used.encrypt_headers,
         }
     }
@@ -132,6 +157,43 @@ impl FormDialog for NewArchiveDialogState {
                 muted,
             ))
             .child(labeled_field(
+                "Compression level",
+                h_flex().gap_3().flex_wrap().children(
+                    LEVEL_OPTIONS.iter().enumerate().map(|(ix, (spec, label))| {
+                        let state_entity = state_entity.clone();
+                        Radio::new(("new-archive-level", ix))
+                            .label(label.to_string())
+                            .checked(this.level == *spec)
+                            .on_click(move |_, _, cx| {
+                                state_entity.update(cx, |state, _| {
+                                    state.level = *spec;
+                                });
+                            })
+                    }),
+                ),
+                muted,
+            ))
+            .child(labeled_field(
+                "Solid archive (7z)",
+                Checkbox::new("new-archive-solid")
+                    .label("Treat the archive as one solid block")
+                    .checked(this.solid == Some(true))
+                    .on_click({
+                        let state_entity = state_entity.clone();
+                        move |checked, _, cx| {
+                            state_entity.update(cx, |state, _| {
+                                state.solid = Some(*checked);
+                            });
+                        }
+                    }),
+                muted,
+            ))
+            .child(labeled_field(
+                "Split to volumes (bytes)",
+                div().w(px(240.0)).child(Input::new(&this.volume_input)),
+                muted,
+            ))
+            .child(labeled_field(
                 "Password",
                 div().w(px(240.0)).child(Input::new(&this.password)),
                 muted,
@@ -152,12 +214,15 @@ impl FormDialog for NewArchiveDialogState {
     }
 
     fn commit(state: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {
-        let (source, target, format, password_text, encrypt_headers) = {
+        let (source, target, format, level, solid, volume_text, password_text, encrypt_headers) = {
             let this = state.read(cx);
             (
                 this.source.read(cx).value().trim().to_string(),
                 this.target.read(cx).value().trim().to_string(),
                 this.format,
+                this.level,
+                this.solid,
+                this.volume_input.read(cx).value().trim().to_string(),
                 this.password.read(cx).value().to_string(),
                 this.encrypt_headers,
             )
@@ -165,6 +230,13 @@ impl FormDialog for NewArchiveDialogState {
         if source.is_empty() || target.is_empty() {
             return false; // keep the dialog open
         }
+        // An unparsable or zero volume size keeps the dialog open; empty
+        // means no splitting.
+        let volume = match volume_text.parse::<u64>() {
+            Err(_) if !volume_text.is_empty() => return false,
+            Ok(size) if size > 0 => Some(size),
+            _ => None,
+        };
         // Remember the form as "last used" for the next run. The password
         // never takes part in this.
         settings::update(cx, |s| {
@@ -172,10 +244,19 @@ impl FormDialog for NewArchiveDialogState {
                 task::CompressOptions::SETTINGS_KEY,
                 &task::CompressOptions {
                     format,
+                    level,
+                    solid,
+                    volume,
                     encrypt_headers,
                 },
             );
         });
+        let job = task::CompressJob::new(&source, &target)
+            .format(format)
+            .level(level)
+            .solid(solid)
+            .volume(volume)
+            .encrypt_headers(encrypt_headers);
         if PathBuf::from(&target).exists() {
             // The compress job truncates the target before reading the
             // source folder, so overwriting an existing file silently would
@@ -195,38 +276,25 @@ impl FormDialog for NewArchiveDialogState {
                 }
                 let _ = window_handle.update(cx, |_, window, cx| {
                     window.close_dialog(cx);
-                    start_job(
-                        source, target, format, password_text, encrypt_headers, window, cx,
-                    );
+                    start_job(job, password_text, window, cx);
                 });
             })
             .detach();
             return false; // keep the dialog open for now
         }
-        start_job(source, target, format, password_text, encrypt_headers, window, cx)
+        start_job(job, password_text, window, cx)
     }
 }
 
 /// Builds the password value and hands the job to the shared assembly.
 fn start_job(
-    source: String,
-    target: String,
-    format: task::FormatSpec,
+    job: task::CompressJob,
     password_text: String,
-    encrypt_headers: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
     let password = (!password_text.is_empty()).then(|| password::Password::new(password_text));
-    jobs::start_compress_job(
-        PathBuf::from(&source),
-        PathBuf::from(&target),
-        format,
-        password,
-        encrypt_headers,
-        window,
-        cx,
-    )
+    jobs::start_compress_job(job, password, window, cx)
 }
 
 /// Folder picker for the source field. Async rfd only: the synchronous API

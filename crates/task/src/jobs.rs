@@ -220,7 +220,9 @@ pub struct CompressJob {
     source: std::path::PathBuf,
     target: std::path::PathBuf,
     format: FormatSpec,
+    level: LevelSpec,
     solid: Option<bool>,
+    volume: Option<u64>,
     threads: Option<u32>,
     encrypt_headers: bool,
 }
@@ -231,7 +233,9 @@ impl CompressJob {
             source: source.into(),
             target: target.into(),
             format: FormatSpec::SevenZip,
+            level: LevelSpec::default(),
             solid: None,
+            volume: None,
             threads: None,
             encrypt_headers: false,
         }
@@ -241,7 +245,27 @@ impl CompressJob {
     /// previous run of this dialog.
     pub fn base(mut self, base: CompressOptions) -> Self {
         self.format = base.format;
+        self.level = base.level;
+        self.solid = base.solid;
+        self.volume = base.volume;
         self.encrypt_headers = base.encrypt_headers;
+        self
+    }
+
+    pub fn level(mut self, level: LevelSpec) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// Solid compression block (7z-family formats; ignored elsewhere).
+    pub fn solid(mut self, solid: Option<bool>) -> Self {
+        self.solid = solid;
+        self
+    }
+
+    /// Split the archive into volumes of this many bytes.
+    pub fn volume(mut self, volume: Option<u64>) -> Self {
+        self.volume = volume;
         self
     }
 
@@ -260,9 +284,9 @@ impl CompressJob {
             inputs: vec![self.source],
             target: self.target,
             format: self.format,
-            level: LevelSpec::default(),
+            level: self.level,
             solid: self.solid,
-            volume: None,
+            volume: self.volume,
             threads: self.threads,
             encrypt_headers: self.encrypt_headers,
             password_hint: false,
@@ -276,6 +300,9 @@ impl CompressJob {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompressOptions {
     pub format: FormatSpec,
+    pub level: LevelSpec,
+    pub solid: Option<bool>,
+    pub volume: Option<u64>,
     pub encrypt_headers: bool,
 }
 
@@ -283,6 +310,9 @@ impl Default for CompressOptions {
     fn default() -> Self {
         Self {
             format: FormatSpec::SevenZip,
+            level: LevelSpec::default(),
+            solid: None,
+            volume: None,
             encrypt_headers: false,
         }
     }
@@ -523,13 +553,52 @@ mod tests {
 
         let zip = CompressJob::new("C:/docs", "C:/docs.zip")
             .format(FormatSpec::Zip)
+            .level(LevelSpec::Ultra)
+            .solid(Some(false))
+            .volume(Some(10 * 1024 * 1024))
             .encrypt_headers(true)
             .into_spec();
         match zip {
             JobSpec::Compress {
-                format, encrypt_headers, ..
+                format,
+                level,
+                solid,
+                volume,
+                encrypt_headers,
+                ..
             } => {
                 assert_eq!(format, FormatSpec::Zip);
+                assert_eq!(level, LevelSpec::Ultra);
+                assert_eq!(solid, Some(false));
+                assert_eq!(volume, Some(10 * 1024 * 1024));
+                assert!(encrypt_headers);
+            }
+            other => panic!("wrong spec: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compress_base_seeds_last_used_form() {
+        let job = CompressJob::new("C:/docs", "C:/out.7z").base(CompressOptions {
+            format: FormatSpec::Zip,
+            level: LevelSpec::Fastest,
+            solid: Some(true),
+            volume: Some(1024),
+            encrypt_headers: true,
+        });
+        match job.into_spec() {
+            JobSpec::Compress {
+                format,
+                level,
+                solid,
+                volume,
+                encrypt_headers,
+                ..
+            } => {
+                assert_eq!(format, FormatSpec::Zip);
+                assert_eq!(level, LevelSpec::Fastest);
+                assert_eq!(solid, Some(true));
+                assert_eq!(volume, Some(1024));
                 assert!(encrypt_headers);
             }
             other => panic!("wrong spec: {other:?}"),

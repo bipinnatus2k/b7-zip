@@ -7,7 +7,6 @@ use crate::globals;
 use crate::session_lock;
 use gpui::{App, AppContext, Context, SharedString, Window};
 use gpui_kit::component::WindowExt as _;
-use std::path::PathBuf;
 use task::JobSpec;
 
 /// The progress page headline for a job.
@@ -196,18 +195,12 @@ impl ArchiveWorkspace {
 /// that asked may close (even if the engine was missing — that failure is
 /// announced through a notification, not left hanging).
 pub(crate) fn start_compress_job(
-    source: PathBuf,
-    target: PathBuf,
-    format: task::FormatSpec,
+    job: task::CompressJob,
     password: Option<password::Password>,
-    encrypt_headers: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let spec = task::CompressJob::new(source, target)
-        .format(format)
-        .encrypt_headers(encrypt_headers)
-        .into_spec();
+    let spec = job.into_spec();
     // The unified funnel: `None` is the degraded (no engine) path — tell
     // the user, and report that the asking dialog may close.
     let Some(handle) = globals::jobs(cx).submit(spec.clone(), password.as_ref()) else {
