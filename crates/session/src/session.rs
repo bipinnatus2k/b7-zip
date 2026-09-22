@@ -450,6 +450,25 @@ impl ArchiveSession {
         Ok(target)
     }
 
+    /// Creates an empty folder inside the work dir as a pending addition
+    /// (the F7 flow): the directory node enters the working tree marked
+    /// dirty, lands in the change list, and is written into the archive on
+    /// the next commit. Fails when the target already exists on disk.
+    pub fn create_folder(&mut self, rel_path: &str) -> Result<PathBuf, String> {
+        let target = self
+            .work_dir
+            .join(temp::sanitize_relative(Path::new(rel_path)));
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::create_dir(&target).map_err(|e| e.to_string())?;
+        self.apply_event(&FsEvent {
+            kind: FsEventKind::Create,
+            path: target.clone(),
+        });
+        Ok(target)
+    }
+
     /// Discard pending edits (revert overlay to base).
     pub fn discard(&mut self) {
         self.overlay.discard_pending();

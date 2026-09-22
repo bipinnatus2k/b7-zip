@@ -75,5 +75,7 @@ actions!(
         SaveEditRecord,
         /// Opens the inline password entry on the active document.
         EnterPassword,
+        /// Creates an empty folder under the active directory (F7).
+        NewFolder,
     ]
 );

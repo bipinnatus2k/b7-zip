@@ -13,7 +13,7 @@
 //!   match anywhere in the window.
 
 use app_action::{
-    AddFiles, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces, ExtractSelected,
+    AddFiles, CopySelectedPaths, DeleteSelected, NewFolder, DiffWithBase, DiffWorkspaces, ExtractSelected,
     NavigateUp, NewArchiveDialog, NewWorkspaceDialog, OpenArchiveDialog, RenameEntry,
     SelectAllEntries, ShowProperties, TestActiveArchive,
 };
@@ -27,7 +27,7 @@ pub(crate) const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Number of bindings [`bindings`] returns; the test keeps the table and
 /// its documentation honest when rows are added or removed.
 #[cfg(test)]
-const BINDING_COUNT: usize = 18;
+const BINDING_COUNT: usize = 19;
 
 /// The default table, test-visible so its size and ordering stay pinned.
 #[cfg(any(test, doc))]
@@ -45,6 +45,7 @@ fn bindings() -> Vec<KeyBinding> {
         // Document level: operate on the active archive tab's selection.
         KeyBinding::new("f5", ExtractSelected, context),
         KeyBinding::new("f2", RenameEntry, context),
+        KeyBinding::new("f7", NewFolder, context),
         KeyBinding::new("delete", DeleteSelected, context),
         KeyBinding::new("alt-up", NavigateUp, context),
         KeyBinding::new("ctrl-a", SelectAllEntries, context),
@@ -71,6 +72,7 @@ pub(crate) fn install(cx: &mut App, _root: &crate::bootstrap::Root) {
         // Document level: operate on the active archive tab's selection.
         KeyBinding::new("f5", ExtractSelected, context),
         KeyBinding::new("f2", RenameEntry, context),
+        KeyBinding::new("f7", NewFolder, context),
         KeyBinding::new("delete", DeleteSelected, context),
         KeyBinding::new("alt-up", NavigateUp, context),
         KeyBinding::new("ctrl-a", SelectAllEntries, context),

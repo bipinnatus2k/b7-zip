@@ -85,6 +85,11 @@ impl ArchiveWorkspace {
         }
         if self.session.is_some() {
             toolbar = toolbar
+                .child(action_button(
+                    "new-folder",
+                    "New Folder",
+                    app_action::NewFolder,
+                ))
                 .child(action_button("add", "Add", app_action::AddFiles))
                 .child(
                     action_button("toggle-changes", changes_label, app_action::ToggleChanges)

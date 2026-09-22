@@ -366,3 +366,39 @@ fn discarding_a_renamed_directory_removes_the_renamed_copy() {
     );
     assert!(!session.has_changes());
 }
+
+#[test]
+fn create_folder_marks_pending_addition() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    temp::register_temp_root(dir.path().join("temp")).unwrap();
+    let archive = make_archive(dir.path(), &engine);
+
+    let mut session = ArchiveSession::open(
+        session::next_archive_id(),
+        engine.clone(),
+        &archive,
+        None,
+    )
+    .expect("open archive");
+
+    session.create_folder("newdir").expect("create folder");
+    assert!(session.has_changes(), "the new folder is a pending change");
+
+    let changeset = session.changeset();
+    assert!(
+        changeset
+            .additions
+            .iter()
+            .any(|op| op.archive_path == "newdir"),
+        "the folder must appear as an addition in the change list"
+    );
+
+    // Creating the same folder again fails: it already exists on disk.
+    assert!(session.create_folder("newdir").is_err());
+}

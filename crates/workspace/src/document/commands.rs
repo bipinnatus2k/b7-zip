@@ -565,6 +565,50 @@ impl ArchiveWorkspace {
         self.run_job(spec, password, cx);
     }
 
+    /// F7: opens the new-folder dialog. The folder is created inside the
+    /// session work dir and enters the change list as a pending addition —
+    /// a synchronous document-state edit, not a job.
+    pub(crate) fn create_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.is_none() {
+            return;
+        }
+        let weak = cx.weak_entity();
+        let current_path = self.explorer.read(cx).current_path().to_string();
+        let state = cx.new(|cx| {
+            let name = cx.new(|cx| InputState::new(window, cx).placeholder("Folder name"));
+            crate::document::dialogs::NewFolderDialogState {
+                weak: weak.clone(),
+                current_path,
+                name,
+            }
+        });
+        let _ = weak;
+        crate::components::open_form(window, cx, state);
+    }
+
+    /// Applies a validated new-folder request from the dialog. `Err` carries
+    /// the user-facing reason (the dialog stays open).
+    pub(crate) fn apply_create_folder(&mut self, rel: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(session) = self.session.clone() else {
+            return Ok(());
+        };
+        let result = session_lock::lock(&session).create_folder(rel);
+        match result {
+            Ok(_) => {
+                self.status = Some(format!("Folder \"{rel}\" created").into());
+                self.refresh_dirty(cx);
+                self.explorer.update(cx, |explorer, cx| explorer.refresh(cx));
+                cx.notify();
+                Ok(())
+            }
+            Err(err) => {
+                self.status = Some(format!("Cannot create folder: {err}").into());
+                cx.notify();
+                Err(err)
+            }
+        }
+    }
+
     /// Shows entry properties in a dialog: full details for a single
     /// selection, totals for a multi-selection. Runs the dialog off the
     /// listener stack (spawn + window handle), like every other dialog.

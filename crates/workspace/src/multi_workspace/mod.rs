@@ -589,6 +589,9 @@ impl Render for MultiWorkspace {
             .on_action(cx.listener(|this, _: &app_action::ToggleChanges, _, cx| {
                 this.with_active_document(cx, |ws, cx| ws.toggle_changes(cx))
             }))
+            .on_action(cx.listener(|this, _: &app_action::NewFolder, window, cx| {
+                this.with_active_document(cx, |ws, cx| ws.create_folder(window, cx))
+            }))
             .on_action(cx.listener(|this, _: &app_action::DiffWithBase, window, cx| {
                 this.with_active_document(cx, |ws, cx| ws.open_diff_panel(window, cx))
             }))

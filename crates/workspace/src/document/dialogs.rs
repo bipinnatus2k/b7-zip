@@ -181,6 +181,48 @@ impl FormDialog for ExtractDialogState {
     }
 }
 
+/// Live inputs of the new-folder dialog: the directory the folder goes
+/// into plus the name input.
+pub(crate) struct NewFolderDialogState {
+    pub(crate) weak: gpui::WeakEntity<ArchiveWorkspace>,
+    pub(crate) current_path: String,
+    pub(crate) name: Entity<InputState>,
+}
+
+impl FormDialog for NewFolderDialogState {
+    const TITLE: &'static str = "New Folder";
+    const WIDTH: f32 = 380.0;
+
+    fn fields(state: &Entity<Self>, cx: &App) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let this = state.read(cx);
+        div().flex().flex_col().child(labeled_field(
+            "Folder name",
+            div().w(px(240.0)).child(Input::new(&this.name)),
+            muted,
+        ))
+    }
+
+    fn commit(state: &Entity<Self>, _window: &mut Window, cx: &mut App) -> bool {
+        let (current_path, name) = {
+            let this = state.read(cx);
+            let name = this.name.read(cx).value().trim().to_string();
+            (this.current_path.clone(), name)
+        };
+        if name.is_empty() || name.contains('/') || name.contains('\\') {
+            return false; // keep the dialog open
+        }
+        let rel = if current_path.is_empty() {
+            name
+        } else {
+            format!("{current_path}/{name}")
+        };
+        let weak = state.read(cx).weak.clone();
+        weak.update(cx, |this, cx| this.apply_create_folder(&rel, cx))
+            .is_ok()
+    }
+}
+
 /// Live inputs of the workspace export dialog, plus the owning document
 /// (the OK step records the keep-symlinks choice back onto it).
 struct ExportDialogState {
