@@ -254,7 +254,7 @@ pub fn rows_for_path(
     session: &Arc<Mutex<ArchiveSession>>,
     current_path: &str,
 ) -> Vec<EntryRow> {
-    let session = session.lock().expect("session lock poisoned");
+    let session = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let tree = session.overlay().working();
     let mut rows: Vec<EntryRow> = Vec::new();
     if let Some(dir_id) = tree.resolve_path(current_path) {

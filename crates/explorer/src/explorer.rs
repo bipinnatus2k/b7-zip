@@ -268,7 +268,7 @@ impl ArchiveExplorer {
             return;
         };
         let exists = {
-            let session = session.lock().expect("session lock poisoned");
+            let session = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             session.overlay().working().resolve_path(path).is_some()
         };
         if exists {
@@ -328,7 +328,7 @@ impl ArchiveExplorer {
                 .filter_map(|ix| rows.get(*ix))
                 .collect()
         };
-        let session = session.lock().expect("session lock poisoned");
+        let session = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let tree = session.overlay().working();
         let mut indices = Vec::new();
         for row in selected {
@@ -389,7 +389,7 @@ impl ArchiveExplorer {
             let added = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut session = session.lock().expect("session lock poisoned");
+                    let mut session = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     let mut added = 0usize;
                     for file in files {
                         let Some(name) = file.file_name() else {

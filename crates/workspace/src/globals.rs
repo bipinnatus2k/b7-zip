@@ -62,7 +62,7 @@ pub(crate) fn install(cx: &mut App, _root: &crate::bootstrap::Root) -> Option<Ar
             .ok()
             .map(|engine| Arc::new(engine) as Arc<dyn ArchiveEngine>);
     if engine.is_none() {
-        eprintln!("7-Zip engine failed to load; archives cannot be opened");
+        zlog::error!("7-Zip engine failed to load; archives cannot be opened");
     }
     cx.set_global(EngineGlobal(engine.clone()));
     cx.set_global(WorkspaceRegistry::default());

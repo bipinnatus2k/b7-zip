@@ -117,7 +117,7 @@ pub fn update<R>(cx: &mut App, f: impl FnOnce(&mut Settings) -> R) -> R {
     let store = &mut cx.global_mut::<GlobalSettingsStore>().0;
     let result = f(&mut store.settings);
     if let Err(err) = save(&store.file, &store.settings) {
-        eprintln!("settings save failed: {err}");
+        zlog::error!("settings save failed: {err}");
     }
     result
 }
@@ -127,7 +127,7 @@ fn load(file: &PathBuf) -> Settings {
         Ok(json) => match serde_json::from_str(&json) {
             Ok(settings) => settings,
             Err(err) => {
-                eprintln!("settings parse failed (using defaults): {err}");
+                zlog::warn!("settings parse failed (using defaults): {err}");
                 Settings::default()
             }
         },

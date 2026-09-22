@@ -123,7 +123,7 @@ impl MultiWorkspace {
                 }
 
                 if let Err(err) = Self::save_state(&state) {
-                    eprintln!("save layout error: {err}");
+                    zlog::error!("save layout error: {err}");
                 }
                 this.last_layout_state = Some(state);
             });
@@ -175,7 +175,7 @@ impl MultiWorkspace {
                     continue;
                 };
                 area.move_panel(panel_id, target, window, cx);
-                println!("zone violation: {name} sent back to its home zone");
+                zlog::warn!("zone violation: {name} sent back to its home zone");
                 reverted.push(name);
             }
         });

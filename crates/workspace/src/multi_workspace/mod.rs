@@ -264,7 +264,7 @@ impl MultiWorkspace {
                 Self::reset_default_layout(weak_dock_area.clone(), &home, window, cx);
             }
             Err(err) => {
-                eprintln!("load layout error: {err:?}");
+                zlog::error!("load layout error: {err:?}");
                 Self::reset_default_layout(weak_dock_area.clone(), &home, window, cx);
             }
         }

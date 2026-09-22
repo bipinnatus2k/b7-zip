@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+zlog.workspace = true
 gpui.workspace = true
 paths.workspace = true
 serde.workspace = true

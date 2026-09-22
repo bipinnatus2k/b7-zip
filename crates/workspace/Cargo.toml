@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+zlog.workspace = true
 anyhow.workspace = true
 app_action.workspace = true
 bit7z-rs.workspace = true
