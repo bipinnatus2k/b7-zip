@@ -9,7 +9,6 @@ pub mod multi_workspace;
 pub mod constants;
 pub mod document;
 pub(crate) mod keymap;
-pub mod progress_panel;
 pub mod globals;
 mod providers;
 mod record;

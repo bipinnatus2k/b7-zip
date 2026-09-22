@@ -25,14 +25,14 @@ use std::sync::{Arc, Mutex};
 use task::JobSpec;
 
 /// Digests the Checksum command computes, in dialog order.
-const CHECKSUM_ALGORITHMS: [checksum::ChecksumAlgorithm; 6] = [
-    checksum::ChecksumAlgorithm::Crc32,
-    checksum::ChecksumAlgorithm::Crc64,
-    checksum::ChecksumAlgorithm::Md5,
-    checksum::ChecksumAlgorithm::Sha1,
-    checksum::ChecksumAlgorithm::Sha256,
-    checksum::ChecksumAlgorithm::Sha512,
-];
+// const CHECKSUM_ALGORITHMS: [checksum::ChecksumAlgorithm; 6] = [
+//     checksum::ChecksumAlgorithm::Crc32,
+//     checksum::ChecksumAlgorithm::Crc64,
+//     checksum::ChecksumAlgorithm::Md5,
+//     checksum::ChecksumAlgorithm::Sha1,
+//     checksum::ChecksumAlgorithm::Sha256,
+//     checksum::ChecksumAlgorithm::Sha512,
+// ];
 
 impl ArchiveWorkspace {
     /// Commits every pending change in the background (the change-list

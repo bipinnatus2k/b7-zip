@@ -1,16 +1,17 @@
 use crate::document::ArchiveWorkspace;
+use crate::panels::diff_panel::DiffPanel;
 pub(crate) use crate::panels::preview::PreviewPanel;
 pub(crate) use crate::panels::sidebar::{CommentPanel, FilesPanel};
 use gpui::{App, AppContext};
 use gpui_kit::component::dock::{panel_handle, register_panel};
 use std::sync::Arc;
-use crate::panels::diff_panel::DiffPanel;
 
 pub mod preview;
 pub mod sidebar;
 pub mod devtools_panel;
 pub mod diff_panel;
 pub mod settings_panel;
+pub mod progress_panel;
 
 /// The canonical panel-name sets. `zone_of` in `multi_workspace` reads these
 /// so the layout-zone policy and the [`register_panels`] factories cannot
@@ -51,7 +52,7 @@ pub(crate) fn register_panels(cx: &mut App) {
             error: None,
         });
         panel_handle(cx.new(|cx| {
-            crate::progress_panel::ProgressPanel::new(
+            progress_panel::ProgressPanel::new(
                 "Progress",
                 rx,
                 Arc::new(std::sync::atomic::AtomicBool::new(false)),

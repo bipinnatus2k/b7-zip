@@ -2,10 +2,10 @@ mod dialogs;
 
 mod layout;
 
-use crate::registry::WorkspaceAdapter;
 use crate::document::ArchiveWorkspace;
 use crate::globals;
 use crate::panels;
+use crate::registry::WorkspaceAdapter;
 use crate::tab_bar;
 use crate::take_pending_open;
 use gpui::prelude::FluentBuilder as _;
@@ -52,7 +52,7 @@ impl MultiWorkspace {
         // The background-job notification: activating the restore action (or
         // the notification body) brings the host window back up.
         cx.on_system_notification_response(|response, cx| {
-            if response.tag == crate::progress_panel::JOB_NOTIFICATION_TAG
+            if response.tag == crate::panels::progress_panel::JOB_NOTIFICATION_TAG
                 && let Some(window) = globals::host_window(cx)
             {
                 let _ = window.update(cx, |_, window, _| window.activate_window());
@@ -64,89 +64,89 @@ impl MultiWorkspace {
         crate::keymap::install(cx);
     }
 
-    fn on_open_archive(
-        &mut self,
-        action: &app_action::OpenArchive,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_archive(action.0.clone(), window, cx);
-    }
-
-    fn on_open_archive_dialog(
-        &mut self,
-        _: &app_action::OpenArchiveDialog,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_archive_dialog(window, cx);
-    }
-
-    /// Opens the developer tools panel. Debug builds only; the on_action
-    /// handler receives the live window, so no stored handles are involved.
-    #[cfg(debug_assertions)]
-    fn on_toggle_dev_tools(
-        &mut self,
-        _: &app_action::ToggleDevTools,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panel = cx.new(|cx| crate::panels::devtools_panel::DevToolsPanel::new(cx));
-        globals::open_center_panel(cx, panel, window);
-    }
-
-    /// Opens the settings panel.
-    fn on_toggle_settings(
-        &mut self,
-        _: &app_action::ToggleSettings,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panel = cx.new(|cx| crate::panels::settings_panel::SettingsPanel::new(window, cx));
-        globals::open_center_panel(cx, panel, window);
-    }
-
-    /// Creates a blank workspace-mode document in a new tab.
-    fn on_new_workspace_dialog(
-        &mut self,
-        _: &app_action::NewWorkspaceDialog,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let entity = ArchiveWorkspace::new_workspace("New Workspace".into(), window, cx);
-        self.attach_workspace(entity, window, cx);
-    }
-
-    /// Picks a saved workspace edit record and opens it into a new tab.
-    fn on_open_workspace_record(
-        &mut self,
-        _: &app_action::OpenWorkspaceRecord,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |this, cx| {
-            let Some(picked) = rfd::AsyncFileDialog::new()
-                .set_title("Open workspace edit record")
-                .add_filter("Workspace record", &["json"])
-                .pick_file()
-                .await
-            else {
-                return;
-            };
-            let path = picked.path().to_path_buf();
-            let Some(window) = cx.update(|cx| globals::host_window(cx))
-            else {
-                return;
-            };
-            let _ = window.update(cx, |_, window, cx| {
-                let entity = ArchiveWorkspace::open_edit_record(path, window, cx);
-                let _ = this.update(cx, |this, cx| {
-                    this.attach_workspace(entity, window, cx);
-                });
-            });
-        })
-        .detach();
-    }
+    // fn on_open_archive(
+    //     &mut self,
+    //     action: &app_action::OpenArchive,
+    //     window: &mut Window,
+    //     cx: &mut Context<Self>,
+    // ) {
+    //     self.open_archive(action.0.clone(), window, cx);
+    // }
+    //
+    // fn on_open_archive_dialog(
+    //     &mut self,
+    //     _: &app_action::OpenArchiveDialog,
+    //     window: &mut Window,
+    //     cx: &mut Context<Self>,
+    // ) {
+    //     self.open_archive_dialog(window, cx);
+    // }
+    //
+    // /// Opens the developer tools panel. Debug builds only; the on_action
+    // /// handler receives the live window, so no stored handles are involved.
+    // #[cfg(debug_assertions)]
+    // fn on_toggle_dev_tools(
+    //     &mut self,
+    //     _: &app_action::ToggleDevTools,
+    //     window: &mut Window,
+    //     cx: &mut Context<Self>,
+    // ) {
+    //     let panel = cx.new(|cx| crate::panels::devtools_panel::DevToolsPanel::new(cx));
+    //     globals::open_center_panel(cx, panel, window);
+    // }
+    //
+    // /// Opens the settings panel.
+    // fn on_toggle_settings(
+    //     &mut self,
+    //     _: &app_action::ToggleSettings,
+    //     window: &mut Window,
+    //     cx: &mut Context<Self>,
+    // ) {
+    //     let panel = cx.new(|cx| crate::panels::settings_panel::SettingsPanel::new(window, cx));
+    //     globals::open_center_panel(cx, panel, window);
+    // }
+    //
+    // /// Creates a blank workspace-mode document in a new tab.
+    // fn on_new_workspace_dialog(
+    //     &mut self,
+    //     _: &app_action::NewWorkspaceDialog,
+    //     window: &mut Window,
+    //     cx: &mut Context<Self>,
+    // ) {
+    //     let entity = ArchiveWorkspace::new_workspace("New Workspace".into(), window, cx);
+    //     self.attach_workspace(entity, window, cx);
+    // }
+    //
+    // /// Picks a saved workspace edit record and opens it into a new tab.
+    // fn on_open_workspace_record(
+    //     &mut self,
+    //     _: &app_action::OpenWorkspaceRecord,
+    //     _window: &mut Window,
+    //     cx: &mut Context<Self>,
+    // ) {
+    //     cx.spawn(async move |this, cx| {
+    //         let Some(picked) = rfd::AsyncFileDialog::new()
+    //             .set_title("Open workspace edit record")
+    //             .add_filter("Workspace record", &["json"])
+    //             .pick_file()
+    //             .await
+    //         else {
+    //             return;
+    //         };
+    //         let path = picked.path().to_path_buf();
+    //         let Some(window) = cx.update(|cx| globals::host_window(cx))
+    //         else {
+    //             return;
+    //         };
+    //         let _ = window.update(cx, |_, window, cx| {
+    //             let entity = ArchiveWorkspace::open_edit_record(path, window, cx);
+    //             let _ = this.update(cx, |this, cx| {
+    //                 this.attach_workspace(entity, window, cx);
+    //             });
+    //         });
+    //     })
+    //     .detach();
+    // }
 
     /// Registers an already-built workspace entity as a new center tab and
     /// activates it (the workspace-mode entry point shares open_archive's
@@ -185,59 +185,59 @@ impl MultiWorkspace {
         cx.notify();
     }
 
-    /// New-archive dialog (folder mode): pick a folder, name the archive,
-    /// and compress it as one job. The form itself lives in [`dialogs`].
-    fn on_new_archive_dialog(
-        &mut self,
-        _: &app_action::NewArchiveDialog,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        dialogs::open_new_archive(window, cx);
-    }
-
-    /// Shows the native open dialog and opens the chosen archive.
-    ///
-    /// The dialog runs through rfd's *async* API on a helper thread: the
-    /// synchronous variant re-enters the Win32 message loop while we hold
-    /// the `App` borrow, and any timer task ticking inside that nested loop
-    /// (e.g. a workspace's watcher poll) then hits "RefCell already
-    /// borrowed" and crashes.
-    pub fn open_archive_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn(async move |_, cx| {
-            let picked = rfd::AsyncFileDialog::new()
-                .set_title("Open archive")
-                .add_filter(
-                    "Archives",
-                    &[
-                        "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "wim", "cab",
-                        "iso",
-                    ],
-                )
-                .pick_file()
-                .await;
-            let Some(handle) = picked else {
-                return;
-            };
-            let path = handle.path().to_path_buf();
-            let Some((host, window)) = cx.update(|cx| match (globals::host(cx), globals::host_window(cx)) {
-                (Some(host), Some(window)) => Some((host, window)),
-                _ => None,
-            }) else {
-                return;
-            };
-            let _ = window.update(cx, |_, window, cx| {
-                let _ = host.update(cx, |host, cx| host.open_archive(path, window, cx));
-            });
-        })
-        .detach();
-    }
+    // /// New-archive dialog (folder mode): pick a folder, name the archive,
+    // /// and compress it as one job. The form itself lives in [`dialogs`].
+    // fn on_new_archive_dialog(
+    //     &mut self,
+    //     _: &app_action::NewArchiveDialog,
+    //     window: &mut Window,
+    //     cx: &mut Context<Self>,
+    // ) {
+    //     dialogs::open_new_archive(window, cx);
+    // }
+    //
+    // /// Shows the native open dialog and opens the chosen archive.
+    // ///
+    // /// The dialog runs through rfd's *async* API on a helper thread: the
+    // /// synchronous variant re-enters the Win32 message loop while we hold
+    // /// the `App` borrow, and any timer task ticking inside that nested loop
+    // /// (e.g. a workspace's watcher poll) then hits "RefCell already
+    // /// borrowed" and crashes.
+    // pub fn open_archive_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    //     cx.spawn(async move |_, cx| {
+    //         let picked = rfd::AsyncFileDialog::new()
+    //             .set_title("Open archive")
+    //             .add_filter(
+    //                 "Archives",
+    //                 &[
+    //                     "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "wim", "cab",
+    //                     "iso",
+    //                 ],
+    //             )
+    //             .pick_file()
+    //             .await;
+    //         let Some(handle) = picked else {
+    //             return;
+    //         };
+    //         let path = handle.path().to_path_buf();
+    //         let Some((host, window)) = cx.update(|cx| match (globals::host(cx), globals::host_window(cx)) {
+    //             (Some(host), Some(window)) => Some((host, window)),
+    //             _ => None,
+    //         }) else {
+    //             return;
+    //         };
+    //         let _ = window.update(cx, |_, window, cx| {
+    //             let _ = host.update(cx, |host, cx| host.open_archive(path, window, cx));
+    //         });
+    //     })
+    //     .detach();
+    // }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Build the area with the application-owned tab bar: the custom
         // renderer wraps the built-in DockSkin and only takes over the tab
         // bar, adding a close button and a right-click menu to every tab.
-        let mut skin = None;
+        // let mut skin = None;
         let dock_area = cx.new(|cx| {
             let built = DockSkin::new(cx);
             let renderer = tab_bar::TabBarSkin::new(built.clone());
@@ -250,10 +250,10 @@ impl MultiWorkspace {
             )
             .with_renderer(renderer)
         });
-        let skin = skin.expect("DockSkin::new ran inside the constructor");
+        // let skin = skin.expect("DockSkin::new ran inside the constructor");
         // The custom tab bar always draws real tabs; keep the stock style in
         // sync for the one case still delegated to it: the collapsed strip.
-        skin.set_panel_style(PanelStyle::TabBar, cx);
+        // skin.set_panel_style(PanelStyle::TabBar, cx);
         let weak_dock_area = dock_area.downgrade();
         globals::set_dock_area(cx, weak_dock_area.clone());
 
@@ -325,12 +325,13 @@ impl MultiWorkspace {
         let adapter = WorkspaceAdapter::new(registry);
         let workspaces = HashMap::from([(home_id, home.clone())]);
         let core = Core::new(home_id, true);
-        let focus_handle = cx.focus_handle();
         let home_observer = cx.observe(&home, |_, _, cx| cx.notify());
         let mut this = Self {
-            focus_handle: focus_handle.clone(),
+            focus_handle: cx.focus_handle(),
             dock_area,
-            dock_skin: skin,
+            dock_skin: Some(
+                built
+            ),
             core,
             adapter,
             workspaces,
@@ -343,7 +344,7 @@ impl MultiWorkspace {
         // Actions (Ctrl+O, tab close, …) bubble from the focused element.
         // Seeding the window's focus with the root handle keeps the action
         // handlers on the root div reachable before any panel takes focus.
-        window.focus(&focus_handle, cx);
+        window.focus(&cx.focus_handle(), cx);
         let self_entity = cx.entity();
         globals::set_host(cx, self_entity.downgrade());
         globals::set_host_window(cx, window.window_handle());

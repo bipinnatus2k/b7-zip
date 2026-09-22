@@ -5,6 +5,7 @@
 //! before anything is added here.
 
 pub(crate) mod dialog;
+pub mod panel;
 
 pub(crate) use dialog::{FormDialog, labeled_field, open_form, prompt_answer};
 

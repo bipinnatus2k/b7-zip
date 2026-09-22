@@ -91,7 +91,7 @@ impl ArchiveWorkspace {
         cx.spawn(async move |_, cx| {
             let _ = window_handle.update(cx, |_, window, cx| {
                 let panel = cx.new(|cx| {
-                    let mut panel = crate::progress_panel::ProgressPanel::new(
+                    let mut panel = crate::panels::progress_panel::ProgressPanel::new(
                         panel_title,
                         rx,
                         cancel,
@@ -237,7 +237,7 @@ pub(crate) fn start_compress_job(
         pause.clone(),
     );
     let panel = cx.new(|cx| {
-        crate::progress_panel::ProgressPanel::new(
+        crate::panels::progress_panel::ProgressPanel::new(
             progress_title(&spec),
             rx,
             cancel,

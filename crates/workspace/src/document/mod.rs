@@ -27,6 +27,8 @@ use session::{ArchiveSession, ChangeEntry, next_archive_id};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use image::SubImage;
+use crate::components::panel::PanelTitle;
 
 /// How often the session's watcher queue is drained into the overlay.
 const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(700);
@@ -58,8 +60,8 @@ pub struct ArchiveWorkspace {
     focus_handle: FocusHandle,
     explorer: Entity<ArchiveExplorer>,
     session: Option<Arc<Mutex<ArchiveSession>>>,
-    #[allow(dead_code)]
-    archive_path: Option<PathBuf>,
+    // #[allow(dead_code)]
+    // archive_path: Option<PathBuf>,
     title: SharedString,
     dirty: bool,
     status: Option<SharedString>,
@@ -69,18 +71,18 @@ pub struct ArchiveWorkspace {
     /// document). Fixed at bind time, so the render path reads this cached
     /// flag instead of blocking on the session mutex — a running commit
     /// holds that mutex for its whole duration.
-    has_archive: bool,
-    /// Whether exporting the workspace keeps symbolic links as-is (the
-    /// workspace-mode document records the choice; export filters reparse
-    /// points when it is off).
-    keep_symlinks: bool,
-    /// A content-encrypted archive opened without a password: extraction
-    /// needs one before it can proceed.
-    needs_password: bool,
-    /// Inline password input (rendered under the toolbar while
-    /// `needs_password`). Panel-internal UI instead of a dialog: dialogs
-    /// brought focus and close handling problems this panel cannot have.
-    password_entry: Option<Entity<InputState>>,
+    // has_archive: bool,
+    // /// Whether exporting the workspace keeps symbolic links as-is (the
+    // /// workspace-mode document records the choice; export filters reparse
+    // /// points when it is off).
+    // keep_symlinks: bool,
+    // /// A content-encrypted archive opened without a password: extraction
+    // /// needs one before it can proceed.
+    // needs_password: bool,
+    // /// Inline password input (rendered under the toolbar while
+    // /// `needs_password`). Panel-internal UI instead of a dialog: dialogs
+    // /// brought focus and close handling problems this panel cannot have.
+    // password_entry: Option<Entity<InputState>>,
     /// What to (re)open when the user supplies a password.
     pending_open: Option<PendingOpen>,
     /// Whether the staging strip is pinned open even when the tree is clean.
@@ -95,9 +97,9 @@ pub struct ArchiveWorkspace {
     /// Files panel fetches directory levels lazily (see `dir_children`) and
     /// rebuilds its materialized subtree when this digest moves.
     tree_fingerprint: u64,
-    /// The archive-level comment (ZIP etc.), fetched in the background after
-    /// open / password supply / commit; `None` when there is none (yet).
-    comment: Option<String>,
+    // /// The archive-level comment (ZIP etc.), fetched in the background after
+    // /// open / password supply / commit; `None` when there is none (yet).
+    // comment: Option<String>,
     /// The hosting window, for prompts and dialogs raised from events that
     /// carry no window. Filled by the host right after creation.
     window: Option<AnyWindowHandle>,
@@ -111,37 +113,6 @@ struct PendingOpen {
     password: Option<password::Password>,
 }
 
-/// One directory level of the sidebar tree, fetched lazily from the working
-/// tree. `path` is the archive-internal path ("" is the synthetic root).
-#[derive(Clone, PartialEq)]
-pub(crate) struct TreeRow {
-    pub(crate) path: String,
-    pub(crate) name: String,
-    /// Whether the directory itself has subdirectories — drives the
-    /// disclosure marker before its children are ever fetched.
-    pub(crate) has_subdirs: bool,
-}
-
-/// Outcome of a lazy [`ArchiveWorkspace::dir_children`] query.
-pub(crate) enum DirChildren {
-    /// The directory's subdirectories, possibly none.
-    Found(Vec<TreeRow>),
-    /// The directory no longer exists in the working tree.
-    Missing,
-    /// The session mutex is busy (a commit is running); retry later.
-    Busy,
-}
-
-/// What the dock "Files" sidebar panel mirrors from the active archive:
-/// header data plus the overlay digest. The directory levels themselves are
-/// pulled on demand via [`ArchiveWorkspace::dir_children`].
-#[derive(Clone, PartialEq)]
-pub(crate) struct FilesTree {
-    pub(crate) title: String,
-    pub(crate) current_path: String,
-    pub(crate) comment: Option<String>,
-    pub(crate) fingerprint: u64,
-}
 
 impl EventEmitter<PanelEvent> for ArchiveWorkspace {}
 
@@ -169,20 +140,7 @@ impl BasePanel for ArchiveWorkspace {
 
 impl Panel for ArchiveWorkspace {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mut label = if self.dirty {
-            format!("{} •", self.title)
-        } else {
-            self.title.to_string()
-        };
-        if self.needs_password {
-            label.push_str(" 🔒");
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(Icon::new(IconName::FolderOpen).xsmall())
-            .child(label)
+        PanelTitle::new(self.title.clone(),IconName::Folder,self.dirty,self.needs_password)
     }
 }
 
@@ -190,36 +148,75 @@ impl ArchiveWorkspace {
     /// The field defaults every constructor starts from; the entry points
     /// below overwrite only what differs, so a new field has exactly one
     /// place to gain its default.
-    fn blank(cx: &mut Context<Self>) -> Self {
-        let (explorer, subscriptions) = Self::build_explorer(cx);
+    // fn blank(cx: &mut Context<Self>) -> Self {
+    //     let (explorer, subscriptions) = Self::build_explorer(cx);
+    //     Self {
+    //         focus_handle: cx.focus_handle(),
+    //         explorer,
+    //         session: None,
+    //         archive_path: None,
+    //         title: "Bit7zFM".into(),
+    //         dirty: false,
+    //         status: None,
+    //         failed: false,
+    //         has_archive: false,
+    //         keep_symlinks: true,
+    //         needs_password: false,
+    //         password_entry: None,
+    //         pending_open: None,
+    //         changes_open: false,
+    //         changes_scroll: UniformListScrollHandle::new(),
+    //         changes_cache: Vec::new(),
+    //         tree_fingerprint: 0,
+    //         comment: None,
+    //         window: None,
+    //         _subscriptions: subscriptions,
+    //         _watch: None,
+    //     }
+    // }
+
+    /// An empty tab that offers opening an archive.
+    // pub fn home(cx: &mut Context<Self>) -> Self {
+    //     Self::blank(cx)
+    // }
+    
+    fn new(
+        session: Arc<Mutex<ArchiveSession>>,
+        title: SharedString,
+        dirty: bool,
+        status: Option<SharedString>,
+        failed: bool,
+        pending_open: Option<PendingOpen>,
+        changes_open: bool,
+        changes_scroll: UniformListScrollHandle,
+        changes_cache: Vec<ChangeEntry>,
+        tree_fingerprint: u64,
+        window: Option<AnyWindowHandle>,
+        subscriptions: Vec<gpui::Subscription>,
+        cx: &mut App
+    ) -> Self {
+        
+        let explorer = cx.new(|x| {
+            ArchiveExplorer::new(x)
+        });
+        
         Self {
             focus_handle: cx.focus_handle(),
             explorer,
-            session: None,
-            archive_path: None,
-            title: "Bit7zFM".into(),
-            dirty: false,
-            status: None,
-            failed: false,
-            has_archive: false,
-            keep_symlinks: true,
-            needs_password: false,
-            password_entry: None,
-            pending_open: None,
-            changes_open: false,
-            changes_scroll: UniformListScrollHandle::new(),
-            changes_cache: Vec::new(),
-            tree_fingerprint: 0,
-            comment: None,
-            window: None,
+            session: Some(session),
+            title,
+            dirty,
+            status,
+            failed,
+            pending_open,
+            changes_open,
+            changes_scroll,
+            changes_cache,
+            tree_fingerprint,
+            window,
             _subscriptions: subscriptions,
             _watch: None,
         }
-    }
-
-    /// An empty tab that offers opening an archive.
-    pub fn home(cx: &mut Context<Self>) -> Self {
-        Self::blank(cx)
     }
 
     /// Fills in the hosting window so prompts and dialogs work from events
@@ -231,98 +228,98 @@ impl ArchiveWorkspace {
     /// A blank workspace-mode document ("new archive · workspace mode"):
     /// entries are added from disk, rearranged in the tree, and written out
     /// as a brand-new archive on export. `title` names the tab.
-    pub fn new_workspace(
-        title: SharedString,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        let entity = cx.new(|cx| {
-            let mut this = Self::blank(cx);
-            this.title = title;
-            this.window = Some(window.window_handle());
-            this
-        });
-
-        let Some(engine) = globals::engine(cx) else {
-            let _ = entity.downgrade().update(cx, |this, cx| {
-                this.status = Some("7-Zip engine not loaded".into());
-                cx.notify();
-            });
-            return entity;
-        };
-        let id = next_archive_id();
-        match ArchiveSession::open_blank(id, engine) {
-            Ok(session) => {
-                let _ = entity.downgrade().update(cx, |this, cx| {
-                    this.bind_blank_session(Arc::new(Mutex::new(session)), cx);
-                });
-            }
-            Err(err) => {
-                let _ = entity.downgrade().update(cx, |this, cx| {
-                    this.status = Some(format!("Failed to create workspace: {err}").into());
-                    cx.notify();
-                });
-            }
-        }
-        entity
-    }
-
-    /// Opens a saved workspace edit record (JSON) into a blank workspace
-    /// tab, re-ingesting every recorded item that still exists on disk.
-    pub fn open_edit_record(
-        record_path: PathBuf,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        let title: SharedString = record_path
-            .file_stem()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Workspace".into())
-            .into();
-        let entity = Self::new_workspace(title, window, cx);
-        let Ok(text) = std::fs::read_to_string(&record_path) else {
-            let _ = entity.downgrade().update(cx, |this, cx| {
-                this.status = Some("Failed to read the workspace record".into());
-                cx.notify();
-            });
-            return entity;
-        };
-        let Ok(record) = serde_json::from_str::<WorkspaceEditRecord>(&text) else {
-            let _ = entity.downgrade().update(cx, |this, cx| {
-                this.status = Some("Not a valid workspace edit record".into());
-                cx.notify();
-            });
-            return entity;
-        };
-        let missing = entity
-            .downgrade()
-            .update(cx, |this, cx| {
-            this.keep_symlinks = record.keep_symlinks;
-            let Some(session) = this.session.clone() else {
-                return 0usize;
-            };
-            let mut missing = 0usize;
-            {
-                let mut session = session_lock::lock(&session);
-                for item in &record.items {
-                    if session.ingest_file(&item.fs_path, &item.archive_path).is_err() {
-                        missing += 1;
-                    }
-                }
-            }
-            this.refresh_dirty(cx);
-            cx.notify();
-            missing
-            })
-            .unwrap_or(0);
-        if missing > 0 {
-            let _ = entity.downgrade().update(cx, |this, cx| {
-                this.status = Some(format!("{missing} recorded items no longer exist").into());
-                cx.notify();
-            });
-        }
-        entity
-    }
+    // pub fn new_workspace(
+    //     title: SharedString,
+    //     window: &mut Window,
+    //     cx: &mut App,
+    // ) -> Entity<Self> {
+    //     let entity = cx.new(|cx| {
+    //         let mut this = Self::blank(cx);
+    //         this.title = title;
+    //         this.window = Some(window.window_handle());
+    //         this
+    //     });
+    // 
+    //     let Some(engine) = globals::engine(cx) else {
+    //         let _ = entity.downgrade().update(cx, |this, cx| {
+    //             this.status = Some("7-Zip engine not loaded".into());
+    //             cx.notify();
+    //         });
+    //         return entity;
+    //     };
+    //     let id = next_archive_id();
+    //     match ArchiveSession::open_blank(id, engine) {
+    //         Ok(session) => {
+    //             let _ = entity.downgrade().update(cx, |this, cx| {
+    //                 this.bind_blank_session(Arc::new(Mutex::new(session)), cx);
+    //             });
+    //         }
+    //         Err(err) => {
+    //             let _ = entity.downgrade().update(cx, |this, cx| {
+    //                 this.status = Some(format!("Failed to create workspace: {err}").into());
+    //                 cx.notify();
+    //             });
+    //         }
+    //     }
+    //     entity
+    // }
+    // 
+    // /// Opens a saved workspace edit record (JSON) into a blank workspace
+    // /// tab, re-ingesting every recorded item that still exists on disk.
+    // pub fn open_edit_record(
+    //     record_path: PathBuf,
+    //     window: &mut Window,
+    //     cx: &mut App,
+    // ) -> Entity<Self> {
+    //     let title: SharedString = record_path
+    //         .file_stem()
+    //         .map(|name| name.to_string_lossy().to_string())
+    //         .unwrap_or_else(|| "Workspace".into())
+    //         .into();
+    //     let entity = Self::new_workspace(title, window, cx);
+    //     let Ok(text) = std::fs::read_to_string(&record_path) else {
+    //         let _ = entity.downgrade().update(cx, |this, cx| {
+    //             this.status = Some("Failed to read the workspace record".into());
+    //             cx.notify();
+    //         });
+    //         return entity;
+    //     };
+    //     let Ok(record) = serde_json::from_str::<WorkspaceEditRecord>(&text) else {
+    //         let _ = entity.downgrade().update(cx, |this, cx| {
+    //             this.status = Some("Not a valid workspace edit record".into());
+    //             cx.notify();
+    //         });
+    //         return entity;
+    //     };
+    //     let missing = entity
+    //         .downgrade()
+    //         .update(cx, |this, cx| {
+    //         this.keep_symlinks = record.keep_symlinks;
+    //         let Some(session) = this.session.clone() else {
+    //             return 0usize;
+    //         };
+    //         let mut missing = 0usize;
+    //         {
+    //             let mut session = session_lock::lock(&session);
+    //             for item in &record.items {
+    //                 if session.ingest_file(&item.fs_path, &item.archive_path).is_err() {
+    //                     missing += 1;
+    //                 }
+    //             }
+    //         }
+    //         this.refresh_dirty(cx);
+    //         cx.notify();
+    //         missing
+    //         })
+    //         .unwrap_or(0);
+    //     if missing > 0 {
+    //         let _ = entity.downgrade().update(cx, |this, cx| {
+    //             this.status = Some(format!("{missing} recorded items no longer exist").into());
+    //             cx.notify();
+    //         });
+    //     }
+    //     entity
+    // }
 
     /// Binds a blank (workspace-mode) session: no archive file and an empty
     /// base tree — the work dir fills in as the user adds entries. Unlike
@@ -348,7 +345,7 @@ impl ArchiveWorkspace {
     /// startup path shares this code: a pending password there surfaces
     /// through the toolbar button, which needs no dialog.
     pub fn open_archive(path: PathBuf, window: &mut Window, cx: &mut App) -> Entity<Self> {
-        let title: SharedString = path
+        let title = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string())
@@ -476,70 +473,70 @@ impl ArchiveWorkspace {
         .detach();
     }
 
-    /// Opens the inline password entry under the toolbar. Must be called
-    /// from an event handler that carries the live window (button click);
-    /// the startup path only flags `needs_password` instead.
-    fn prompt_for_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.needs_password = true;
-        if self.password_entry.is_none() {
-            self.password_entry = Some(cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Password")
-                    .masked(true)
-            }));
-        }
-        cx.notify();
-    }
+    // /// Opens the inline password entry under the toolbar. Must be called
+    // /// from an event handler that carries the live window (button click);
+    // /// the startup path only flags `needs_password` instead.
+    // fn prompt_for_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    //     self.needs_password = true;
+    //     if self.password_entry.is_none() {
+    //         self.password_entry = Some(cx.new(|cx| {
+    //             InputState::new(window, cx)
+    //                 .placeholder("Password")
+    //                 .masked(true)
+    //         }));
+    //     }
+    //     cx.notify();
+    // }
 
-    /// Takes the pending open (or password-retry) and re-runs it with the
-    /// password the user just typed. Runs in the app context; the retry
-    /// itself happens off the UI thread.
-    fn apply_supplied_password(&mut self, password: String, cx: &mut Context<Self>) {
-        let Some(pending) = &self.pending_open else {
-            // Content-encrypted archive already open: just store the password
-            // for the next extraction.
-            if let Some(session) = &self.session {
-                session_lock::lock(&session)
-                    .set_password(Some(password::Password::new(password)));
-                self.needs_password = false;
-                self.status = Some("Password set — retry the operation".into());
-                self.fetch_comment(cx);
-                cx.notify();
-            }
-            return;
-        };
-        let path = pending.path.clone();
-        let password = password::Password::new(password);
-        self.pending_open = Some(PendingOpen {
-            path: path.clone(),
-            password: Some(password.clone()),
-        });
-        self.status = Some("Opening…".into());
-        cx.notify();
-        let Some(engine) = globals::engine(cx) else {
-            self.status = Some("7-Zip engine not loaded".into());
-            cx.notify();
-            return;
-        };
-        let weak = cx.weak_entity();
-        Self::spawn_open(weak, engine, path, Some(password), cx);
-    }
+    // /// Takes the pending open (or password-retry) and re-runs it with the
+    // /// password the user just typed. Runs in the app context; the retry
+    // /// itself happens off the UI thread.
+    // fn apply_supplied_password(&mut self, password: String, cx: &mut Context<Self>) {
+    //     let Some(pending) = &self.pending_open else {
+    //         // Content-encrypted archive already open: just store the password
+    //         // for the next extraction.
+    //         if let Some(session) = &self.session {
+    //             session_lock::lock(&session)
+    //                 .set_password(Some(password::Password::new(password)));
+    //             self.needs_password = false;
+    //             self.status = Some("Password set — retry the operation".into());
+    //             self.fetch_comment(cx);
+    //             cx.notify();
+    //         }
+    //         return;
+    //     };
+    //     let path = pending.path.clone();
+    //     let password = password::Password::new(password);
+    //     self.pending_open = Some(PendingOpen {
+    //         path: path.clone(),
+    //         password: Some(password.clone()),
+    //     });
+    //     self.status = Some("Opening…".into());
+    //     cx.notify();
+    //     let Some(engine) = globals::engine(cx) else {
+    //         self.status = Some("7-Zip engine not loaded".into());
+    //         cx.notify();
+    //         return;
+    //     };
+    //     let weak = cx.weak_entity();
+    //     Self::spawn_open(weak, engine, path, Some(password), cx);
+    // }
+    // 
+    // /// Toolbar entry point: asks for a password and retries the pending open
+    // /// (or stores it for an already-open encrypted archive).
+    // pub(crate) fn enter_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    //     self.prompt_for_password(window, cx);
+    // }
 
-    /// Toolbar entry point: asks for a password and retries the pending open
-    /// (or stores it for an already-open encrypted archive).
-    pub(crate) fn enter_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt_for_password(window, cx);
-    }
-
-    fn build_explorer(
-        cx: &mut Context<Self>,
-    ) -> (Entity<ArchiveExplorer>, Vec<gpui::Subscription>) {
-        let explorer = cx.new(ArchiveExplorer::new);
-        let subscription = cx.subscribe(&explorer, |this, _explorer, event: &ExplorerEvent, cx| {
-            this.on_explorer_event(event.clone(), cx);
-        });
-        (explorer, vec![subscription])
-    }
+    // fn build_explorer(
+    //     cx: &mut Context<Self>,
+    // ) -> (Entity<ArchiveExplorer>, Vec<gpui::Subscription>) {
+    //     let explorer = cx.new(ArchiveExplorer::new);
+    //     let subscription = cx.subscribe(&explorer, |this, _explorer, event: &ExplorerEvent, cx| {
+    //         this.on_explorer_event(event.clone(), cx);
+    //     });
+    //     (explorer, vec![subscription])
+    // }
 
     fn bind_session(&mut self, session: Arc<Mutex<ArchiveSession>>, cx: &mut Context<Self>) {
         {
@@ -621,34 +618,34 @@ impl ArchiveWorkspace {
         }
     }
 
-    /// Re-reads the archive comment on the background executor (a header
-    /// read; cheap) and updates the sidebar.
-    fn fetch_comment(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            let comment = cx
-                .background_executor()
-                .spawn(async move {
-                    // `try_lock`: a running commit holds this mutex for its
-                    // whole duration; skip instead of parking a worker
-                    // thread — the comment is fetched again once it lands.
-                    let session = session.try_lock().ok()?;
-                    Some(session.comment().ok().flatten())
-                })
-                .await;
-            let Some(comment) = comment else {
-                return;
-            };
-            let _ = weak.update(cx, |this, cx| {
-                this.comment = comment.filter(|c| !c.trim().is_empty());
-                cx.notify();
-            });
-        })
-        .detach();
-    }
+    // /// Re-reads the archive comment on the background executor (a header
+    // /// read; cheap) and updates the sidebar.
+    // fn fetch_comment(&mut self, cx: &mut Context<Self>) {
+    //     let Some(session) = self.session.clone() else {
+    //         return;
+    //     };
+    //     let weak = cx.weak_entity();
+    //     cx.spawn(async move |_, cx| {
+    //         let comment = cx
+    //             .background_executor()
+    //             .spawn(async move {
+    //                 // `try_lock`: a running commit holds this mutex for its
+    //                 // whole duration; skip instead of parking a worker
+    //                 // thread — the comment is fetched again once it lands.
+    //                 let session = session.try_lock().ok()?;
+    //                 Some(session.comment().ok().flatten())
+    //             })
+    //             .await;
+    //         let Some(comment) = comment else {
+    //             return;
+    //         };
+    //         let _ = weak.update(cx, |this, cx| {
+    //             this.comment = comment.filter(|c| !c.trim().is_empty());
+    //             cx.notify();
+    //         });
+    //     })
+    //     .detach();
+    // }
 
     pub fn is_dirty(&self) -> bool {
         self.dirty
@@ -699,76 +696,6 @@ impl ArchiveWorkspace {
             let id = session_lock::lock(&session).id();
             globals::sessions(cx).remove(id);
         }
-    }
-
-    /// The staging strip under the file table: every dirty entry with its
-    /// status letter; clicking a row toggles whether it takes part in the
-    /// next commit.
-    /// The left sidebar panel (dock "Files" tab) reads this: a cheap header
-    /// describing the tree, while the directory levels themselves are fetched
-    /// lazily via [`Self::dir_children`]. Built purely from caches, never
-    /// from the session mutex.
-    pub(crate) fn tree_snapshot(&self, cx: &App) -> Option<FilesTree> {
-        if self.session.is_none() {
-            return None;
-        }
-        Some(FilesTree {
-            title: self.title.to_string(),
-            current_path: self.explorer.read(cx).current_path().to_string(),
-            comment: self.comment.clone(),
-            fingerprint: self.tree_fingerprint,
-        })
-    }
-
-    /// Fetches one level of the working tree: the subdirectories of `path`
-    /// ("" is the root) in display order. The sidebar calls this lazily as
-    /// the user expands nodes, so opening an archive no longer walks every
-    /// directory up front. `try_lock` keeps a running commit from blocking
-    /// the UI thread — the caller retries on a later poll tick instead.
-    pub(crate) fn dir_children(&self, path: &str) -> DirChildren {
-        let Some(session) = self.session.clone() else {
-            return DirChildren::Missing;
-        };
-        let Ok(session) = session.try_lock() else {
-            return DirChildren::Busy;
-        };
-        let tree = session.overlay().working();
-        let Some(dir) = tree.resolve_path(path) else {
-            return DirChildren::Missing;
-        };
-        let mut dirs: Vec<vfs::NodeId> = tree
-            .children(dir)
-            .unwrap_or(&[])
-            .iter()
-            .copied()
-            .filter(|&child| tree.node(child).is_some_and(|node| node.is_directory))
-            .collect();
-        dirs.sort_by(|a, b| {
-            let a_name = tree.node(*a).map(|n| n.name.as_str()).unwrap_or_default();
-            let b_name = tree.node(*b).map(|n| n.name.as_str()).unwrap_or_default();
-            explorer::model::natural_cmp(a_name, b_name)
-        });
-        let rows = dirs
-            .iter()
-            .filter_map(|&dir| {
-                let node = tree.node(dir)?;
-                Some(TreeRow {
-                    path: tree.path_of(dir)?,
-                    name: node.name.clone(),
-                    has_subdirs: tree.children(dir).is_some_and(|grand| {
-                        grand
-                            .iter()
-                            .any(|&child| tree.node(child).is_some_and(|n| n.is_directory))
-                    }),
-                })
-            })
-            .collect();
-        DirChildren::Found(rows)
-    }
-
-    /// Sidebar navigation: enter the directory at `path` ("" is the root).
-    pub fn navigate_tree(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.explorer.update(cx, |explorer, cx| explorer.navigate(path, cx));
     }
 
     /// Explorer events are the document's other command entry point: this
