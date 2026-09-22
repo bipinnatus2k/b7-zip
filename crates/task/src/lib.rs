@@ -13,7 +13,8 @@ pub use job::{
     OverwriteSpec,
 };
 pub use jobs::{
-    CompressItemsJob, CompressJob, ExtractJob, ExtractOptions, JobHandle, Jobs, MissingField,
+    CompressItemsJob, CompressJob, CompressOptions, ExtractJob, ExtractOptions, JobHandle,
+    Jobs, MissingField,
 };
 pub use runner::{CancelFlag, TaskErrorKind, TaskEvent, TaskRunner, changeset_to_ops};
 

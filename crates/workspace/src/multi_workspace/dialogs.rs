@@ -41,6 +41,11 @@ struct NewArchiveDialogState {
 
 impl NewArchiveDialogState {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The form starts from last-used values; fresh installs get the
+        // builder defaults.
+        let last_used = settings::global(cx)
+            .last_used::<task::CompressOptions>(task::CompressOptions::SETTINGS_KEY)
+            .unwrap_or_default();
         Self {
             source: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("Folder to compress")
@@ -53,8 +58,8 @@ impl NewArchiveDialogState {
                     .placeholder("Password (optional)")
                     .masked(true)
             }),
-            format: task::FormatSpec::SevenZip,
-            encrypt_headers: false,
+            format: last_used.format,
+            encrypt_headers: last_used.encrypt_headers,
         }
     }
 }
@@ -160,6 +165,17 @@ impl FormDialog for NewArchiveDialogState {
         if source.is_empty() || target.is_empty() {
             return false; // keep the dialog open
         }
+        // Remember the form as "last used" for the next run. The password
+        // never takes part in this.
+        settings::update(cx, |s| {
+            s.set_last_used(
+                task::CompressOptions::SETTINGS_KEY,
+                &task::CompressOptions {
+                    format,
+                    encrypt_headers,
+                },
+            );
+        });
         if PathBuf::from(&target).exists() {
             // The compress job truncates the target before reading the
             // source folder, so overwriting an existing file silently would

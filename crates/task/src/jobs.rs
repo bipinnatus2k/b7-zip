@@ -237,6 +237,14 @@ impl CompressJob {
         }
     }
 
+    /// The full form to start from — e.g. the options persisted from the
+    /// previous run of this dialog.
+    pub fn base(mut self, base: CompressOptions) -> Self {
+        self.format = base.format;
+        self.encrypt_headers = base.encrypt_headers;
+        self
+    }
+
     pub fn format(mut self, format: FormatSpec) -> Self {
         self.format = format;
         self
@@ -260,6 +268,36 @@ impl CompressJob {
             password_hint: false,
         }
     }
+}
+
+/// The persisted form of the new-archive dialog: serializable so "last
+/// used" can round-trip through the settings store. The password has no
+/// field by construction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CompressOptions {
+    pub format: FormatSpec,
+    pub encrypt_headers: bool,
+}
+
+impl Default for CompressOptions {
+    fn default() -> Self {
+        Self {
+            format: FormatSpec::SevenZip,
+            encrypt_headers: false,
+        }
+    }
+}
+
+impl CompressOptions {
+    /// The key this form's last-used values live under in the settings
+    /// store.
+    pub const SETTINGS_KEY: &'static str = "new-archive";
+}
+
+impl ExtractOptions {
+    /// The key this form's last-used values live under in the settings
+    /// store.
+    pub const SETTINGS_KEY: &'static str = "extract";
 }
 
 /// Builder for the workspace-mode export: an explicit fs-path → archive-path

@@ -144,6 +144,18 @@ impl FormDialog for ExtractDialogState {
         if destination.is_empty() {
             return false; // keep the dialog open
         }
+        // Remember the form as "last used" for the next run. The password
+        // never takes part in this.
+        settings::update(cx, |s| {
+            s.set_last_used(
+                task::ExtractOptions::SETTINGS_KEY,
+                &task::ExtractOptions {
+                    destination: PathBuf::from(&destination),
+                    overwrite: Some(overwrite),
+                    entire_archive,
+                },
+            );
+        });
         // The form builds the job; the password travels out-of-band, never
         // inside the spec. Drop the read borrow before the update below.
         let (spec, effective_password, weak) = {
@@ -298,11 +310,20 @@ impl ArchiveWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let default_destination = archive_path
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."))
-            .to_string_lossy()
-            .into_owned();
+        // The form starts from last-used values; the archive's own folder is
+        // the fallback for a first run.
+        let last_used = settings::global(cx)
+            .last_used::<task::ExtractOptions>(task::ExtractOptions::SETTINGS_KEY)
+            .unwrap_or_default();
+        let default_destination = if last_used.destination.as_os_str().is_empty() {
+            archive_path
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            last_used.destination.to_string_lossy().into_owned()
+        };
         let weak = cx.weak_entity();
         let state = cx.new(|cx| {
             let destination = cx.new(|cx| {
@@ -322,8 +343,8 @@ impl ArchiveWorkspace {
                 weak,
                 destination,
                 password_input,
-                overwrite: OverwriteSpec::Ask,
-                entire_archive: false,
+                overwrite: last_used.overwrite.unwrap_or(OverwriteSpec::Ask),
+                entire_archive: last_used.entire_archive,
             }
         });
         open_form(window, cx, state);

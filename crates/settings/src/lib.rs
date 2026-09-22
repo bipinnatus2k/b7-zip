@@ -6,11 +6,10 @@
 //! which saves to disk synchronously (the file is small) and notifies
 //! observers through `cx.notify` on the store entity when one is attached.
 
-use gpui::{App, AppContext, Global};
+use gpui::{App, Global};
 use paths::config_dir;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 /// User-adjustable application settings.
 ///
@@ -34,6 +33,10 @@ pub struct Settings {
     /// Recently opened archives, most recent first (absolute paths). Capped
     /// at [`MAX_RECENT_ARCHIVES`].
     pub recent_archives: Vec<String>,
+    /// Last-used form values per job kind (e.g. `"extract"`), stored as
+    /// opaque JSON: the shapes belong to the application layer, this map
+    /// only persists them. Missing keys mean "never used".
+    pub last_used: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// How many entries `recent_archives` keeps.
@@ -47,6 +50,7 @@ impl Default for Settings {
             keep_changes_strip_open: false,
             confirm_close_with_changes: true,
             recent_archives: Vec::new(),
+            last_used: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -62,6 +66,21 @@ impl Settings {
         self.recent_archives.insert(0, path.to_string());
         self.recent_archives.truncate(MAX_RECENT_ARCHIVES);
         true
+    }
+}
+
+impl Settings {
+    /// Reads the last-used form values stored under `key`, if any.
+    pub fn last_used<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+        let value = self.last_used.get(key)?;
+        serde_json::from_value(value.clone()).ok()
+    }
+
+    /// Persists last-used form values under `key` (overwriting any previous
+    /// entry). Takes effect on the next `update`-style save.
+    pub fn set_last_used<T: serde::Serialize>(&mut self, key: &str, value: &T) {
+        let json = serde_json::to_value(value).expect("form options are serializable");
+        self.last_used.insert(key.to_string(), json);
     }
 }
 
@@ -131,6 +150,21 @@ fn save(file: &PathBuf, settings: &Settings) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_used_round_trips_typed_values() {
+        let mut settings = Settings::default();
+        assert!(settings.last_used::<serde_json::Value>("extract").is_none());
+
+        settings.set_last_used(
+            "extract",
+            &serde_json::json!({ "destination": "C:/out", "entire_archive": true }),
+        );
+        let back: serde_json::Value = settings.last_used("extract").expect("stored");
+        assert_eq!(back["destination"], "C:/out");
+        // Unrelated keys stay untouched.
+        assert!(settings.last_used::<serde_json::Value>("new-archive").is_none());
+    }
 
     #[test]
     fn defaults_roundtrip_through_json() {
