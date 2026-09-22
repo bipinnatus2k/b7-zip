@@ -22,7 +22,6 @@ use gpui_kit::component::WindowExt;
 use session::ArchiveSession;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use task::JobSpec;
 
 /// Digests the Checksum command computes, in dialog order.
 const CHECKSUM_ALGORITHMS: [checksum::ChecksumAlgorithm; 6] = [
@@ -360,11 +359,7 @@ impl ArchiveWorkspace {
             // Run the delete through the task pipeline (progress page, cancel,
             // typed outcome) instead of a direct engine.write on this thread.
             let _ = weak.update(cx, |this, cx| {
-                let spec = JobSpec::Delete {
-                    archive: archive_path,
-                    indices,
-                    password_hint: password.is_some(),
-                };
+                let spec = task::DeleteJob::new(archive_path, indices).into_spec();
                 this.run_job(spec, password, cx);
             });
         })
@@ -447,12 +442,8 @@ impl ArchiveWorkspace {
                                 archive_path: archive,
                                 password,
                             } = SessionSnapshot::capture(&session);
-                            let spec = JobSpec::Rename {
-                                archive,
-                                index: archive_index,
-                                new_path,
-                                password_hint: password.is_some(),
-                            };
+                            let spec =
+                                task::RenameJob::new(archive, archive_index, new_path).into_spec();
                             this.run_job_with_work_dir_move(
                                 spec,
                                 password,
@@ -570,10 +561,7 @@ impl ArchiveWorkspace {
             archive_path,
             password,
         } = SessionSnapshot::capture(session);
-        let spec = JobSpec::Test {
-            archive: archive_path,
-            password_hint: password.is_some(),
-        };
+        let spec = task::TestJob::new(archive_path).into_spec();
         self.run_job(spec, password, cx);
     }
 

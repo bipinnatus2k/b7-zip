@@ -300,6 +300,71 @@ impl ExtractOptions {
     pub const SETTINGS_KEY: &'static str = "extract";
 }
 
+/// Builder for deleting entries. Parameter-complete through `new` —
+/// this operation has no defaults, the type only unifies the submission
+/// vocabulary with the form-shaped jobs.
+#[derive(Clone)]
+pub struct DeleteJob {
+    archive: std::path::PathBuf,
+    indices: Vec<u32>,
+}
+
+impl DeleteJob {
+    pub fn new(archive: impl Into<std::path::PathBuf>, indices: Vec<u32>) -> Self {
+        Self { archive: archive.into(), indices }
+    }
+
+    pub fn into_spec(self) -> JobSpec {
+        JobSpec::Delete {
+            archive: self.archive,
+            indices: self.indices,
+            password_hint: false,
+        }
+    }
+}
+
+/// Builder for renaming one entry. Parameter-complete through `new`.
+#[derive(Clone)]
+pub struct RenameJob {
+    archive: std::path::PathBuf,
+    index: u32,
+    new_path: String,
+}
+
+impl RenameJob {
+    pub fn new(archive: impl Into<std::path::PathBuf>, index: u32, new_path: String) -> Self {
+        Self { archive: archive.into(), index, new_path }
+    }
+
+    pub fn into_spec(self) -> JobSpec {
+        JobSpec::Rename {
+            archive: self.archive,
+            index: self.index,
+            new_path: self.new_path,
+            password_hint: false,
+        }
+    }
+}
+
+/// Builder for the integrity test. Parameter-complete through `new`.
+#[derive(Clone)]
+pub struct TestJob {
+    archive: std::path::PathBuf,
+}
+
+impl TestJob {
+    pub fn new(archive: impl Into<std::path::PathBuf>) -> Self {
+        Self { archive: archive.into() }
+    }
+
+    pub fn into_spec(self) -> JobSpec {
+        JobSpec::Test {
+            archive: self.archive,
+            password_hint: false,
+        }
+    }
+}
+
 /// Builder for the workspace-mode export: an explicit fs-path → archive-path
 /// item list written out as a new archive. The item list is required and
 /// normally non-empty (an empty manifest produces an empty archive).
@@ -415,6 +480,26 @@ mod tests {
         assert!(handle.answer_conflict(false), "the first answer consumes the pending question");
         assert!(!handle.answer_conflict(true), "nothing pending after it");
         assert_eq!(reply_rx.try_recv(), Ok(false));
+    }
+
+    #[test]
+    fn thin_builders_are_parameter_complete() {
+        let delete = DeleteJob::new("C:/a.7z", vec![1, 2]).into_spec();
+        assert!(matches!(
+            delete,
+            JobSpec::Delete { ref indices, .. } if indices == &vec![1, 2]
+        ));
+
+        let rename = RenameJob::new("C:/a.7z", 3, "b.txt".into()).into_spec();
+        assert!(matches!(
+            rename,
+            JobSpec::Rename { index: 3, ref new_path, .. } if new_path == "b.txt"
+        ));
+
+        assert!(matches!(
+            TestJob::new("C:/a.7z").into_spec(),
+            JobSpec::Test { .. }
+        ));
     }
 
     #[test]
