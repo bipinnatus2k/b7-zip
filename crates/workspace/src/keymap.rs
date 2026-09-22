@@ -1,5 +1,6 @@
 //! The default keymap, 7zFM-flavored, in one table next to the action
-//! vocabulary it binds. `MultiWorkspace::init` installs it once at startup.
+//! vocabulary it binds. Installed once by the composition root
+//! ([`crate::bootstrap`]).
 //!
 //! Two scoping rules keep the table safe:
 //!
@@ -56,7 +57,7 @@ fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-pub(crate) fn install(cx: &mut App) {
+pub(crate) fn install(cx: &mut App, _root: &crate::bootstrap::Root) {
     let context = Some(WORKSPACE_CONTEXT);
     cx.bind_keys(vec![
         // Window level: dialogs, panels, layout.

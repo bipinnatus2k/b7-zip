@@ -5,6 +5,7 @@
 //! over an editing session — with the staging strip, progress panel, diff panel,
 //! settings panel and devtools panel as dockable `Panel`s.
 
+pub mod bootstrap;
 pub mod multi_workspace;
 pub mod constants;
 pub mod document;

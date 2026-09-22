@@ -27,6 +27,19 @@ const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Tag of the background-job system notification; posting again replaces it.
 pub const JOB_NOTIFICATION_TAG: &str = "bit7zfm-job";
+
+/// Registers the background-job system-notification hook: activating the
+/// restore action (or the notification body) brings the host window back
+/// up. Installed once, from the composition root only.
+pub fn install_notification_hook(cx: &mut App, _root: &crate::bootstrap::Root) {
+    cx.on_system_notification_response(|response, cx| {
+        if response.tag == JOB_NOTIFICATION_TAG
+            && let Some(window) = crate::globals::host_window(cx)
+        {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+    });
+}
 /// Id of the notification's restore action.
 const RESTORE_ACTION_ID: &str = "restore";
 

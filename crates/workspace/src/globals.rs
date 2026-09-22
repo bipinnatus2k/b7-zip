@@ -46,9 +46,11 @@ pub struct ActiveArchiveGlobal(Option<WeakEntity<ArchiveWorkspace>>);
 
 impl Global for ActiveArchiveGlobal {}
 
-/// Creates the engine, session store, and workspace registry. Call once at
-/// startup, before any window is opened.
-pub fn init(cx: &mut App) {
+/// Creates the engine, session store, and workspace registry. Called once,
+/// from the composition root only — the `&Root` proof makes that a compile
+/// requirement. Returns the engine handle (possibly `None`: the 7-Zip
+/// runtime failed to load and the app runs degraded).
+pub(crate) fn install(cx: &mut App, _root: &crate::bootstrap::Root) -> Option<Arc<dyn ArchiveEngine>> {
     let engine: Option<Arc<dyn ArchiveEngine>> =
         Bit7zEngine::new(bit7z_rs::locate_dll().as_deref())
             .ok()
@@ -56,13 +58,14 @@ pub fn init(cx: &mut App) {
     if engine.is_none() {
         eprintln!("7-Zip engine failed to load; archives cannot be opened");
     }
-    cx.set_global(EngineGlobal(engine));
+    cx.set_global(EngineGlobal(engine.clone()));
     cx.set_global(SessionGlobal(SessionStore::new()));
     cx.set_global(WorkspaceRegistry::default());
     cx.set_global(DockAreaGlobal::default());
     cx.set_global(HostGlobal::default());
     cx.set_global(HostWindowGlobal::default());
     cx.set_global(ActiveArchiveGlobal::default());
+    engine
 }
 
 pub fn set_host(cx: &mut App, host: WeakEntity<crate::multi_workspace::MultiWorkspace>) {

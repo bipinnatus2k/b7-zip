@@ -5,7 +5,6 @@ mod layout;
 use crate::registry::WorkspaceAdapter;
 use crate::document::ArchiveWorkspace;
 use crate::globals;
-use crate::panels;
 use crate::tab_bar;
 use crate::take_pending_open;
 use gpui::prelude::FluentBuilder as _;
@@ -43,25 +42,12 @@ pub struct MultiWorkspace {
     _workspace_observers: Vec<gpui::Subscription>,
 }
 impl MultiWorkspace {
-    /// Registers panels, keybindings, and the archive globals. Call once at
-    /// startup, before any window is opened.
+    /// Startup entry kept on the shell because the app binary calls it here.
+    /// Everything it used to install moved to the composition root
+    /// ([`crate::bootstrap::Root::run`]); this only forwards, so the
+    /// app-facing path does not change.
     pub fn init(cx: &mut App) {
-        globals::init(cx);
-        panels::register_panels(cx);
-
-        // The background-job notification: activating the restore action (or
-        // the notification body) brings the host window back up.
-        cx.on_system_notification_response(|response, cx| {
-            if response.tag == crate::progress_panel::JOB_NOTIFICATION_TAG
-                && let Some(window) = globals::host_window(cx)
-            {
-                let _ = window.update(cx, |_, window, _| window.activate_window());
-            }
-        });
-
-        // The default keymap lives in one table (crate::keymap) next to the
-        // action vocabulary; document commands resolve at this shell's root.
-        crate::keymap::install(cx);
+        crate::bootstrap::run(cx);
     }
 
     fn on_open_archive(

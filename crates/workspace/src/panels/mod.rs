@@ -24,8 +24,9 @@ pub(crate) const CENTER_PANELS: &[&str] =
 pub(crate) const TOOL_PANELS: &[&str] = &["FilesPanel", "CommentPanel", "OutputPanel"];
 
 /// Register every panel of this crate, so `DockArea::load` can rebuild a
-/// saved layout by looking `panel_name` up in this registry.
-pub(crate) fn register_panels(cx: &mut App) {
+/// saved layout by looking `panel_name` up in this registry. Called once,
+/// from the composition root only.
+pub(crate) fn register(cx: &mut App, _root: &crate::bootstrap::Root) {
     register_panel(cx, "explorer", |_, _, cx| {
         panel_handle(cx.new(|cx| ArchiveWorkspace::home(cx)))
     });
