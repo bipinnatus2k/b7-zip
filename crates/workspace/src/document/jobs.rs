@@ -8,8 +8,7 @@ use crate::session_lock;
 use gpui::{App, AppContext, Context, SharedString, Window};
 use gpui_kit::component::WindowExt as _;
 use std::path::PathBuf;
-use std::sync::Arc;
-use task::{JobSpec, TaskRunner};
+use task::JobSpec;
 
 /// The progress page headline for a job.
 fn progress_title(spec: &JobSpec) -> SharedString {
@@ -51,25 +50,19 @@ impl ArchiveWorkspace {
         work_dir_move: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some(engine) = globals::engine(cx) else {
-            self.status = Some("7-Zip engine not loaded".into());
-            cx.notify();
-            return;
-        };
         let Some(window_handle) = self.window else {
             self.status = Some("No window attached".into());
             cx.notify();
             return;
         };
-        let runner = TaskRunner::new(engine);
-        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let rx = runner.run_with_controls(
-            spec.clone(),
-            password.as_ref(),
-            cancel.clone(),
-            pause.clone(),
-        );
+        // The unified funnel: one submission point for every heavy
+        // operation. `None` is the degraded (no engine) path — surface it
+        // instead of opening a progress page that would die at once.
+        let Some(handle) = globals::jobs(cx).submit(spec.clone(), password.as_ref()) else {
+            self.status = Some("7-Zip engine is not loaded".into());
+            cx.notify();
+            return;
+        };
 
         // The WinRAR-style progress page owns the job: status fields, pause
         // and cancel controls, and the finished-card. This workspace listens
@@ -93,9 +86,7 @@ impl ArchiveWorkspace {
                 let panel = cx.new(|cx| {
                     let mut panel = crate::progress_panel::ProgressPanel::new(
                         panel_title,
-                        rx,
-                        cancel,
-                        pause,
+                        handle,
                         cx,
                     );
                     // Registered inside the constructor's update, before the poll
@@ -213,10 +204,6 @@ pub(crate) fn start_compress_job(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(engine) = globals::engine(cx) else {
-        window.push_notification("7-Zip engine is not loaded", cx);
-        return true;
-    };
     let spec = JobSpec::Compress {
         inputs: vec![source],
         target,
@@ -228,22 +215,14 @@ pub(crate) fn start_compress_job(
         encrypt_headers,
         password_hint: password.is_some(),
     };
-    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let rx = TaskRunner::new(engine).run_with_controls(
-        spec.clone(),
-        password.as_ref(),
-        cancel.clone(),
-        pause.clone(),
-    );
+    // The unified funnel: `None` is the degraded (no engine) path — tell
+    // the user, and report that the asking dialog may close.
+    let Some(handle) = globals::jobs(cx).submit(spec.clone(), password.as_ref()) else {
+        window.push_notification("7-Zip engine is not loaded", cx);
+        return true;
+    };
     let panel = cx.new(|cx| {
-        crate::progress_panel::ProgressPanel::new(
-            progress_title(&spec),
-            rx,
-            cancel,
-            pause,
-            cx,
-        )
+        crate::progress_panel::ProgressPanel::new(progress_title(&spec), handle, cx)
     });
     globals::open_center_panel(cx, panel, window);
     true

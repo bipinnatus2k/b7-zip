@@ -2,14 +2,17 @@
 //! VFS changesets to engine operations.
 
 pub mod job;
+pub mod jobs;
 #[cfg(windows)]
 pub mod launch;
 pub mod runner;
+pub mod traits;
 
 pub use job::{
     AddItem, FormatSpec, JobFile, JobFileError, JobSpec, JOB_FILE_VERSION, LevelSpec,
     OverwriteSpec,
 };
+pub use jobs::{ExtractJob, ExtractOptions, JobHandle, Jobs, MissingField};
 pub use runner::{CancelFlag, TaskErrorKind, TaskEvent, TaskRunner, changeset_to_ops};
 
 #[cfg(test)]

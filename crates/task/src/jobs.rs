@@ -1,0 +1,285 @@
+//! The unified job front end: one service to submit every heavy operation,
+//! one handle to control it.
+//!
+//! Division of responsibility (each operation answers three questions):
+//! - synchronous, fast, mutates one document's editing state → its own
+//!   session methods (never through here);
+//! - long-running engine work with progress/cancel → [`Jobs::submit`];
+//! - one-shot engine query, no progress, no state → the
+//!   `ArchiveEngine` port directly.
+//!
+//! This module is UI-free by Cargo graph: the `task` crate does not depend
+//! on gpui, so none of these types can grow view code.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc::{Receiver, SyncSender}};
+
+use bit7z_rs::ArchiveEngine;
+use password::Password;
+
+use crate::job::{JobSpec, OverwriteSpec};
+use crate::runner::{TaskEvent, TaskRunner};
+
+/// The process-wide job service: owns the engine capability and funnels
+/// every heavy operation through one submission point. `engine == None` is
+/// the degraded mode (the 7-Zip runtime failed to load): submissions are
+/// refused so callers can surface a notification instead of a dead panel.
+pub struct Jobs {
+    engine: Option<Arc<dyn ArchiveEngine>>,
+}
+
+impl Jobs {
+    pub fn new(engine: Option<Arc<dyn ArchiveEngine>>) -> Self {
+        Self { engine }
+    }
+
+    /// Submits a job onto a worker thread. `None` means the engine is not
+    /// available (degraded mode) — the caller tells the user and gives up.
+    pub fn submit(&self, spec: JobSpec, password: Option<&Password>) -> Option<JobHandle> {
+        let engine = self.engine.as_ref()?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let pause = Arc::new(AtomicBool::new(false));
+        let events =
+            TaskRunner::new(engine.clone()).run_with_controls(spec, password, cancel.clone(), pause.clone());
+        Some(JobHandle {
+            events,
+            cancel,
+            pause,
+            conflict: Mutex::new(None),
+        })
+    }
+}
+
+/// The control surface of one submitted job, erased of its kind: progress
+/// pages and trays talk to this, never to the runner. Cancel knows the full
+/// semantics (un-park a paused engine, answer a pending conflict with
+/// "skip") so callers never re-implement them.
+pub struct JobHandle {
+    events: Receiver<TaskEvent>,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    /// Reply channel of the overwrite question the engine thread is parked
+    /// on, registered here by the consumer when the event surfaces.
+    conflict: Mutex<Option<SyncSender<bool>>>,
+}
+
+impl JobHandle {
+    /// Wraps an event stream that already carries its outcome — used by the
+    /// restored (no live job) progress page and by tests.
+    pub fn replay(events: Receiver<TaskEvent>) -> Self {
+        Self {
+            events,
+            cancel: Arc::new(AtomicBool::new(false)),
+            pause: Arc::new(AtomicBool::new(false)),
+            conflict: Mutex::new(None),
+        }
+    }
+
+    /// The job's event stream. Borrow it, drain it, but the outcome applies
+    /// through this handle's controls.
+    pub fn events(&self) -> &Receiver<TaskEvent> {
+        &self.events
+    }
+
+    /// Aborts the job: unparks a paused engine and answers a pending
+    /// overwrite question with "skip" so the worker cannot wait forever.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.pause.store(false, Ordering::Relaxed);
+        self.answer_conflict(false);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.pause.store(paused, Ordering::Relaxed);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.pause.load(Ordering::Relaxed)
+    }
+
+    /// Registers the reply channel of a surfaced `OverwriteConflict` event.
+    pub fn conflict_pending(&self, reply: SyncSender<bool>) {
+        *self.conflict.lock().expect("job handle lock poisoned") = Some(reply);
+    }
+
+    /// Answers the pending overwrite question. `false` when there was
+    /// nothing pending.
+    pub fn answer_conflict(&self, overwrite: bool) -> bool {
+        let reply = self.conflict.lock().expect("job handle lock poisoned").take();
+        match reply {
+            Some(reply) => reply.send(overwrite).is_ok(),
+            None => false,
+        }
+    }
+}
+
+/// Builder for the extract form: required inputs go through `new`, everything
+/// with a default is a method. Produces a [`JobSpec`] for [`Jobs::submit`].
+///
+/// The password deliberately has no place here: it never enters a spec or a
+/// persisted form, it travels out-of-band to [`Jobs::submit`].
+#[derive(Clone)]
+pub struct ExtractJob {
+    archive: std::path::PathBuf,
+    target: std::path::PathBuf,
+    items: Vec<u32>,
+    overwrite: OverwriteSpec,
+}
+
+impl ExtractJob {
+    /// Required: which archive to extract from. Defaults describe the whole
+    /// archive into a folder next to it, with the ask-before-overwrite
+    /// policy; callers seed "last used" values through [`Self::base`].
+    pub fn new(archive: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            archive: archive.into(),
+            target: std::path::PathBuf::new(),
+            items: Vec::new(),
+            overwrite: OverwriteSpec::Ask,
+        }
+    }
+
+    /// The full form to start from — e.g. the options persisted from the
+    /// previous run of this dialog. Fields the form leaves untouched keep
+    /// these values. `entire_archive` wins over `items`: the whole-archive
+    /// flag clears the selection.
+    pub fn base(mut self, base: ExtractOptions) -> Self {
+        if let Some(overwrite) = base.overwrite {
+            self.overwrite = overwrite;
+        }
+        if base.entire_archive {
+            // The whole-archive flag wins over a selection.
+            self.items = Vec::new();
+        }
+        self.target = base.destination;
+        self
+    }
+
+    /// Restricts extraction to these entry indices; empty means the whole
+    /// archive.
+    pub fn items(mut self, items: Vec<u32>) -> Self {
+        self.items = items;
+        self
+    }
+
+    pub fn to(mut self, target: impl Into<std::path::PathBuf>) -> Self {
+        self.target = target.into();
+        self
+    }
+
+    pub fn overwrite(mut self, overwrite: OverwriteSpec) -> Self {
+        self.overwrite = overwrite;
+        self
+    }
+
+    /// Assembles the spec. `Err(())` when a required field is missing
+    /// (currently: no destination) — dialogs veto on their own validation
+    /// first, so this only fires on programmatic misuse.
+    pub fn into_spec(self) -> Result<JobSpec, MissingField> {
+        if self.target.as_os_str().is_empty() {
+            return Err(MissingField("destination"));
+        }
+        Ok(JobSpec::Extract {
+            archive: self.archive,
+            items: self.items,
+            target: self.target,
+            overwrite: self.overwrite,
+            password_hint: false,
+        })
+    }
+}
+
+/// A required builder field was never set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingField(&'static str);
+
+impl std::fmt::Display for MissingField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "missing required field: {}", self.0)
+    }
+}
+
+/// The persisted form of the extract dialog: serializable so "last used"
+/// can round-trip through the settings store. The password has no field by
+/// construction.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExtractOptions {
+    pub destination: std::path::PathBuf,
+    pub overwrite: Option<OverwriteSpec>,
+    pub entire_archive: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn submit_without_engine_is_refused() {
+        let jobs = Jobs::new(None);
+        let spec = ExtractJob::new("C:/a.7z")
+            .to("C:/out")
+            .into_spec()
+            .expect("spec builds");
+        assert!(jobs.submit(spec, None).is_none());
+    }
+
+    #[test]
+    fn extract_builder_requires_destination() {
+        let missing = ExtractJob::new("C:/a.7z").into_spec();
+        assert_eq!(missing, Err(MissingField("destination")));
+
+        let spec = ExtractJob::new("C:/a.7z")
+            .base(ExtractOptions {
+                destination: PathBuf::from("C:/last"),
+                overwrite: Some(OverwriteSpec::Skip),
+                entire_archive: false,
+            })
+            .items(vec![3, 4])
+            .into_spec()
+            .expect("spec builds");
+        match spec {
+            JobSpec::Extract {
+                archive,
+                items,
+                target,
+                overwrite,
+                password_hint,
+            } => {
+                assert_eq!(archive, PathBuf::from("C:/a.7z"));
+                assert_eq!(items, vec![3, 4]);
+                assert_eq!(target, PathBuf::from("C:/last"));
+                assert_eq!(overwrite, OverwriteSpec::Skip);
+                assert!(!password_hint);
+            }
+            other => panic!("wrong spec: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn handle_conflict_answer_round_trips() {
+        let (tx, rx) = channel::<TaskEvent>();
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        drop(tx); // nobody sends events here; we only exercise the controls
+
+        let handle = JobHandle::replay(rx);
+        handle.conflict_pending(reply_tx);
+        assert!(handle.answer_conflict(false), "the first answer consumes the pending question");
+        assert!(!handle.answer_conflict(true), "nothing pending after it");
+        assert_eq!(reply_rx.try_recv(), Ok(false));
+    }
+
+    #[test]
+    fn cancel_answers_pending_conflict_as_skip() {
+        let (tx, rx) = channel::<TaskEvent>();
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        drop(tx);
+        let handle = JobHandle::replay(rx);
+        handle.conflict_pending(reply_tx);
+
+        handle.cancel();
+        assert_eq!(reply_rx.try_recv(), Ok(false));
+        assert!(!handle.is_paused());
+    }
+}

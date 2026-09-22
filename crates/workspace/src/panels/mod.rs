@@ -51,14 +51,9 @@ pub(crate) fn register(cx: &mut App, _root: &crate::bootstrap::Root) {
             message: String::new(),
             error: None,
         });
+        let handle = task::JobHandle::replay(rx);
         panel_handle(cx.new(|cx| {
-            crate::progress_panel::ProgressPanel::new(
-                "Progress",
-                rx,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                cx,
-            )
+            crate::progress_panel::ProgressPanel::new("Progress", handle, cx)
         }))
     });
     // Developer tools: debug builds only. Release layouts that carried the

@@ -20,7 +20,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
 use std::path::PathBuf;
-use task::{JobSpec, OverwriteSpec};
+use task::OverwriteSpec;
 
 /// Live inputs of the extraction dialog, plus everything the OK step needs:
 /// the job inputs are captured once, at open time.
@@ -144,23 +144,24 @@ impl FormDialog for ExtractDialogState {
         if destination.is_empty() {
             return false; // keep the dialog open
         }
-        // Build the spec and drop the read borrow before the update below.
+        // The form builds the job; the password travels out-of-band, never
+        // inside the spec. Drop the read borrow before the update below.
         let (spec, effective_password, weak) = {
             let this = state.read(cx);
-            let effective_password = (!password_text.is_empty())
-                .then(|| password::Password::new(password_text))
-                .or_else(|| this.password.clone());
-            let spec = JobSpec::Extract {
-                archive: this.archive_path.clone(),
-                items: if entire_archive {
-                    Vec::new()
-                } else {
-                    this.indices.clone()
-                },
-                target: PathBuf::from(destination),
-                overwrite,
-                password_hint: effective_password.is_some(),
+            let effective_password = if password_text.is_empty() {
+                this.password.clone()
+            } else {
+                Some(password::Password::new(password_text))
             };
+            let mut job = task::ExtractJob::new(this.archive_path.clone());
+            if !entire_archive {
+                job = job.items(this.indices.clone());
+            }
+            let spec = job
+                .to(destination)
+                .overwrite(overwrite)
+                .into_spec()
+                .expect("dialog validation guarantees a destination");
             (spec, effective_password, this.weak.clone())
         };
         weak.update(cx, |this, cx| this.run_job(spec, effective_password, cx))

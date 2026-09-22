@@ -17,10 +17,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc::{Receiver, SyncSender}};
 use std::time::Instant;
-use task::{TaskErrorKind, TaskEvent};
+use task::{JobHandle, TaskErrorKind, TaskEvent};
 
 /// Poll cadence for the engine's event channel.
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -58,14 +56,13 @@ pub struct ProgressPanel {
     /// from this panel): the tray keeps mirroring progress and system
     /// notifications announce the move and the outcome.
     backgrounded: bool,
-    /// A pending overwrite decision. The engine thread is blocked on the
-    /// reply channel until the user answers, so this must always be shown
-    /// and always be answered (Cancel answers `skip`).
-    conflict: Option<(String, SyncSender<bool>)>,
+    /// The path of a pending overwrite decision. The engine thread is
+    /// blocked until the user answers, so this must always be shown and
+    /// always be answered (Cancel answers `skip` via the handle).
+    conflict_path: Option<String>,
     started_at: Instant,
-    pause: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
-    rx: Option<Receiver<TaskEvent>>,
+    /// The job's control surface: events, pause, cancel, conflict answers.
+    handle: JobHandle,
     /// Last state mirrored into the tray tooltip, so the tooltip is only
     /// rewritten when something the user could see actually changed.
     tray_percent: Option<u64>,
@@ -107,8 +104,7 @@ impl BasePanel for ProgressPanel {
 
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         // Closing the page mid-run cancels the job with it.
-        self.cancel.store(true, Ordering::Relaxed);
-        self.pause.store(false, Ordering::Relaxed);
+        self.handle.cancel();
         tray::set_tooltip(cx, tray::BASE_TOOLTIP);
     }
 }
@@ -132,9 +128,7 @@ impl Panel for ProgressPanel {
 impl ProgressPanel {
     pub fn new(
         title: impl Into<SharedString>,
-        rx: Receiver<TaskEvent>,
-        cancel: Arc<AtomicBool>,
-        pause: Arc<AtomicBool>,
+        handle: JobHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
@@ -146,11 +140,9 @@ impl ProgressPanel {
             current_file: None,
             paused: false,
             backgrounded: false,
-            conflict: None,
+            conflict_path: None,
             started_at: Instant::now(),
-            pause,
-            cancel,
-            rx: Some(rx),
+            handle,
             tray_percent: None,
             tray_paused: false,
             on_finished: None,
@@ -179,16 +171,18 @@ impl ProgressPanel {
         }));
     }
 
-    /// Drains pending events; returns false once the panel is gone.
+    /// Drains pending events; returns false once the panel is done.
     fn poll(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.finished.is_some() {
+            return false;
+        }
         // Two-phase: collect while borrowing the receiver, then apply with
         // `&mut self` (the tray mirror needs it). `Finished` is the last
         // event a runner sends, so applying stops there.
-        let Some(rx) = &self.rx else { return false };
         let mut drained = Vec::new();
         let mut disconnected = false;
         loop {
-            match rx.try_recv() {
+            match self.handle.events().try_recv() {
                 Ok(event) => drained.push(event),
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -197,7 +191,6 @@ impl ProgressPanel {
                 }
             }
         }
-        drop(rx);
 
         for event in drained {
             match event {
@@ -213,8 +206,11 @@ impl ProgressPanel {
                 }
                 TaskEvent::OverwriteConflict { path, reply } => {
                     // The engine thread is parked on this decision; surface
-                    // the question until the user answers.
-                    self.conflict = Some((path, reply));
+                    // the question until the user answers. The reply channel
+                    // lives in the handle — the control surface owns all
+                    // engine-thread synchronization.
+                    self.conflict_path = Some(path);
+                    self.handle.conflict_pending(reply);
                     cx.notify();
                 }
                 TaskEvent::Finished {
@@ -224,8 +220,6 @@ impl ProgressPanel {
                 } => {
                     self.finished = Some((success, message.clone(), error));
                     self.paused = false;
-                    self.pause.store(false, Ordering::Relaxed);
-                    self.rx = None;
                     self._poll = None;
                     self.tray_percent = None;
                     self.tray_paused = false;
@@ -246,7 +240,6 @@ impl ProgressPanel {
         if disconnected {
             self.finished =
                 Some((false, "task worker stopped unexpectedly".into(), None));
-            self.rx = None;
             self._poll = None;
             self.tray_percent = None;
             self.tray_paused = false;
@@ -256,7 +249,7 @@ impl ProgressPanel {
             return true;
         }
         // Mirror the pause flag for the render.
-        let paused = self.pause.load(Ordering::Relaxed);
+        let paused = self.handle.is_paused();
         if paused != self.paused {
             self.paused = paused;
             self.publish_tray_progress(cx);
@@ -349,31 +342,25 @@ impl ProgressPanel {
     }
 
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
-        if self.finished.is_some() || self.conflict.is_some() {
+        if self.finished.is_some() || self.conflict_path.is_some() {
             return;
         }
-        let next = !self.pause.load(Ordering::Relaxed);
-        self.pause.store(next, Ordering::Relaxed);
-        self.paused = next;
+        self.handle.set_paused(!self.handle.is_paused());
+        self.paused = self.handle.is_paused();
         cx.notify();
     }
 
     fn cancel_job(&mut self, cx: &mut Context<Self>) {
-        self.cancel.store(true, Ordering::Relaxed);
-        // Un-park the engine so it can observe the cancel, and answer any
-        // pending overwrite question (skip) or the worker would wait forever.
-        self.pause.store(false, Ordering::Relaxed);
-        if let Some((_, reply)) = self.conflict.take() {
-            let _ = reply.send(false);
-        }
+        // The handle owns the full cancel semantics: it unparks a paused
+        // engine and answers a pending overwrite question with "skip".
+        self.handle.cancel();
         self.paused = false;
         cx.notify();
     }
 
     fn answer_conflict(&mut self, overwrite: bool, cx: &mut Context<Self>) {
-        if let Some((_, reply)) = self.conflict.take() {
-            let _ = reply.send(overwrite);
-        }
+        self.handle.answer_conflict(overwrite);
+        self.conflict_path = None;
         cx.notify();
     }
 }
@@ -471,7 +458,7 @@ impl Render for ProgressPanel {
 
         // An overwrite question blocks the engine thread until answered, so
         // it takes over the whole page when present.
-        if let Some((path, _)) = &self.conflict {
+        if let Some(path) = &self.conflict_path {
             return div()
                 .id("progress-panel")
                 .track_focus(&self.focus_handle)

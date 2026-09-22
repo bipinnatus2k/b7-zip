@@ -24,8 +24,11 @@ pub fn run(cx: &mut App) -> Root {
     let root = Root { _priv: () };
 
     // The engine may fail to load; install keeps the degraded path and
-    // reports it. The handle stays here until the Jobs service takes it.
-    let _engine = crate::globals::install(cx, &root);
+    // reports it. The job service receives the same handle — its `submit`
+    // refuses when the engine is absent.
+    let engine = crate::globals::install(cx, &root);
+    let jobs = std::sync::Arc::new(task::Jobs::new(engine));
+    crate::globals::install_jobs(cx, jobs, &root);
     crate::progress_panel::install_notification_hook(cx, &root);
     crate::panels::register(cx, &root);
     crate::keymap::install(cx, &root);

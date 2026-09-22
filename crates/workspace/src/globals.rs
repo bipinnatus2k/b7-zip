@@ -21,6 +21,12 @@ pub struct SessionGlobal(SessionStore);
 
 impl Global for SessionGlobal {}
 
+/// The process-wide job service: every heavy operation funnels through it.
+/// Installed by the composition root; the engine capability lives inside.
+pub struct JobsGlobal(std::sync::Arc<task::Jobs>);
+
+impl Global for JobsGlobal {}
+
 /// Weak handle onto the window's host view, so panels can open archives
 /// through the same path as the actions without going through the action
 /// bubble.
@@ -59,7 +65,6 @@ pub(crate) fn install(cx: &mut App, _root: &crate::bootstrap::Root) -> Option<Ar
         eprintln!("7-Zip engine failed to load; archives cannot be opened");
     }
     cx.set_global(EngineGlobal(engine.clone()));
-    cx.set_global(SessionGlobal(SessionStore::new()));
     cx.set_global(WorkspaceRegistry::default());
     cx.set_global(DockAreaGlobal::default());
     cx.set_global(HostGlobal::default());
@@ -126,6 +131,17 @@ pub fn other_archive_sessions(
 
 pub fn engine(cx: &App) -> Option<Arc<dyn ArchiveEngine>> {
     cx.global::<EngineGlobal>().0.clone()
+}
+
+/// The job service. Every heavy operation submits through it; `submit`
+/// returning `None` is the degraded (no engine) path.
+pub fn jobs(cx: &App) -> Arc<task::Jobs> {
+    cx.global::<JobsGlobal>().0.clone()
+}
+
+/// Installs the job service. Composition-root only.
+pub(crate) fn install_jobs(cx: &mut App, jobs: Arc<task::Jobs>, _root: &crate::bootstrap::Root) {
+    cx.set_global(JobsGlobal(jobs));
 }
 
 pub fn sessions(cx: &App) -> &SessionStore {
