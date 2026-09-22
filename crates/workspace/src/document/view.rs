@@ -2,7 +2,7 @@
 //! staging strip under the file table, the home tab, and the root layout.
 //! State and lifecycle live in the parent module; this file only reads it.
 
-use super::ArchiveWorkspace;
+use super::{ArchiveWorkspace, DocumentPhase};
 use crate::components::action_button;
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement,
@@ -33,10 +33,10 @@ impl ArchiveWorkspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // No session yet is normal for two states that still need the
-        // toolbar: a header-encrypted open waiting for the password. An
-        // in-flight open renders no toolbar (nothing to interact with).
-        if self.session.is_none() && !self.needs_password {
+        // A header-encrypted open waits for its password with the toolbar
+        // up (the Enter-password button lives here); an in-flight open
+        // renders no toolbar (nothing on it applies yet).
+        if self.session.is_none() && self.phase != DocumentPhase::PasswordPending {
             return None;
         }
         let border = cx.theme().border;
@@ -388,21 +388,22 @@ impl Render for ArchiveWorkspace {
                 )
         });
 
-        let content = if self.opening {
-            // Mid-open: the home page stays interactive and would let the
-            // user double-open files, so a read-only placeholder replaces it
-            // until the session binds (or the open fails).
+        // Standard tabbed-app behavior: the opening tab shows its own
+        // loading view while the rest of the manager — menu, home tab,
+        // other tabs — stays fully usable. Nothing is locked.
+        let content = if self.phase == DocumentPhase::Opening {
             div()
                 .flex_1()
                 .min_h_0()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
                 .gap_2()
                 .text_sm()
                 .text_color(muted)
                 .child(Spinner::new().xsmall())
-                .child("Opening archive…")
+                .child(format!("Opening {}…", self.title))
         } else if self.session.is_none() {
             let recent: Vec<String> = settings::global(cx)
                 .recent_archives

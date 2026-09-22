@@ -54,6 +54,21 @@ fn overlay_fingerprint(session: &ArchiveSession) -> u64 {
     hasher.finish()
 }
 
+/// The open lifecycle of a document tab. One source of truth for the open
+/// flow — the scattered `failed`/`opening` booleans this replaces had to be
+/// kept in sync by hand at every transition site.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DocumentPhase {
+    /// The archive is being read; the tab shows a loading view.
+    Opening,
+    /// Header-encrypted: the open cannot proceed without a password.
+    PasswordPending,
+    /// Usable. The home tab is also `Ready` (with no session bound).
+    Ready,
+    /// The open failed; the tab is closable and offers a retry.
+    Failed,
+}
+
 pub struct ArchiveWorkspace {
     focus_handle: FocusHandle,
     explorer: Entity<ArchiveExplorer>,
@@ -63,11 +78,8 @@ pub struct ArchiveWorkspace {
     title: SharedString,
     dirty: bool,
     status: Option<SharedString>,
-    /// A failed open: the tab stays closable and shows a retry button.
-    failed: bool,
-    /// An archive read is in flight: the tab shows a non-interactive
-    /// placeholder instead of the clickable home page.
-    opening: bool,
+    /// Where the tab is in the open flow.
+    phase: DocumentPhase,
     /// Whether the bound session is file-backed (vs. a blank workspace-mode
     /// document). Fixed at bind time, so the render path reads this cached
     /// flag instead of blocking on the session mutex — a running commit
@@ -162,7 +174,7 @@ impl BasePanel for ArchiveWorkspace {
     /// The home tab is the dock's anchor; archive tabs close, including tabs
     /// whose open failed (so the user can dismiss them).
     fn closable(&self, _: &App) -> bool {
-        self.session.is_some() || self.failed
+        self.session.is_some() || self.phase == DocumentPhase::Failed
     }
 
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -203,8 +215,7 @@ impl ArchiveWorkspace {
             title: "Bit7zFM".into(),
             dirty: false,
             status: None,
-            failed: false,
-            opening: false,
+            phase: DocumentPhase::Ready,
             has_archive: false,
             keep_symlinks: true,
             needs_password: false,
@@ -362,7 +373,7 @@ impl ArchiveWorkspace {
             this.archive_path = Some(path.clone());
             this.title = title;
             this.status = Some("Opening…".into());
-            this.opening = true;
+            this.phase = DocumentPhase::Opening;
             this.has_archive = true;
             this.window = Some(window.window_handle());
             this
@@ -385,8 +396,8 @@ impl ArchiveWorkspace {
             };
             let _ = weak.update(cx, |this, cx| {
                 this.pending_open = Some(open);
+                this.phase = DocumentPhase::PasswordPending;
                 this.needs_password = true;
-                this.opening = false;
                 this.status = Some("Enter the archive password".into());
                 // The inline password entry opens right away — the toolbar
                 // it used to depend on does not render until a session is
@@ -426,17 +437,18 @@ impl ArchiveWorkspace {
                 Ok(session) => {
                     let bound = cx.update(|cx| globals::sessions(cx).insert(session));
                     let _ = weak.update(cx, |this, cx| {
-                        this.failed = false;
-                        this.opening = false;
                         this.needs_password = false;
                         this.pending_open = None;
                         match bound {
-                            Ok(session) => this.bind_session(session, cx),
+                            Ok(session) => {
+                                this.phase = DocumentPhase::Ready;
+                                this.bind_session(session, cx);
+                            }
                             // The session store rejected the id (an
                             // existing session with it): surface it instead
                             // of leaving the tab on "Opening…" forever.
                             Err(err) => {
-                                this.failed = true;
+                                this.phase = DocumentPhase::Failed;
                                 this.status = Some(format!("Open failed: {err}").into());
                             }
                         }
@@ -467,16 +479,17 @@ impl ArchiveWorkspace {
                         // the door.
                         let awaiting_password =
                             this.pending_open.is_some() && this.session.is_none();
-                        this.opening = false;
+                        // A wrong password keeps the retry path open (the
+                        // toolbar button re-opens the password entry), so the
+                        // tab must stay closable: that is the Failed phase.
+                        this.phase = DocumentPhase::Failed;
                         if wrong_password || awaiting_password {
-                            this.failed = true;
                             this.needs_password = true;
                             this.status = Some(
                                 "Wrong password or unreadable archive — use the toolbar button to retry"
                                     .into(),
                             );
                         } else {
-                            this.failed = true;
                             this.status = Some(format!("Open failed: {err}").into());
                         }
                         cx.notify();
@@ -526,11 +539,11 @@ impl ArchiveWorkspace {
             password: Some(password.clone()),
         });
         self.status = Some("Opening…".into());
-        self.opening = true;
+        self.phase = DocumentPhase::Opening;
         cx.notify();
         let Some(engine) = globals::engine(cx) else {
             self.status = Some("7-Zip engine not loaded".into());
-            self.opening = false;
+            self.phase = DocumentPhase::Failed;
             cx.notify();
             return;
         };
