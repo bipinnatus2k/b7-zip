@@ -866,23 +866,18 @@ impl ArchiveWorkspace {
                 session.password().cloned()
             });
         let target_path = PathBuf::from(&target);
-        let spec = JobSpec::CompressItems {
-            items: items
-                .into_iter()
-                .map(|(fs_path, archive_path)| task::AddItem {
-                    fs_path,
-                    archive_path,
-                })
-                .collect(),
-            target: target_path.clone(),
-            format,
-            level: task::LevelSpec::default(),
-            solid: None,
-            volume: None,
-            threads: None,
-            encrypt_headers: false,
-            password_hint: password.is_some(),
-        };
+        let items = items
+            .into_iter()
+            .map(|(fs_path, archive_path)| task::AddItem {
+                fs_path,
+                archive_path,
+            })
+            .collect();
+        let spec = task::CompressItemsJob::new(target_path)
+            .items(items)
+            .format(format)
+            .into_spec()
+            .expect("export vetoes an empty manifest before this point");
         self.run_job(spec, password, cx);
     }
 

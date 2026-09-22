@@ -12,7 +12,9 @@ pub use job::{
     AddItem, FormatSpec, JobFile, JobFileError, JobSpec, JOB_FILE_VERSION, LevelSpec,
     OverwriteSpec,
 };
-pub use jobs::{ExtractJob, ExtractOptions, JobHandle, Jobs, MissingField};
+pub use jobs::{
+    CompressItemsJob, CompressJob, ExtractJob, ExtractOptions, JobHandle, Jobs, MissingField,
+};
 pub use runner::{CancelFlag, TaskErrorKind, TaskEvent, TaskRunner, changeset_to_ops};
 
 #[cfg(test)]

@@ -204,17 +204,10 @@ pub(crate) fn start_compress_job(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let spec = JobSpec::Compress {
-        inputs: vec![source],
-        target,
-        format,
-        level: task::LevelSpec::default(),
-        solid: None,
-        volume: None,
-        threads: None,
-        encrypt_headers,
-        password_hint: password.is_some(),
-    };
+    let spec = task::CompressJob::new(source, target)
+        .format(format)
+        .encrypt_headers(encrypt_headers)
+        .into_spec();
     // The unified funnel: `None` is the degraded (no engine) path — tell
     // the user, and report that the asking dialog may close.
     let Some(handle) = globals::jobs(cx).submit(spec.clone(), password.as_ref()) else {

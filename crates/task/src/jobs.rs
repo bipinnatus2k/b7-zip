@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, mpsc::{Receiver, SyncSender}};
 use bit7z_rs::ArchiveEngine;
 use password::Password;
 
-use crate::job::{JobSpec, OverwriteSpec};
+use crate::job::{FormatSpec, JobSpec, LevelSpec, OverwriteSpec};
 use crate::runner::{TaskEvent, TaskRunner};
 
 /// The process-wide job service: owns the engine capability and funnels
@@ -35,7 +35,10 @@ impl Jobs {
 
     /// Submits a job onto a worker thread. `None` means the engine is not
     /// available (degraded mode) — the caller tells the user and gives up.
-    pub fn submit(&self, spec: JobSpec, password: Option<&Password>) -> Option<JobHandle> {
+    /// The spec's password hint is normalized from the actual password here,
+    /// so builders never carry that field truthfully.
+    pub fn submit(&self, mut spec: JobSpec, password: Option<&Password>) -> Option<JobHandle> {
+        spec.set_password_hint(password.is_some());
         let engine = self.engine.as_ref()?;
         let cancel = Arc::new(AtomicBool::new(false));
         let pause = Arc::new(AtomicBool::new(false));
@@ -209,6 +212,112 @@ pub struct ExtractOptions {
     pub entire_archive: bool,
 }
 
+/// Builder for the folder-compress form (the new-archive dialog):
+/// required source and target through `new`, everything else defaults
+/// (7-Zip, default level, no encryption) with a method to override.
+#[derive(Clone)]
+pub struct CompressJob {
+    source: std::path::PathBuf,
+    target: std::path::PathBuf,
+    format: FormatSpec,
+    solid: Option<bool>,
+    threads: Option<u32>,
+    encrypt_headers: bool,
+}
+
+impl CompressJob {
+    pub fn new(source: impl Into<std::path::PathBuf>, target: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            source: source.into(),
+            target: target.into(),
+            format: FormatSpec::SevenZip,
+            solid: None,
+            threads: None,
+            encrypt_headers: false,
+        }
+    }
+
+    pub fn format(mut self, format: FormatSpec) -> Self {
+        self.format = format;
+        self
+    }
+
+    pub fn encrypt_headers(mut self, encrypt: bool) -> Self {
+        self.encrypt_headers = encrypt;
+        self
+    }
+
+    pub fn into_spec(self) -> JobSpec {
+        JobSpec::Compress {
+            inputs: vec![self.source],
+            target: self.target,
+            format: self.format,
+            level: LevelSpec::default(),
+            solid: self.solid,
+            volume: None,
+            threads: self.threads,
+            encrypt_headers: self.encrypt_headers,
+            password_hint: false,
+        }
+    }
+}
+
+/// Builder for the workspace-mode export: an explicit fs-path → archive-path
+/// item list written out as a new archive. The item list is required and
+/// normally non-empty (an empty manifest produces an empty archive).
+#[derive(Clone)]
+pub struct CompressItemsJob {
+    target: std::path::PathBuf,
+    items: Vec<crate::job::AddItem>,
+    format: FormatSpec,
+    encrypt_headers: bool,
+}
+
+impl CompressItemsJob {
+    pub fn new(target: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            target: target.into(),
+            items: Vec::new(),
+            format: FormatSpec::SevenZip,
+            encrypt_headers: false,
+        }
+    }
+
+    pub fn items(mut self, items: Vec<crate::job::AddItem>) -> Self {
+        self.items = items;
+        self
+    }
+
+    pub fn format(mut self, format: FormatSpec) -> Self {
+        self.format = format;
+        self
+    }
+
+    pub fn encrypt_headers(mut self, encrypt: bool) -> Self {
+        self.encrypt_headers = encrypt;
+        self
+    }
+
+    /// Assembles the spec. `Err(())` — an empty manifest would silently
+    /// produce an empty archive; the export dialog vetoes that itself.
+    pub fn into_spec(self) -> Result<JobSpec, MissingField> {
+        if self.items.is_empty() {
+            return Err(MissingField("items"));
+        }
+        Ok(JobSpec::CompressItems {
+            items: self.items,
+            target: self.target,
+            format: self.format,
+            level: LevelSpec::default(),
+            solid: None,
+            volume: None,
+            threads: None,
+            encrypt_headers: self.encrypt_headers,
+            password_hint: false,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +377,62 @@ mod tests {
         assert!(handle.answer_conflict(false), "the first answer consumes the pending question");
         assert!(!handle.answer_conflict(true), "nothing pending after it");
         assert_eq!(reply_rx.try_recv(), Ok(false));
+    }
+
+    #[test]
+    fn compress_builder_defaults_and_overrides() {
+        let spec = CompressJob::new("C:/docs", "C:/docs.7z").into_spec();
+        match spec {
+            JobSpec::Compress {
+                inputs,
+                target,
+                format,
+                encrypt_headers,
+                ..
+            } => {
+                assert_eq!(inputs, vec![PathBuf::from("C:/docs")]);
+                assert_eq!(target, PathBuf::from("C:/docs.7z"));
+                assert_eq!(format, FormatSpec::SevenZip);
+                assert!(!encrypt_headers);
+            }
+            other => panic!("wrong spec: {other:?}"),
+        }
+
+        let zip = CompressJob::new("C:/docs", "C:/docs.zip")
+            .format(FormatSpec::Zip)
+            .encrypt_headers(true)
+            .into_spec();
+        match zip {
+            JobSpec::Compress {
+                format, encrypt_headers, ..
+            } => {
+                assert_eq!(format, FormatSpec::Zip);
+                assert!(encrypt_headers);
+            }
+            other => panic!("wrong spec: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compress_items_builder_requires_items() {
+        let missing = CompressItemsJob::new("C:/out.7z").into_spec();
+        assert_eq!(missing, Err(MissingField("items")));
+
+        let spec = CompressItemsJob::new("C:/out.zip")
+            .items(vec![crate::job::AddItem {
+                fs_path: PathBuf::from("C:/w/a.txt"),
+                archive_path: "a.txt".into(),
+            }])
+            .format(FormatSpec::Zip)
+            .into_spec()
+            .expect("spec builds");
+        match spec {
+            JobSpec::CompressItems { items, format, .. } => {
+                assert_eq!(items.len(), 1);
+                assert_eq!(format, FormatSpec::Zip);
+            }
+            other => panic!("wrong spec: {other:?}"),
+        }
     }
 
     #[test]

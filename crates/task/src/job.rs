@@ -199,3 +199,23 @@ pub enum JobSpec {
         algorithm: checksum::ChecksumAlgorithm,
     },
 }
+
+impl JobSpec {
+    /// Normalizes the metadata hint from the actual password presence.
+    /// Called by [`Jobs::submit`](crate::Jobs::submit), so builders never
+    /// have to carry this field truthfully.
+    pub fn set_password_hint(&mut self, hint: bool) {
+        match self {
+            JobSpec::Extract { password_hint, .. }
+            | JobSpec::Compress { password_hint, .. }
+            | JobSpec::CompressItems { password_hint, .. }
+            | JobSpec::Test { password_hint, .. }
+            | JobSpec::Add { password_hint, .. }
+            | JobSpec::Delete { password_hint, .. }
+            | JobSpec::Rename { password_hint, .. }
+            | JobSpec::NewFolder { password_hint, .. } => *password_hint = hint,
+            // Checksum reads a plain file — no password concept.
+            JobSpec::Checksum { .. } => {}
+        }
+    }
+}
