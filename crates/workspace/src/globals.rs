@@ -65,6 +65,7 @@ pub(crate) fn install(cx: &mut App, _root: &crate::bootstrap::Root) -> Option<Ar
         zlog::error!("7-Zip engine failed to load; archives cannot be opened");
     }
     cx.set_global(EngineGlobal(engine.clone()));
+    cx.set_global(SessionGlobal(SessionStore::new()));
     cx.set_global(WorkspaceRegistry::default());
     cx.set_global(DockAreaGlobal::default());
     cx.set_global(HostGlobal::default());

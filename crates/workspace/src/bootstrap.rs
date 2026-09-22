@@ -35,3 +35,25 @@ pub fn run(cx: &mut App) -> Root {
 
     root
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: the composition root must install every global the app
+    /// reads later. A missing entry used to surface as a panic the first
+    /// time the user opened an archive — far from the actual mistake.
+    #[gpui::test]
+    fn run_installs_every_global(cx: &mut App) {
+        run(cx);
+
+        assert!(cx.has_global::<crate::globals::EngineGlobal>());
+        assert!(cx.has_global::<crate::globals::SessionGlobal>());
+        assert!(cx.has_global::<crate::globals::JobsGlobal>());
+        assert!(cx.has_global::<crate::globals::WorkspaceRegistry>());
+        assert!(cx.has_global::<crate::globals::DockAreaGlobal>());
+        assert!(cx.has_global::<crate::globals::HostGlobal>());
+        assert!(cx.has_global::<crate::globals::HostWindowGlobal>());
+        assert!(cx.has_global::<crate::globals::ActiveArchiveGlobal>());
+    }
+}
