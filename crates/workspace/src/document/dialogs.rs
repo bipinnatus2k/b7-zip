@@ -11,7 +11,7 @@
 use super::ArchiveWorkspace;
 use crate::components::{labeled_field, open_form, prompt_answer, FormDialog};
 use gpui::{
-    AnyWindowHandle, App, AppContext, Context, Div, Entity, ParentElement, PromptLevel, Styled,
+    SharedString,     AnyWindowHandle, App, AppContext, Context, Div, Entity, ParentElement, PromptLevel, Styled,
     Window, div, px,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -179,6 +179,79 @@ impl FormDialog for ExtractDialogState {
         weak.update(cx, |this, cx| this.run_job(spec, effective_password, cx))
             .is_ok()
     }
+}
+
+/// The password prompt: a masked single-field dialog popped whenever an
+/// operation is blocked on a password. The submit callback receives the
+/// entered password and owns the retry semantics — a wrong password is
+/// handled by simply opening the prompt again (7-Zip behavior).
+pub(crate) struct PasswordDialog {
+    prompt: SharedString,
+    password: Entity<InputState>,
+    on_submit: std::rc::Rc<dyn Fn(&str, &mut Window, &mut App)>,
+}
+
+impl PasswordDialog {
+    pub(crate) fn new(
+        prompt: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_submit: impl Fn(&str, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            prompt: prompt.into(),
+            password: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Password")
+                    .masked(true)
+            }),
+            on_submit: std::rc::Rc::new(on_submit),
+        }
+    }
+}
+
+impl FormDialog for PasswordDialog {
+    const TITLE: &'static str = "Password";
+    const WIDTH: f32 = 380.0;
+
+    fn fields(state: &Entity<Self>, cx: &App) -> Div {
+        let this = state.read(cx);
+        div().flex().flex_col().child(
+            div()
+                .text_sm()
+                .child(this.prompt.clone())
+                .child(
+                    div()
+                        .mt_2()
+                        .w(px(240.0))
+                        .child(Input::new(&this.password)),
+                ),
+        )
+    }
+
+    fn commit(state: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {
+        let (password, on_submit) = {
+            let this = state.read(cx);
+            let password = this.password.read(cx).value().trim().to_string();
+            if password.is_empty() {
+                return false; // keep the dialog open
+            }
+            (password, this.on_submit.clone())
+        };
+        on_submit(&password, window, cx);
+        true
+    }
+}
+
+/// Pops the password prompt. `on_submit` receives the entered password.
+pub(crate) fn open_password_prompt(
+    window: &mut Window,
+    cx: &mut App,
+    prompt: impl Into<SharedString>,
+    on_submit: impl Fn(&str, &mut Window, &mut App) + 'static,
+) {
+    let state = cx.new(|cx| PasswordDialog::new(prompt, window, cx, on_submit));
+    open_form(window, cx, state);
 }
 
 /// Live inputs of the new-folder dialog: the directory the folder goes

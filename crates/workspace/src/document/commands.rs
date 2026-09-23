@@ -540,8 +540,25 @@ impl ArchiveWorkspace {
                 .as_ref()
                 .is_some_and(|engine| engine.is_encrypted(&archive_path).unwrap_or(false));
             if encrypted {
-                self.status = Some("Password required — enter it to extract".into());
-                self.prompt_for_password(window, cx);
+                self.status = Some("Content is encrypted — enter it to extract".into());
+                let weak = cx.weak_entity();
+                crate::document::dialogs::open_password_prompt(
+                    window,
+                    cx,
+                    "Enter the archive password",
+                    move |password, window, cx| {
+                        weak.update(cx, |this, cx| {
+                            if let Some(session) = this.session.clone() {
+                                crate::session_lock::lock(&session).set_password(Some(
+                                    password::Password::new(password),
+                                ));
+                            }
+                            this.needs_password = false;
+                            // The stored password unblocks the extraction.
+                            this.extract_selected(window, cx);
+                        });
+                    },
+                );
                 return;
             }
         }

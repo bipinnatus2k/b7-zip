@@ -92,6 +92,7 @@ impl ArchiveWorkspace {
                     // task can ever run, so no completion is missed.
                     panel.set_on_finished({
                         let weak = weak.clone();
+                        let spec = spec.clone();
                         move |app, success, message, error| {
                             let _ = weak.update(app, |this, cx| {
                                 // The engine now classifies a header-encrypted
@@ -112,9 +113,39 @@ impl ArchiveWorkspace {
                                     };
                                 if password_issue {
                                     this.needs_password = true;
-                                    this.status = Some(
-                                        "Wrong password — use the toolbar button to retry".into(),
-                                    );
+                                    this.status =
+                                        Some("Wrong password — enter it to retry".into());
+                                    // 7-Zip-style re-prompt: submitting
+                                    // re-runs the same job with the password.
+                                    if let Some(window_handle) = this.window {
+                                        let weak = weak.clone();
+                                        let spec = spec.clone();
+                                        // The dialog submit must re-enter the
+                                        // document: run it deferred so the
+                                        // unique `app` borrow above ends first.
+                                        cx.spawn(async move |_, cx| {
+                                            let _ = window_handle.update(cx, |_, window, cx| {
+                                                crate::document::dialogs::open_password_prompt(
+                                                    window,
+                                                    cx,
+                                                    "Wrong password — enter it to retry",
+                                                    move |password, _window, cx| {
+                                                        let password = Some(
+                                                            password::Password::new(password),
+                                                        );
+                                                        weak.update(cx, |this, cx| {
+                                                            this.run_job(
+                                                                spec.clone(),
+                                                                password,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    },
+                                                );
+                                            });
+                                        })
+                                        .detach();
+                                    }
                                 } else {
                                     this.status =
                                         Some(job_result_message(success, message, error));

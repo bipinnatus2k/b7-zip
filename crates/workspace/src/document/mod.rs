@@ -21,7 +21,6 @@ use gpui::{
 };
 use gpui_kit::base::dock::PanelEvent;
 use gpui_kit::component::dock::{BasePanel, Panel};
-use gpui_kit::component::input::InputState;
 use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt};
 use session::{ArchiveSession, ChangeEntry, next_archive_id};
 use std::path::PathBuf;
@@ -92,10 +91,6 @@ pub struct ArchiveWorkspace {
     /// A content-encrypted archive opened without a password: extraction
     /// needs one before it can proceed.
     needs_password: bool,
-    /// Inline password input (rendered under the toolbar while
-    /// `needs_password`). Panel-internal UI instead of a dialog: dialogs
-    /// brought focus and close handling problems this panel cannot have.
-    password_entry: Option<Entity<InputState>>,
     /// What to (re)open when the user supplies a password.
     pending_open: Option<PendingOpen>,
     /// Whether the staging strip is pinned open even when the tree is clean.
@@ -219,7 +214,6 @@ impl ArchiveWorkspace {
             has_archive: false,
             keep_symlinks: true,
             needs_password: false,
-            password_entry: None,
             pending_open: None,
             changes_open: false,
             changes_scroll: UniformListScrollHandle::new(),
@@ -397,13 +391,22 @@ impl ArchiveWorkspace {
             let _ = weak.update(cx, |this, cx| {
                 this.pending_open = Some(open);
                 this.phase = DocumentPhase::PasswordPending;
-                this.needs_password = true;
                 this.status = Some("Enter the archive password".into());
-                // The inline password entry opens right away — the toolbar
-                // it used to depend on does not render until a session is
-                // bound, which cannot happen before the password.
-                this.prompt_for_password(window, cx);
+                cx.notify();
             });
+            // Pop the password dialog right away — the standard prompt when
+            // an open is blocked on a password. A wrong password re-opens it
+            // from the open failure path below.
+            crate::document::dialogs::open_password_prompt(
+                window,
+                cx,
+                "Enter the archive password",
+                move |password, _window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.apply_supplied_password(password.to_string(), cx)
+                    });
+                },
+            );
             return entity;
         }
 
@@ -452,8 +455,10 @@ impl ArchiveWorkspace {
                                 this.status = Some(format!("Open failed: {err}").into());
                             }
                         }
-                        // Content-encrypted without a stored password: warn
-                        // before the first extraction fails.
+                        // Content-encrypted without a stored password: the
+                        // listing works but every extraction is blocked, so
+                        // prompt now — submitting re-opens the archive with
+                        // the password (validating it).
                         if content_encrypted && !had_password {
                             this.needs_password = true;
                             this.pending_open = Some(PendingOpen {
@@ -461,9 +466,26 @@ impl ArchiveWorkspace {
                                 password: None,
                             });
                             this.status = Some(
-                                "Content is encrypted — enter a password before extracting"
-                                    .into(),
+                                "Content is encrypted — enter the archive password".into(),
                             );
+                            if let Some(window_handle) = this.window {
+                                let weak = weak.clone();
+                                let _ = window_handle.update(cx, |_, window, cx| {
+                                    crate::document::dialogs::open_password_prompt(
+                                        window,
+                                        cx,
+                                        "Enter the archive password",
+                                        move |password, _window, cx| {
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.apply_supplied_password(
+                                                    password.to_string(),
+                                                    cx,
+                                                )
+                                            });
+                                        },
+                                    );
+                                });
+                            }
                         }
                     });
                 }
@@ -479,17 +501,32 @@ impl ArchiveWorkspace {
                         // the door.
                         let awaiting_password =
                             this.pending_open.is_some() && this.session.is_none();
-                        // A wrong password keeps the retry path open (the
-                        // toolbar button re-opens the password entry), so the
-                        // tab must stay closable: that is the Failed phase.
-                        this.phase = DocumentPhase::Failed;
                         if wrong_password || awaiting_password {
+                            this.phase = DocumentPhase::PasswordPending;
                             this.needs_password = true;
-                            this.status = Some(
-                                "Wrong password or unreadable archive — use the toolbar button to retry"
-                                    .into(),
-                            );
+                            this.status = Some("Wrong password — enter it again".into());
+                            // 7-Zip-style re-prompt: the dialog comes back
+                            // until a password works.
+                            if let Some(window_handle) = this.window {
+                                let weak = weak.clone();
+                                let _ = window_handle.update(cx, |_, window, cx| {
+                                    crate::document::dialogs::open_password_prompt(
+                                        window,
+                                        cx,
+                                        "Wrong password — enter it again",
+                                        move |password, _window, cx| {
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.apply_supplied_password(
+                                                    password.to_string(),
+                                                    cx,
+                                                )
+                                            });
+                                        },
+                                    );
+                                });
+                            }
                         } else {
+                            this.phase = DocumentPhase::Failed;
                             this.status = Some(format!("Open failed: {err}").into());
                         }
                         cx.notify();
@@ -498,21 +535,6 @@ impl ArchiveWorkspace {
             }
         })
         .detach();
-    }
-
-    /// Opens the inline password entry under the toolbar. Must be called
-    /// from an event handler that carries the live window (button click);
-    /// the startup path only flags `needs_password` instead.
-    fn prompt_for_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.needs_password = true;
-        if self.password_entry.is_none() {
-            self.password_entry = Some(cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Password")
-                    .masked(true)
-            }));
-        }
-        cx.notify();
     }
 
     /// Takes the pending open (or password-retry) and re-runs it with the
@@ -554,7 +576,18 @@ impl ArchiveWorkspace {
     /// Toolbar entry point: asks for a password and retries the pending open
     /// (or stores it for an already-open encrypted archive).
     pub(crate) fn enter_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt_for_password(window, cx);
+        let weak = cx.weak_entity();
+        crate::document::dialogs::open_password_prompt(
+            window,
+            cx,
+            "Enter the archive password",
+            move |password, _window, cx| {
+                weak.update(cx, |this, cx| {
+                    this.apply_supplied_password(password.to_string(), cx)
+                })
+                .ok();
+            },
+        );
     }
 
     fn build_explorer(

@@ -12,7 +12,6 @@ use gpui::{
 };
 use gpui_kit::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Selectable as _, Sizable as _};
 use session::ChangeEntry;
@@ -333,60 +332,8 @@ impl ArchiveWorkspace {
 impl Render for ArchiveWorkspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+        let muted = theme.muted_foreground;
         let changes = self.snapshot_changes();
-
-        // Inline password entry: rendered inside this panel (never a dialog),
-        // so focus, typing, and dismissal all behave like any other control.
-        let password_row = self.password_entry.clone().map(|entry| {
-            let theme = cx.theme();
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1p5()
-                .flex_shrink_0()
-                .border_b_1()
-                .border_color(border)
-                .bg(hsla(
-                    theme.warning.h,
-                    theme.warning.s,
-                    theme.warning.l,
-                    0.08,
-                ))
-                .child(div().text_xs().text_color(theme.warning).child("Password:"))
-                .child(div().w(px(240.0)).child(Input::new(&entry)))
-                .child(
-                    Button::new("password-ok")
-                        .label("OK")
-                        .primary()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let Some(entry) = this.password_entry.clone() else {
-                                return;
-                            };
-                            let password = entry.read(cx).value().trim().to_string();
-                            if password.is_empty() {
-                                return;
-                            }
-                            this.password_entry = None;
-                            this.apply_supplied_password(password, cx);
-                        })),
-                )
-                .child(
-                    Button::new("password-dismiss")
-                        .label("Dismiss")
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.password_entry = None;
-                            this.status = Some("Password entry dismissed".into());
-                            cx.notify();
-                        })),
-                )
-        });
 
         // Standard tabbed-app behavior: the opening tab shows its own
         // loading view while the rest of the manager — menu, home tab,
@@ -522,7 +469,6 @@ impl Render for ArchiveWorkspace {
             .size_full()
             .flex()
             .flex_col()
-            .children(password_row)
             .child(content)
     }
 }
