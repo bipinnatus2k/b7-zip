@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod init;
+pub(crate) mod opener;
+mod windows_only_instance;
 
 // Ensure the binary name stays in sync with APP_NAME so that the paths used
 // at runtime (data dir, config dir, etc.) match what the binary is called.
@@ -17,27 +19,24 @@ use crate::init::dirs::init_paths;
 use crate::init::environment::{check_for_conpty_dll, stdout_is_a_pty};
 use crate::init::resource::load_embedded_fonts;
 use crate::init::ui::dump_all_gpui_actions;
+use crate::init::workspace::restore_or_create_workspace;
+use crate::opener::{OpenBehavior, OpenListener, RawOpenRequest};
 use app_constants::APP_NAME;
-use assets::Assets;
-use bit7z_rs::ArchiveEngine;
 use clap::Parser;
 use collections::HashMap;
 use crashes::InitCrashHandler;
-use gpui::{
-    App, AppContext, Application, AsyncApp, Bounds, PromptButton, QuitMode, SharedString, TaskExt,
-    TitlebarOptions, WindowBounds, WindowOptions, block_on, px, size,
-};
-use gpui_kit::component::{Root, TitleBar};
+use futures::StreamExt;
+use gpui::{block_on, px, size, App, AppContext, Application, AsyncApp, Bounds, PromptButton, QuitMode, SharedString, TaskExt, TitlebarOptions, WindowBounds, WindowKind, WindowOptions, UpdateGlobal};
+use gpui_kit::component::TitleBar;
 use gpui_platform;
-use release_channel::{AppCommitSha, AppVersion};
+use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
 use smol::future::poll_once;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use std::{io, process};
 use util::ResultExt;
-use workspace::multi_workspace::MultiWorkspace;
+use workspace::{self, AppState};
 
 // #[cfg(feature = "mimalloc")]
 #[global_allocator]
@@ -256,9 +255,39 @@ fn main() {
     #[cfg(windows)]
     check_for_conpty_dll();
 
-    let app = build_application().with_assets(gpui_kit::assets::Assets);
+    let app = build_application()
+        .with_assets(gpui_kit::assets::Assets);
 
     let background_executor = app.background_executor();
+
+
+    let (open_listener, mut open_rx) = OpenListener::new();
+
+
+    let failed_single_instance_check = if *release_channel::RELEASE_CHANNEL == ReleaseChannel::Dev
+    {
+        false
+    } else {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        {
+            crate::zed::listen_for_cli_connections(open_listener.clone()).is_err()
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            !windows_only_instance::handle_single_instance(open_listener.clone(), &args)
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            use zed::mac_only_instance::*;
+            ensure_only_instance() != IsOnlyInstance::Yes
+        }
+    };
+    if failed_single_instance_check {
+        println!("zed is already running");
+        return;
+    }
 
     // let should_install_crash_handler =
     //     client::telemetry::should_install_crash_handler(*release_channel::RELEASE_CHANNEL);
@@ -312,19 +341,41 @@ fn main() {
         None
     };
 
+    app.on_open_urls({
+        let open_listener = open_listener.clone();
+        move |urls| {
+            open_listener.open(RawOpenRequest {
+                urls,
+                ..Default::default()
+            })
+        }
+    });
+    app.on_reopen(move |cx| {
+        if let Some(app_state) = AppState::try_global(cx) {
+            cx.spawn({
+                async move |cx| {
+                    if let Err(e) = restore_or_create_workspace(app_state, cx).await {
+                        fail_to_open_window_async(e, cx)
+                    }
+                }
+            })
+                .detach();
+        }
+    });
+
+
     app.run(move |cx| {
         gpui_kit::init(cx);
 
-        MultiWorkspace::init(cx);
-        cx.set_global(workspace::PendingOpen(args.paths.clone()));
+
+        OpenListener::set_global(cx, open_listener.clone());
+
 
         #[cfg(target_os = "windows")]
         tray::init(
             cx,
-            Arc::new(|cx: &mut gpui::App| {
-                if let Some(window) = workspace::globals::host_window(cx) {
-                    let _ = window.update(cx, |_, window, _| window.activate_window());
-                }
+            Arc::new(|cx: &mut App| {
+                workspace::activate_any_workspace_window(cx);
             }),
         );
 
@@ -376,28 +427,86 @@ fn main() {
 
         gpui_router::init(cx);
 
-        let bounds = Bounds::centered(None, size(px(640.0), px(480.0)), cx);
-        // The built-in TitleBar owns the whole chrome: the system caption is
-        // hidden (`appears_transparent`) and the bar itself handles dragging
-        // (`app_owns_titlebar_drag`), per TitleBar's compatibility options.
-        let window_options = {
-            let mut options = TitleBar::window_options();
-            options.window_bounds = Some(WindowBounds::Windowed(bounds));
-            options.titlebar = Some(TitlebarOptions {
-                title: Some(SharedString::new_static("Bit7zFM")),
-                ..TitleBar::title_bar_options()
-            });
-            options
-        };
-        cx.open_window(
-            window_options,
-            move |window, cx| {
-                let view = cx.new(|cx| MultiWorkspace::new(window, cx));
-                cx.new(|cx| Root::new(view, window, cx))
+        // The workspace layer's shared state must exist before any window:
+        // every container registers itself with the store on creation.
+        AppState::set_global(
+            AppState {
+                workspace_store: cx.new(workspace::WorkspaceStore::new),
+                build_window_options: build_window_options,
             },
-        )
-        .expect("failed to open window");
+            cx,
+        );
+        workspace::install(cx);
+
+        // Startup: restore a window (Zed's main.rs:1424 shape; persistence
+        // is deferred, so this opens a fresh Home), then open any archive
+        // paths from the command line on top of it.
+        let app_state = AppState::global(cx);
+        let cli_paths = args.paths.clone();
+        cx.spawn(async move |cx| {
+            if let Err(e) = restore_or_create_workspace(app_state.clone(), cx).await {
+                fail_to_open_window_async(e, cx);
+            }
+            if !cli_paths.is_empty() {
+                cx.update(|cx| {
+                    workspace::open_paths(&cli_paths, app_state, Default::default(), cx)
+                        .detach_and_log_err(cx);
+                });
+            }
+        })
+        .detach();
+
+        // Everything that arrives while running — the single-instance pipe,
+        // `on_open_urls` — lands on the same open flow through the listener.
+        cx.spawn(async move |cx| {
+            while let Some(request) = open_rx.next().await {
+                cx.update(|cx| pump_open_request(request, cx));
+            }
+        })
+        .detach();
     });
+}
+
+/// Builds the platform window options for every window the workspace layer
+/// opens. The built-in TitleBar owns the whole chrome: the system caption is
+/// hidden (`appears_transparent`) and the bar itself handles dragging
+/// (`app_owns_titlebar_drag`), per TitleBar's compatibility options.
+fn build_window_options(_cx: &mut App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(800.0), px(600.0)), _cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::new_static("Bit7zFM")),
+            ..TitleBar::title_bar_options()
+        }),
+        focus: false,
+        kind: WindowKind::Normal,
+        ..WindowOptions::default()
+    }
+}
+
+/// Routes one open request onto the open flow. The archive-document layer
+/// will take over the non-open behaviors (decompress/compress/test/
+/// properties verbs from the shell menus).
+fn pump_open_request(request: RawOpenRequest, cx: &mut App) {
+    let paths: Vec<PathBuf> = request.urls.iter().map(PathBuf::from).collect();
+    match request.open_behavior.unwrap_or(OpenBehavior::Open) {
+        OpenBehavior::Open => {
+            if paths.is_empty() {
+                return;
+            }
+            workspace::open_paths(
+                &paths,
+                AppState::global(cx),
+                workspace::OpenOptions::default(),
+                cx,
+            )
+            .detach_and_log_err(cx);
+        }
+        behavior => {
+            log::info!("open behavior {behavior:?} is not handled yet (paths: {paths:?})");
+        }
+    }
 }
 
 /// Command-line arguments. Only positional file paths are accepted.

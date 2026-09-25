@@ -1,6 +1,4 @@
 use std::io;
-use anyhow::Context;
-use util::ResultExt;
 use util::schemars::AllowTrailingCommas;
 
 /// Creates a JSON schema generator, suitable for generating json schemas
