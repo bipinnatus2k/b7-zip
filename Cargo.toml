@@ -10,15 +10,16 @@ members = [
     "crates/assets",
     "crates/bit7z",
     "crates/checksum",
+    "crates/command",
     "crates/compare",
     "crates/crashes",
+    "crates/dialogs/checksum_ui",
+    "crates/dialogs/new_archive_ui",
     "crates/etw_tracing",
     "crates/etw_tracing_ui",
     "crates/explorer",
     "crates/explorer-menu",
     "crates/explorer-menu-host",
-    #    "crates/explorer_model",
-    #    "crates/explorer_view",
     "crates/ffi",
     "crates/format_detector",
     "crates/fs",
@@ -32,14 +33,18 @@ members = [
     "crates/release_channel",
     "crates/session",
     "crates/settings",
+    "crates/settings_content",
     "crates/signals",
+    "crates/streaming_diff",
     "crates/system_specs",
     "crates/task",
+    "crates/telemetry",
+    "crates/telemetry_events",
     "crates/temp",
-    #    "crates/thirdparties/guise/crates/guise",
     "crates/thirdparties/gpui-router/crates/router",
     "crates/thirdparties/gpui-router/crates/router-macros",
     "crates/thirdparties/gpui-tray",
+    "crates/thirdparties/gpui-workspace",
     "crates/tray",
     "crates/ui",
     "crates/vfs",
@@ -68,77 +73,143 @@ categories = []
 repository = ""
 
 [workspace.dependencies]
-anyhow = "1"
 app_action = { path = "crates/app_action" }
 app_constants = { path = "crates/app_constants" }
 archive_vfs = { path = "crates/archive_vfs" }
 assets = { path = "crates/assets" }
-async-fs = "2.2"
-async-process = "2.5.0"
-async-trait = "0.1"
-async_zip = { version = "0.0.18", features = ["deflate", "deflate64"] }
 bit7z-explorer = { path = "crates/explorer" }
-explorer-menu = { path = "crates/explorer-menu" }
 bit7z-ffi = { path = "crates/ffi" }
 bit7z-rs = { path = "crates/bit7z" }
 checksum = { path = "crates/checksum" }
-chrono = { version = "0.4", features = ["serde"] }
-clap = { version = "4", features = ["derive"] }
-collections = { package = "gpui-pre-collections", version = "0.3.4" }
+clock = { path = "crates/clock" }
 compare = { path = "crates/compare" }
-const_format = "0.2"
-crash-handler = "0.7"
 crashes = { path = "crates/crashes" }
-dirs = "6.0"
-dunce = "1.0"
 etw_tracing = { path = "crates/etw_tracing" }
 etw_tracing_ui = { path = "crates/etw_tracing_ui" }
 explorer = { package = "bit7z-explorer", path = "crates/explorer" }
+explorer-menu = { path = "crates/explorer-menu" }
 fs = { path = "crates/fs" }
 fs_watcher = { path = "crates/fs_watcher" }
-futures = "0.3"
-futures-lite = "1.13"
-globset = "0.4"
-gpui = { package = "gpui-pre", version = "0.3.4", default-features = false }
-gpui-kit = { version = "0.6", features = ["assets", "component"] }
 gpui-router = { path = "crates/thirdparties/gpui-router/crates/router" }
 gpui-router-macros = { path = "crates/thirdparties/gpui-router/crates/router-macros" }
 gpui-tray = { path = "crates/thirdparties/gpui-tray" }
-gpui_macros = { package = "gpui-pre-macros", version = "0.3.4" }
-gpui_platform = { package = "gpui-pre-platform", version = "0.3.4" }
-gpui_util = { package = "gpui-pre-util", version = "0.3.4" }
+gpui-workspace = { path = "crates/thirdparties/gpui-workspace" }
+http_client = { path = "crates/http_client" }
+http_client_tls = { path = "crates/http_client_tls" }
+multi-workspace-core = { path = "crates/multi-workspace-core" }
+net = { path = "crates/net" }
+password = { path = "crates/password" }
+path = { path = "crates/thirdparties/zed/path" }
+paths = { path = "crates/paths" }
+perf = { path = "crates/thirdparties/zed/tooling/perf" }
+platform_title_bar = { path = "crates/platform_title_bar" }
+reactive-signals = { path = "crates/signals" }
+release_channel = { path = "crates/release_channel" }
+rope = { path = "crates/rope" }
+session = { path = "crates/session" }
+settings = { path = "crates/settings" }
+settings_content = { path = "crates/settings_content" }
+system_specs = { path = "crates/system_specs" }
+task = { path = "crates/task" }
+telemetry = { path = "crates/telemetry" }
+telemetry_events = { path = "crates/telemetry_events" }
+temp = { path = "crates/temp" }
+tray = { path = "crates/tray" }
+#guise-ui = { path = "crates/thirdparties/guise/crates/guise", default-features = false }
+ui = { path = "crates/ui" }
+util = { path = "crates/thirdparties/zed/util" }
+util_macros = { path = "crates/thirdparties/zed/util_macros" }
+vfs = { path = "crates/vfs" }
+workspace = { path = "crates/workspace" }
+
+anyhow = "1"
+
+async-channel = "2.5.0"
+#async-channel = "2.5.0"
+async-compat = "0.2.6"
+async-compression = { version = "0.4", features = ["bzip2", "gzip", "futures-io"] }
+async-dispatcher = "0.1"
+async-fs = "2.2"
+async-io = "2.6.0"
+async-lock = "3.4.2"
+async-pipe = { git = "https://github.com/zed-industries/async-pipe-rs", rev = "82d00a04211cf4e1236029aa03e6b6ce2a74c553" }
+async-process = "2.5.0"
+# `unstable` is required to compile async-tar's Windows symlink support.
+async-recursion = "1.1.1"
+async-std = { version = "1.13", features = ["unstable"] }
+async-tar = { git = "https://github.com/zed-industries/async-tar", rev = "bd3ad6f89df9a9da7a8535958756d6bf465936a0" }
+async-task = "4.7"
+async-trait = "0.1"
+async-tungstenite = "0.33"
+async_zip = { version = "0.0.18", features = ["deflate", "deflate64"] }
+bytes = "1.12"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+collections = { package = "gpui-pre-collections", version = "0.3.6" }
+const_format = "0.2"
+crash-handler = "0.7"
+criterion = { version = "0.5", features = ["html_reports"] }
+ctor = "1"
+derive_more = { version = "2.1.1", features = [
+    "add",
+    "add_assign",
+    "deref",
+    "deref_mut",
+    "display",
+    "from",
+    "from_str",
+    "mul",
+    "mul_assign",
+    "not",
+] }
+dirs = "6.0"
+dunce = "1.0"
+futures = "0.3"
+futures-lite = "1.13"
+globset = "0.4"
+gpui = { package = "gpui-pre", version = "0.3.6", default-features = false }
+gpui-kit = { version = "0.6", features = ["assets", "component"] }
+gpui_macros = { package = "gpui-pre-macros", version = "0.3.6" }
+gpui_platform = { package = "gpui-pre-platform", version = "0.3.6" }
+gpui_util = { package = "gpui-pre-util", version = "0.3.6" }
 hashbrown = "0"
+heapless = "0.9.3"
+http = "1.5"
+http-body = "1.1"
+httparse = "1.10"
 human_bytes = "0.4.3"
 ignore = "0.4.33"
 image = "0.25"
+imara-diff = "0.1.8"
+indoc = "2"
 itertools = "0.14.0"
 jiff = { version = "0.2", features = ["serde"] }
 libc = "0.2"
 log = "0.4.34"
 mach2 = "0.5"
-imara-diff = "0.1.8"
 minidumper = "0.9"
-multi-workspace-core = { path = "crates/multi-workspace-core" }
-net = { path = "crates/net" }
 nix = "0.29"
+ordered-float = "5"
 parking_lot = "0.12.5"
-password = { path = "crates/password" }
-path = { path = "crates/thirdparties/zed/path" }
-paths = { path = "crates/paths" }
 pciid-parser = "0.8.1"
 percent-encoding = "2.3.2"
-perf = { path = "crates/thirdparties/zed/tooling/perf" }
-platform_title_bar = { path = "crates/platform_title_bar" }
+postage = { version = "0.5", features = ["futures-traits"] }
 pretty_assertions = { version = "1.4.1", features = ["unstable"] }
 proc-macro2 = "1.0"
+proptest = { git = "https://github.com/proptest-rs/proptest", rev = "3dca198a8fef1b32e3a66f1e1897c955b4dc5b5b", features = ["attr-macro"] }
+proptest-derive = "0.8.0"
 quote = "1"
 rand = "0.9"
-reactive-signals = { path = "crates/signals" }
+#async-trait = "0.1"
+#async-tungstenite = "0.33"
+#async_zip = { version = "0.0.18", features = ["deflate", "deflate64"] }
+rayon = "1.12"
 regex = "1.13"
-release_channel = { path = "crates/release_channel" }
 rfd = { version = "0.15", default-features = false }
 rust-embed = { version = "8.12", features = ["include-exclude"] }
 rustix = { version = "1.1", features = ["fs"] }
+rustls = { version = "0.23.45" }
+rustls-platform-verifier = "0.7"
 schemars = { version = "1.2", features = ["indexmap2"] }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -147,23 +218,20 @@ serde_json_lenient = { version = "0.2", features = [
     "preserve_order",
     "raw_value",
 ] }
-session = { path = "crates/session" }
-settings = { path = "crates/settings" }
+serde_urlencoded = "0.7"
+sha2 = "0.10"
+shellexpand = "3.1"
 shlex = "1.3.0"
 smallvec = "1"
 smol = "2.0.2"
+strum = { version = "0.28", features = ["derive"] }
+sum_tree = { package = "gpui-pre-sum-tree", version = "0.3.6" }
 syn = "2"
 sysinfo = "0.39.6"
-system_specs = { path = "crates/system_specs" }
 take-until = "0.2.0"
-task = { path = "crates/task" }
-temp = { path = "crates/temp" }
-tray = { path = "crates/tray" }
 tempfile = "3"
-thiserror = "2.0.20"
+thiserror = "2.0.21"
 tracing = "0.1"
-#guise-ui = { path = "crates/thirdparties/guise/crates/guise", default-features = false }
-ui = { path = "crates/ui" }
 unicase = "2.9"
 unicode-bidi = { version = "0.3.18", default-features = false, features = [
     "hardcoded-data",
@@ -173,17 +241,15 @@ unicode-segmentation = "1.13"
 unicode-width = "0.2"
 unindent = "0.2.4"
 url = "2.5"
-util = { path = "crates/thirdparties/zed/util" }
-util_macros = { path = "crates/thirdparties/zed/util_macros" }
-vfs = { path = "crates/vfs" }
+uuid = { version = "1.26.1", features = ["v4", "v5", "v7", "serde"] }
 walkdir = "2.5"
+webpki-roots = "1.0.9"
 which = "6.0.3"
-workspace = { path = "crates/workspace" }
-zlog = { package = "gpui-pre-zlog", version = "0.3.4" }
-zstd = "0.11"
-ztracing = { package = "gpui-pre-ztracing", version = "0.3.4" }
-ztracing_macro = { package = "gpui-pre-ztracing-macro", version = "0.3.4" }
 windows-core = "0.61"
+zlog = { package = "gpui-pre-zlog", version = "0.3.6" }
+zstd = "0.11"
+ztracing = { package = "gpui-pre-ztracing", version = "0.3.6" }
+ztracing_macro = { package = "gpui-pre-ztracing-macro", version = "0.3.6" }
 
 [workspace.dependencies.windows]
 version = "0.61"
