@@ -6,6 +6,8 @@
 //! which saves to disk synchronously (the file is small) and notifies
 //! observers through `cx.notify` on the store entity when one is attached.
 
+pub mod settings_file;
+
 use gpui::{App, Global};
 use paths::config_dir;
 use serde::{Deserialize, Serialize};
@@ -37,10 +39,26 @@ pub struct Settings {
     /// opaque JSON: the shapes belong to the application layer, this map
     /// only persists them. Missing keys mean "never used".
     pub last_used: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Where new workspaces open (tabs in one window vs. one window each).
+    pub windowing_mode: WindowingMode,
 }
 
 /// How many entries `recent_archives` keeps.
 pub const MAX_RECENT_ARCHIVES: usize = 10;
+
+/// How open requests place new workspaces: tabs inside the one main window
+/// (the default), or one window per workspace. The open flow in
+/// `workspace::open` reads this to pick a default placement; explicit
+/// overrides (e.g. "open in new window") win over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowingMode {
+    /// One window hosts any number of workspace tabs.
+    #[default]
+    SingleWindow,
+    /// Every workspace opens in its own window.
+    MultiWindow,
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -51,6 +69,7 @@ impl Default for Settings {
             confirm_close_with_changes: true,
             recent_archives: Vec::new(),
             last_used: std::collections::BTreeMap::new(),
+            windowing_mode: WindowingMode::default(),
         }
     }
 }
@@ -104,6 +123,12 @@ impl Global for GlobalSettingsStore {}
 pub fn init(cx: &mut App) {
     let file = settings_file();
     let settings = load(&file);
+    init_with(settings, file, cx);
+}
+
+/// Installs an explicit settings store — the embedding/test flavor of
+/// [`init`], which instead loads the file from disk.
+pub fn init_with(settings: Settings, file: PathBuf, cx: &mut App) {
     cx.set_global(GlobalSettingsStore(SettingsStore { settings, file }));
 }
 
