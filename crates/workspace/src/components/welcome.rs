@@ -3,7 +3,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
-use gpui_kit::component::link::Link;
 use workspace_core::item::{Item, ItemEvent, SaveOptions, SerializableItem};
 use workspace_core::{ModelHandle, WorkspaceId, WorkspacePath};
 use workspace_core::layout::ItemId;
@@ -27,7 +26,7 @@ impl Focusable for WelcomeScreen {
     }
 }
 
-enum WelcomeScreenEvent {
+pub(crate) enum WelcomeScreenEvent {
 
 }
 
@@ -39,25 +38,25 @@ impl Item for WelcomeScreen {
     type Event = WelcomeScreenEvent;
 
     fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
-        self.text.clone()
+        SharedString::new_static("New Tab")
     }
 
-    fn to_item_events(event: &Self::Event, f: &mut dyn FnMut(ItemEvent)) {
-        f(event.clone());
+    fn to_item_events(event: &Self::Event, _f: &mut dyn FnMut(ItemEvent)) {
+        match *event {}
     }
 
     fn workspace_path(&self, _cx: &App) -> Option<WorkspacePath> {
-        self.workspace_path.clone()
+        None
     }
 
     fn is_dirty(&self, _cx: &App) -> bool {
-        self.dirty
+        false
     }
 
-    // Reports saveable so `Pane::save_item`'s `can_save` gate lets
-    // `Workspace::save_active_item` reach this item's `save`.
+    // The empty state holds nothing saveable; reporting false keeps it out of
+    // `Pane::save_item`'s `can_save` gate entirely.
     fn can_save(&self, _cx: &App) -> bool {
-        true
+        false
     }
 
     fn save(
@@ -67,10 +66,6 @@ impl Item for WelcomeScreen {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<()>> {
-        SAVED_ITEMS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(self.text.to_string());
         Task::ready(Ok(()))
     }
 
@@ -85,24 +80,16 @@ impl Item for WelcomeScreen {
     }
 
     fn can_split(&self) -> bool {
-        true
+        false
     }
 
     fn clone_on_split(
         &self,
         _workspace_id: Option<WorkspaceId>,
         _window: &mut Window,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Task<Option<Entity<Self>>> {
-        let text = self.text.clone();
-        let workspace_path = self.workspace_path.clone();
-        let dirty = self.dirty;
-        Task::ready(Some(cx.new(move |cx| WelcomeScreen {
-            focus_handle: cx.focus_handle(),
-            text,
-            workspace_path,
-            dirty,
-        })))
+        Task::ready(None)
     }
 }
 
@@ -132,7 +119,7 @@ impl SerializableItem for WelcomeScreen {
         _window: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<Entity<Self>>> {
-        Task::ready(Ok(cx.new(|cx| WelcomeScreen::new(format!("item {item_id}"), cx))))
+        Task::ready(Ok(cx.new(|cx| WelcomeScreen::new(cx))))
     }
 
     fn serialize(
@@ -142,7 +129,7 @@ impl SerializableItem for WelcomeScreen {
         _closing: bool,
         _cx: &mut Context<Self>,
     ) -> Option<Task<anyhow::Result<()>>> {
-        Some(Task::ready(Ok(())))
+        None
     }
 
     fn should_serialize(&self, _event: &Self::Event) -> bool {
@@ -151,7 +138,7 @@ impl SerializableItem for WelcomeScreen {
 }
 
 impl Render for WelcomeScreen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().flex_1().child(
             Empty::new()
                 .header(
@@ -161,10 +148,10 @@ impl Render for WelcomeScreen {
                                 .with_variant(EmptyMediaVariant::Icon)
                                 .child(Icon::new(IconName::Folder)),
                         )
-                        .title(EmptyTitle::new().child("No projects yet"))
+                        .title(EmptyTitle::new().child("Welcome"))
                         .description(
                             EmptyDescription::new()
-                                .child("Create your first project to get started."),
+                                .child("Open an archive to get started."),
                         ),
                 )
                 .content(
@@ -173,19 +160,13 @@ impl Render for WelcomeScreen {
                         .flex_wrap()
                         .justify_center()
                         .gap_2()
-                        .child(Button::new("create-project").label("Create project…"))
+                        .child(Button::new("open-archive").label("Open archive…"))
                         .child(
-                            Button::new("import-project")
+                            Button::new("new-archive")
                                 .outline()
-                                .label("Import project…"),
+                                .label("New archive…"),
                         ),
-                )
-                .child(
-                    Link::new("empty-help")
-                        .href("https://gpui-kit.com/docs/getting-started")
-                        .text_sm()
-                        .child("Learn more"),
-                )
+                ),
         )
     }
 }

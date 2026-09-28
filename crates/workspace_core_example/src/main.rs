@@ -14,7 +14,7 @@
 
 use anyhow::Result;
 use gpui::{
-    Action, AnyView, App, Bounds, ClickEvent, Context, DismissEvent, Entity, EventEmitter,
+    Action, AnyElement, AnyView, App, Bounds, ClickEvent, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, Pixels, Render, SharedString, Subscription, Task, WeakEntity,
     Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
@@ -427,7 +427,7 @@ macro_rules! dock_panel {
             fn default_size(&self, _window: &Window, _cx: &App) -> Pixels {
                 px(200.)
             }
-            fn icon(&self, _window: &Window, _cx: &App) -> Option<IconName> {
+            fn icon(&self, _window: &Window, _cx: &App) -> Option<AnyElement> {
                 None
             }
             fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {

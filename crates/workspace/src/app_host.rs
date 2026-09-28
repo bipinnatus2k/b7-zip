@@ -1,6 +1,5 @@
 use crate::components::app_titlebar::AppTitleBar;
 use gpui::{div, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Subscription, Window, App};
-use gpui_kit::component::Root;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use workspace_core::item::ItemHandle;
@@ -130,7 +129,7 @@ impl AppHost {
 
         // Build a status bar over the initial active pane; core re-broadcasts the
         // pane's active item to each StatusItemView as items are added/closed.
-        let status_pane = workspace.read(cx).active_pane();
+        let status_pane = workspace.read(cx).active_pane().clone();
         let status_bar = cx.new(|cx| StatusBar::new(status_pane, window, cx));
         // status_bar.update(cx, |bar, cx| {
         //     bar.add_left_item(
@@ -151,8 +150,8 @@ impl AppHost {
         // layer in production.
         let services = cx.new(|_cx| AppService::new());
         let _service_subscription =
-            cx.subscribe(&services, |this: &mut AppHost, _services, event, &mut cx| {
-                let message = match event {
+            cx.subscribe(&services, |_this: &mut AppHost, _services, event, _cx| {
+                let _message = match event {
                     AppServiceEvent::UpdateAvailable { version } => {
                         format!("update {version} available")
                     }
@@ -215,8 +214,5 @@ impl Render for AppHost {
                     .flex_shrink_0()
                     .child(self.status_bar.clone()),
             )
-            .children(Root::render_dialog_layer(window, cx))
-            .children(Root::render_sheet_layer(window, cx))
-            .children(Root::render_notification_layer(window, cx))
     }
 }
