@@ -115,7 +115,7 @@ impl SerializableItem for WelcomeScreen {
         _model: Box<dyn ModelHandle>,
         _workspace: WeakEntity<Workspace>,
         _workspace_id: WorkspaceId,
-        item_id: ItemId,
+        _item_id: ItemId,
         _window: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<Entity<Self>>> {
@@ -137,36 +137,41 @@ impl SerializableItem for WelcomeScreen {
     }
 }
 
-impl Render for WelcomeScreen {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex_1().child(
-            Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .media(
-                            EmptyMedia::new()
-                                .with_variant(EmptyMediaVariant::Icon)
-                                .child(Icon::new(IconName::Folder)),
-                        )
-                        .title(EmptyTitle::new().child("Welcome"))
-                        .description(
-                            EmptyDescription::new()
-                                .child("Open an archive to get started."),
-                        ),
+/// The shared welcome visual: the empty-state placeholder (CONTEXT.md 空态).
+/// Rendered by the welcome tab item and by document windows before an
+/// archive loads. Action buttons are wired to the open/new flow by the
+/// assembly layer once the components step lands.
+pub(crate) fn welcome_empty_state() -> impl IntoElement {
+    Empty::new()
+        .header(
+            EmptyHeader::new()
+                .media(
+                    EmptyMedia::new()
+                        .with_variant(EmptyMediaVariant::Icon)
+                        .child(Icon::new(IconName::Folder)),
                 )
-                .content(
-                    EmptyContent::new()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_center()
-                        .gap_2()
-                        .child(Button::new("open-archive").label("Open archive…"))
-                        .child(
-                            Button::new("new-archive")
-                                .outline()
-                                .label("New archive…"),
-                        ),
+                .title(EmptyTitle::new().child("Welcome"))
+                .description(
+                    EmptyDescription::new().child("Open an archive to get started."),
                 ),
         )
+        .content(
+            EmptyContent::new()
+                .flex_row()
+                .flex_wrap()
+                .justify_center()
+                .gap_2()
+                .child(Button::new("open-archive").label("Open archive…"))
+                .child(
+                    Button::new("new-archive")
+                        .outline()
+                        .label("New archive…"),
+                ),
+        )
+}
+
+impl Render for WelcomeScreen {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex_1().child(welcome_empty_state())
     }
 }

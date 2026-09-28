@@ -1,42 +1,34 @@
-//! Shared application state handed to every workspace operation — the Zed
-//! [`AppState`](https://github.com/zed-industries/zed) shape installed as a
-//! global before any window opens and read everywhere else through
-//! [`AppState::global`].
-//!
-//! Zed's struct additionally carries `fs`, `languages`, `client`,
-//! `user_store`, `node_runtime`, and `session`; those join as their owning
-//! subsystems come up (the archive document layer and session persistence
-//! are the upcoming contributors).
+//! Session-level window policy. The windowing mode is a startup snapshot
+//! (CONTEXT.md 窗口模式): the binary reads `settings` once during init,
+//! installs the policy here, and the open flow ([`crate::open`]) consults it
+//! from then on. Changing the setting mid-session never affects the running
+//! session — it takes effect on the next launch.
 
-use std::sync::Arc;
+use gpui::{App, Global, WindowOptions};
+use settings::WindowingMode;
 
-use gpui::{App, Entity, Global, WindowOptions};
-
-pub struct AppState {
+/// The process-wide windowing decisions, installed before any window opens.
+pub struct WindowingPolicy {
+    /// Startup snapshot of `settings.windowing_mode`; decides where newly
+    /// opened archives go (a tab in the main window vs. one document window
+    /// per archive). Deliberately never re-read from settings mid-session.
+    pub windowing_mode: WindowingMode,
     /// Builds the platform `WindowOptions` for new windows. Zed also passes
-    /// the restored display id here once window bounds persistence exists.
+    /// the restored display id here once window-bounds persistence exists.
     pub build_window_options: fn(&mut App) -> WindowOptions,
 }
 
-struct GlobalAppState(Arc<AppState>);
+impl Global for WindowingPolicy {}
 
-impl Global for GlobalAppState {}
-
-impl AppState {
-    /// The process-wide state; panics if it was never installed.
-    pub fn global(cx: &mut App) -> Arc<AppState> {
-        cx.global::<GlobalAppState>().0.clone()
-    }
-
-    /// The process-wide state, if it is installed.
-    pub fn try_global(cx: &App) -> Option<Arc<AppState>> {
-        cx.try_global::<GlobalAppState>()
-            .map(|state| state.0.clone())
-    }
-
-    /// Installs the process-wide state. Call once at startup, before any
+impl WindowingPolicy {
+    /// Installs the process-wide policy. Call once at startup, before any
     /// window is opened.
-    pub fn set_global(state: AppState, cx: &mut App) {
-        cx.set_global(GlobalAppState(Arc::new(state)));
+    pub fn set_global(policy: Self, cx: &mut App) {
+        cx.set_global(policy);
+    }
+
+    /// The process-wide policy; panics if it was never installed.
+    pub fn global(cx: &App) -> &Self {
+        cx.global::<Self>()
     }
 }

@@ -1,38 +1,37 @@
-//! Workspace layer: windows, workspace containers, and their content.
+//! Workspace layer: window shells, the open flow, and the window registry.
 //!
-//! One OS window hosts a [`MultiWorkspace`] container, which holds any
-//! number of `gpui_workspace::Workspace`s — one per opened archive, plus the
-//! pinned Home — switched by the top workspace tab bar. The windowing core
-//! supports both business modes: single-window multi-workspace (default) and
-//! multi-window with one workspace each (`settings.windowing_mode`).
+//! Window model (CONTEXT.md 窗口与容器): a **main window** is the tabbed
+//! shell (welcome tabs live only here); a **document window** carries exactly
+//! one archive with no tab strip. The startup-snapshot
+//! [`WindowingPolicy`] routes every open: single-window mode opens archives
+//! as tabs in the main window, multi-window mode opens one document window
+//! per archive — duplicates focus the existing tab/window instead.
 //!
-//! Module map (the partition mirrors the responsibilities of Zed's
-//! `crates/workspace`):
+//! Module map:
 //!
-//! | module              | responsibility                                     |
-//! |---------------------|----------------------------------------------------|
-//! | [`state`]           | `AppState` global (store + window options builder) |
-//! | [`workspace_store`] | window↔container registry                          |
-//! | [`multi_workspace`] | the per-window container: tabs, activation, chrome |
-//! | [`open`]            | the open flow: matching, placement, window creation|
-//! | [`windowing`]       | window enumeration/activation helpers              |
-//! | [`placeholder`]     | skeleton content; the document layer replaces this |
-//! | [`actions`]         | container-level action vocabulary                  |
-//! | [`keymap`]          | the default keymap                                 |
-//! | [`init`]            | composition root                                   |
+//! | module        | responsibility                                          |
+//! |---------------|----------------------------------------------------------|
+//! | [`state`]     | `WindowingPolicy` global (mode snapshot + window options)|
+//! | [`windowing`] | window registry: shapes, per-path lookup, activation     |
+//! | [`app_host`]  | the per-window shell: chrome slots, empty-state semantics|
+//! | [`open`]      | the open flow: routing, singleton matching, creation     |
+//! | [`components`]| shell components: title bar, panels, welcome, mock doc   |
+//! | [`keymap`]    | the default keymap                                       |
+//! | [`init`]      | composition root                                         |
 //!
-//! `gpui-workspace` (the vendored Zed workspace core) supplies the
-//! per-workspace machinery: docks, panes, and item tabs.
+//! The container machinery itself (panes, docks, items, toolbar/status
+//! collections) lives in `workspace_core`; this crate is the assembly.
 
-
-pub mod init;
-pub(crate) mod keymap;
-pub mod multi_workspace;
-pub mod placeholder;
-pub mod state;
-mod app_host;
+pub mod app_host;
 pub mod components;
-mod app_service;
+pub mod init;
+pub mod keymap;
+pub mod open;
+pub mod state;
+pub mod windowing;
 
+pub use app_host::AppHost;
 pub use init::install;
-pub use state::AppState;
+pub use open::{open_archives, open_main_window};
+pub use state::WindowingPolicy;
+pub use windowing::{WindowRegistry, WindowShape, activate_any_window};

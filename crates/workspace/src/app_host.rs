@@ -1,214 +1,239 @@
-use crate::components::app_titlebar::AppTitleBar;
-use gpui::{div, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Subscription, Window, App};
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use workspace_core::item::ItemHandle;
-use workspace_core::{ModelHandle, WorkspaceModel, WorkspacePath};
-use workspace_core::settings::PaneConfig;
-use workspace_core::status_bar::StatusBar;
-use workspace_core::toolbar::Toolbar;
-use workspace_core::window_title::{WindowTitleContext, render_window_title_format};
-use workspace_core::workspace::Workspace;
-use workspace_zed::{MockZedServices, ZedServiceEvent};
-use crate::app_service;
-use crate::app_service::{AppService, AppServiceEvent};
-use crate::components::left_panel::FilesPanel;
-use crate::components::welcome::WelcomeScreen;
+//! The per-window shell: assembles the chrome slots — title bar, toolbar row,
+//! workspace (tab strip + docks), status bar — in the two window shapes
+//! ([`WindowShape`]). The shell also maintains the empty-state semantics:
+//! main windows keep a welcome tab when the last tab closes (CONTEXT.md 空态),
+//! document windows show the welcome content until their archive loads.
 
+use std::path::{Path, PathBuf};
+
+use gpui::{
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    Styled, Subscription, Window, div,
+};
+use workspace_core::item::ItemHandle;
+use workspace_core::pane::Pane;
+use workspace_core::status_bar::StatusBar;
+use workspace_core::workspace::{Event as WorkspaceEvent, Workspace};
+use workspace_core::{ModelHandle, WorkspaceModel, WorkspacePath};
+use workspace_zed::SettingsBridge;
+
+use crate::components::app_titlebar::AppTitleBar;
+use crate::components::left_panel::FilesPanel;
+use crate::components::mock_archive::MockArchiveItem;
+use crate::components::welcome::{WelcomeScreen, welcome_empty_state};
+use crate::windowing::WindowShape;
+
+/// The neutral `WorkspaceModel` stand-in for the archive project model; the
+/// document layer replaces it with real root/path resolution.
 struct ProjectModel();
 
 impl ProjectModel {
-    pub(crate) fn add_root(&self, path_buf: PathBuf) -> ProjectModel {
-        Self {
-
-        }
-    }
-
     fn new() -> Self {
         ProjectModel()
     }
 }
 
 impl WorkspaceModel for ProjectModel {
-    fn roots(&self, cx: &App) -> Vec<u64> {
+    fn roots(&self, _cx: &App) -> Vec<u64> {
         vec![]
     }
 
-    fn resolve_abs_path(&self, abs_path: &Path, cx: &App) -> Option<WorkspacePath> {
+    fn resolve_abs_path(&self, _abs_path: &Path, _cx: &App) -> Option<WorkspacePath> {
         None
     }
 }
 
-struct AppHost {
+/// The window shell. One `AppHost` per window; the window registry
+/// ([`crate::windowing`]) tracks the handle alongside its shape.
+pub struct AppHost {
+    shape: WindowShape,
     workspace: Entity<Workspace>,
-    next_index: usize,
     title_bar: Entity<AppTitleBar>,
     status_bar: Entity<StatusBar>,
-    toolbar: Entity<Toolbar>,
-    files_panel: Entity<FilesPanel>,
-    // dock_panels: (Entity<LeftPanel>, Entity<BottomPanel>, Entity<RightPanel>),
-    /// The mock account + auto-updater services; the "登录/更新" side-effect
-    /// flows the goal says only need to run through a mock.
-    services: Entity<AppService>,
-    /// Turns the services' [`ZedServiceEvent`]s into toasts, so signing in and
-    /// finding an update surface in the running window.
-    _service_subscription: Subscription,
+    /// Held so the panel entity outlives any dock re-arrangement; the
+    /// status-bar dock buttons read it in the components step.
+    _files_panel: Entity<FilesPanel>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl AppHost {
+    pub fn new(
+        shape: WindowShape,
+        document_path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let model: Box<dyn ModelHandle> = Box::new(cx.new(|_cx| ProjectModel::new()));
 
-    fn create_project(path: Option<PathBuf>) -> ProjectModel {
-        let mut project = ProjectModel::new();
-        if let Some(path) = path {
-            project.add_root(path);
-        }
-        project
-    }
-
-    fn bind_config(cx: &mut Context<Self>) -> PaneConfig {
         // Source the pane settings through the assembly settings bridge; fall
-        // back to core's neutral default when no store is installed (unit tests
-        // that skip `init`). The bridge's default equals PaneConfig::default, so
-        // this is behavior-neutral in the running app.
+        // back to core's neutral default when no store is installed.
         let config = cx
-            .try_global::<workspace_zed::SettingsBridge>()
+            .try_global::<SettingsBridge>()
             .map(|bridge| bridge.pane_config())
             .unwrap_or_default();
 
-        config
-    }
+        let workspace = cx.new(|cx| Workspace::new(Some(model), config, window, cx));
 
-    pub fn new(
-        path: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>
-    ) -> Self {
-        
-        // Adopt the reusable project-model crate as the `WorkspaceModel` stand-in
-        // for `project::Project`; it resolves real absolute paths under the
-        // current working directory against core's neutral root/path contract.
-        let model: Box<dyn ModelHandle> = Box::new(cx.new(|_cx| {
-            Self::create_project(path)
-        }));
+        let files_panel = cx.new(|cx| FilesPanel::new(cx));
+        workspace.update(cx, |workspace, cx| {
+            workspace.add_panel(files_panel.clone(), window, cx);
+        });
 
-        let config = Self::bind_config(cx);
+        // Document windows carry exactly one archive and no strip chrome.
+        if shape == WindowShape::Document {
+            let pane = workspace.read(cx).active_pane().clone();
+            pane.update(cx, |pane, cx| pane.set_should_display_tab_bar(false, cx));
+        }
 
-
-
-        let mut workspace = cx.new(|cx| Workspace::new(Some(model), config, window, cx));
-        // workspace.update(cx, |workspace, _cx| {
-        //     workspace.set_item_opener(Rc::new(mock_item_opener));
-        // });
-
-
-        // Compute the window title through core's neutral template renderer (the
-        // real assembly layer fills `WindowTitleContext` from `Project`; here it
-        // is a fixed stand-in) and host the result via core's title-bar item seam.
-        let title = render_window_title_format(
-            "${projectName}${separator}${fileName}",
-            " - ",
-            &WindowTitleContext {
-                project_name: "zed-example".into(),
-                file_name: Some("buffer 0".into()),
-                ..Default::default()
-            },
-        );
-
-        let title_bar = AppTitleBar::new_app(cx);
-
-        // workspace.update(cx, |workspace, cx| {
-        //     workspace.set_titlebar_item(AnyView::from(view), cx);
-        // });
-
-        let toolbar = cx.new(
-            |cx| {
-                Toolbar::new()
-            }
-        );
-
-
-        // Build a status bar over the initial active pane; core re-broadcasts the
+        // A status bar over the initial active pane; core re-broadcasts the
         // pane's active item to each StatusItemView as items are added/closed.
         let status_pane = workspace.read(cx).active_pane().clone();
         let status_bar = cx.new(|cx| StatusBar::new(status_pane, window, cx));
-        // status_bar.update(cx, |bar, cx| {
-        //     bar.add_left_item(
-        //         cx.new(|_cx| MockStatusItem { active_label: None }),
-        //         window,
-        //         cx,
-        //     );
-        //     bar.add_right_item(
-        //         cx.new(|_cx| MockStatusItem { active_label: None }),
-        //         window,
-        //         cx,
-        //     );
-        // });
 
-        // Instantiate the mock account/auto-updater services and subscribe so
-        // their lifecycle events surface as toasts, exactly as the real
-        // `client::Client`/auto-updater events drive the workspace notification
-        // layer in production.
-        let services = cx.new(|_cx| AppService::new());
-        let _service_subscription =
-            cx.subscribe(&services, |_this: &mut AppHost, _services, event, _cx| {
-                let _message = match event {
-                    AppServiceEvent::UpdateAvailable { version } => {
-                        format!("update {version} available")
-                    }
-                    AppServiceEvent::UpdateReadyToInstall { version } => {
-                        format!("update {version} ready to install")
-                    }
-                };
-            });
+        let _subscriptions = vec![cx.subscribe_in(
+            &workspace,
+            window,
+            |this: &mut Self, _workspace, event, window, cx| match event {
+                // The toolbar row follows the focused pane across splits.
+                WorkspaceEvent::ActivePaneChanged => cx.notify(),
+                // Closing the last tab in a main window returns to welcome.
+                WorkspaceEvent::ItemRemoved { .. } => {
+                    this.maintain_welcome_tab(window, cx);
+                }
+                _ => {}
+            },
+        )];
 
         let mut this = Self {
+            shape,
             workspace,
-            next_index: 0,
-            title_bar,
+            title_bar: AppTitleBar::new_app(cx),
             status_bar,
-            toolbar,
-            files_panel: cx.new(|cx| FilesPanel::new(cx)),
-            services,
-            _service_subscription,
+            _files_panel: files_panel,
+            _subscriptions,
         };
-        this.workspace.update(cx, |workspace, cx| {
-            workspace.add_panel(this.files_panel.clone(), window, cx);
-            // workspace.add_panel(bottom, window, cx);
-            // workspace.add_panel(right, window, cx);
-        });
+
+        match shape {
+            WindowShape::Main => this.maintain_welcome_tab(window, cx),
+            WindowShape::Document => {
+                if let Some(path) = document_path {
+                    this.add_archive_item(path, window, cx);
+                }
+            }
+        }
 
         this
     }
 
-    fn add_boxed_item(&mut self, item: Box<dyn ItemHandle>, window: &mut Window, cx: &mut Context<Self>){
-        // let name = format!("buffer {}", self.next_index);
-        self.next_index += 1;
+    pub fn shape(&self) -> WindowShape {
+        self.shape
+    }
+
+    pub fn workspace(&self) -> &Entity<Workspace> {
+        &self.workspace
+    }
+
+    /// Opens an archive inside this shell, enforcing the single-tab rule:
+    /// an item for the same canonical path already present in any pane is
+    /// activated instead of duplicated (CONTEXT.md 压缩文档).
+    pub fn open_archive_document(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((pane, index)) = self.find_archive_item(&path, cx) {
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(index, true, true, window, cx)
+            });
+            return;
+        }
+        self.add_archive_item(path, window, cx);
+    }
+
+    fn add_archive_item(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let item = cx.new(|cx| MockArchiveItem::new(path, cx));
+        self.add_item(Box::new(item), window, cx);
+    }
+
+    fn add_item(&mut self, item: Box<dyn ItemHandle>, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace.update(cx, |workspace, cx| {
             workspace.add_item_to_active_pane(item, None, true, window, cx)
         });
     }
 
-
-    fn add_new_tab_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let item: Box<dyn ItemHandle> = Box::new(cx.new(|cx| WelcomeScreen::new(cx)));
-        self.add_boxed_item(item, window, cx);
+    /// Main windows only: when no pane holds an item, add the welcome tab so
+    /// closing the last tab lands on the empty state instead of a bare shell.
+    fn maintain_welcome_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shape != WindowShape::Main {
+            return;
+        }
+        let has_items = self
+            .workspace
+            .read(cx)
+            .panes()
+            .iter()
+            .any(|pane| pane.read(cx).items_len() > 0);
+        if !has_items {
+            let welcome = cx.new(|cx| WelcomeScreen::new(cx));
+            self.add_item(Box::new(welcome), window, cx);
+        }
     }
 
-    fn on_new_tab(&mut self, _event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.add_new_tab_item(window, cx);
+    fn find_archive_item(
+        &self,
+        path: &Path,
+        cx: &App,
+    ) -> Option<(Entity<Pane>, usize)> {
+        for pane in self.workspace.read(cx).panes() {
+            for (index, item) in pane.read(cx).items().enumerate() {
+                if let Ok(archive) = item.to_any().downcast::<MockArchiveItem>()
+                    && archive.read(cx).path() == path
+                {
+                    return Some((pane.clone(), index));
+                }
+            }
+        }
+        None
     }
 }
 
 impl Render for AppHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The toolbar row follows the focused pane: it renders the active
+        // pane's toolbar entity, re-resolved on ActivePaneChanged.
+        let toolbar = self
+            .workspace
+            .read(cx)
+            .active_pane()
+            .read(cx)
+            .toolbar()
+            .clone();
+
+        // An empty document window shows the welcome content instead of the
+        // workspace; loading an archive swaps the workspace back in.
+        let center = if self.shape == WindowShape::Document
+            && self.workspace.read(cx).active_pane().read(cx).items_len() == 0
+        {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(welcome_empty_state())
+                .into_any_element()
+        } else {
+            div().size_full().child(self.workspace.clone()).into_any_element()
+        };
+
         div()
             .id("root")
             .flex()
             .flex_col()
             .size_full()
             .child(self.title_bar.clone())
-            .child(self.toolbar.clone())
-            .child(div().flex_1().min_h_0().child(self.workspace.clone()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .child(toolbar),
+            )
+            .child(div().flex_1().min_h_0().child(center))
             .child(
                 div()
                     .flex_shrink_0()

@@ -1,4 +1,4 @@
-use gpui::{div, Context, IntoElement, Render, SharedString, Window, rgb, Styled, ParentElement, App, AppContext, Entity};
+use gpui::{Context, IntoElement, ParentElement, Render, SharedString, Window, App, AppContext, Entity};
 use gpui_kit::component::TitleBar;
 
 /// The assembly-supplied custom title-bar view core hosts via
@@ -24,7 +24,7 @@ impl AppTitleBar {
     }
     
     pub fn new_app(cx: &mut App) -> Entity<AppTitleBar> {
-        cx.new(|cx| {
+        cx.new(|_cx| {
             Self::new()
         })
     }
