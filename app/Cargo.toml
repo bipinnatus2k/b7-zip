@@ -27,6 +27,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 gpui-router.workspace = true
 gpui-kit.workspace = true
+workspace_zed.workspace = true
 #guise-ui.workspace = true
 log.workspace = true
 mimalloc = { version = "0.1.52" }

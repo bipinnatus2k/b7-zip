@@ -13,6 +13,9 @@ members = [
     "crates/command",
     "crates/compare",
     "crates/crashes",
+    "crates/db",
+    "crates/sqlez",
+    "crates/sqlez_macros",
     "crates/dialogs/checksum_ui",
     "crates/dialogs/new_archive_ui",
     "crates/etw_tracing",
@@ -24,8 +27,6 @@ members = [
     "crates/format_detector",
     "crates/fs",
     "crates/fs_watcher",
-    "crates/multi-workspace-core",
-    "crates/multi-workspace-demo",
     "crates/net",
     "crates/password",
     "crates/paths",
@@ -50,11 +51,16 @@ members = [
     "crates/vfs",
     "crates/windows_shell_extension",
     "crates/workspace",
+    "crates/workspace_core",
+    "crates/workspace_project",
+    "crates/workspace_sqlite",
+    "crates/workspace_zed",
+    "crates/workspace_core_example",
     #    "crates/zlog",
     #    "crates/zlog_settings",
     #    "crates/ztracing",
     #    "crates/ztracing_macro",
-    "executor",
+    "executor", "crates/workspace_ui",
 ]
 
 exclude = ["crates/thirdparties/gpui-router", "crates/thirdparties/guise"]
@@ -84,6 +90,8 @@ checksum = { path = "crates/checksum" }
 clock = { path = "crates/clock" }
 compare = { path = "crates/compare" }
 crashes = { path = "crates/crashes" }
+db = { path = "crates/db" }
+
 etw_tracing = { path = "crates/etw_tracing" }
 etw_tracing_ui = { path = "crates/etw_tracing_ui" }
 explorer = { package = "bit7z-explorer", path = "crates/explorer" }
@@ -115,18 +123,26 @@ telemetry = { path = "crates/telemetry" }
 telemetry_events = { path = "crates/telemetry_events" }
 temp = { path = "crates/temp" }
 tray = { path = "crates/tray" }
+sqlez = { path = "crates/sqlez" }
+sqlez_macros = { path = "crates/sqlez_macros" }
+workspace_core = { path = "crates/workspace_core" }
 #guise-ui = { path = "crates/thirdparties/guise/crates/guise", default-features = false }
 ui = { path = "crates/ui" }
 util = { path = "crates/thirdparties/zed/util" }
 util_macros = { path = "crates/thirdparties/zed/util_macros" }
 vfs = { path = "crates/vfs" }
 workspace = { path = "crates/workspace" }
+workspace_zed = { path =  "crates/workspace_zed" }
+workspace_ui = { path = "crates/workspace_ui" }
 
 anyhow = "1"
-
 async-channel = "2.5.0"
-#async-channel = "2.5.0"
+any_vec = "0.14"
 async-compat = "0.2.6"
+inventory = "0.3.19"
+libsqlite3-sys = { version = "0.30.1", features = ["bundled"] }
+# replace this with main when #635 is merged
+pollster = "0.4.0"
 async-compression = { version = "0.4", features = ["bzip2", "gzip", "futures-io"] }
 async-dispatcher = "0.1"
 async-fs = "2.2"
@@ -210,6 +226,7 @@ rust-embed = { version = "8.12", features = ["include-exclude"] }
 rustix = { version = "1.1", features = ["fs"] }
 rustls = { version = "0.23.45" }
 rustls-platform-verifier = "0.7"
+sqlformat = "0.2"
 schemars = { version = "1.2", features = ["indexmap2"] }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }

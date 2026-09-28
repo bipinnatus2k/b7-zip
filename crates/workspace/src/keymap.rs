@@ -12,9 +12,9 @@
 //! - Window-level commands (dialogs, layout) bind without a context and
 //!   match anywhere in the window.
 
-use crate::actions::{
-    ActivateNextWorkspace, ActivatePreviousWorkspace, CloseWorkspace, NewWindow,
-};
+// use crate::actions::{
+//     ActivateNextWorkspace, ActivatePreviousWorkspace, CloseWorkspace, NewWindow,
+// };
 use app_action::{
     AddFiles, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces, ExtractSelected,
     NavigateUp, NewArchiveDialog, NewFolder, NewWorkspaceDialog, OpenArchiveDialog, RenameEntry,
@@ -45,10 +45,10 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-i", app_action::ToggleDevTools, None),
         KeyBinding::new("ctrl-,", app_action::ToggleSettings, None),
         // Workspace container: tab switching and windowing modes.
-        KeyBinding::new("ctrl-tab", ActivateNextWorkspace, None),
-        KeyBinding::new("ctrl-shift-tab", ActivatePreviousWorkspace, None),
-        KeyBinding::new("ctrl-shift-w", CloseWorkspace, None),
-        KeyBinding::new("ctrl-alt-n", NewWindow, None),        // Document level: operate on the active archive tab's selection.
+        // KeyBinding::new("ctrl-tab", ActivateNextWorkspace, None),
+        // KeyBinding::new("ctrl-shift-tab", ActivatePreviousWorkspace, None),
+        // KeyBinding::new("ctrl-shift-w", CloseWorkspace, None),
+        // KeyBinding::new("ctrl-alt-n", NewWindow, None),        // Document level: operate on the active archive tab's selection.
         KeyBinding::new("f5", ExtractSelected, context),
         KeyBinding::new("f2", RenameEntry, context),
         KeyBinding::new("f7", NewFolder, context),

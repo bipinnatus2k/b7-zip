@@ -1,0 +1,25 @@
+[package]
+name = "workspace_zed"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/workspace_zed.rs"
+doctest = false
+
+[dependencies]
+any_vec.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+util.workspace = true
+workspace_core.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

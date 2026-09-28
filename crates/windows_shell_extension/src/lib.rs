@@ -19,7 +19,6 @@
 #![allow(non_snake_case)]
 #![allow(non_camel_case_types)]
 
-use std::boxed::Box;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};

@@ -411,6 +411,11 @@ pub fn copilot_dir() -> &'static PathBuf {
 }
 
 
+/// Returns the path to the remote server binaries directory.
+pub fn remote_servers_dir() -> &'static PathBuf {
+    static REMOTE_SERVERS_DIR: OnceLock<PathBuf> = OnceLock::new();
+    REMOTE_SERVERS_DIR.get_or_init(|| data_dir().join("remote_servers"))
+}
 
 /// Returns the relative path to a `.zed` folder within a project.
 pub fn local_settings_folder_name() -> &'static str {

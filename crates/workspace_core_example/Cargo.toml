@@ -1,0 +1,29 @@
+[package]
+name = "workspace_core_example"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "workspace_core_example"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+ui.workspace = true
+util.workspace = true
+workspace_core = { path = "../workspace_core" }
+#workspace_collab = { path = "../workspace_collab" }
+workspace_project = { path = "../workspace_project" }
+workspace_zed = { path = "../workspace_zed" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+util.workspace = true
+workspace_sqlite = { path = "../workspace_sqlite", features = ["test-support"] }

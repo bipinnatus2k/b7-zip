@@ -1,0 +1,30 @@
+[package]
+name = "workspace_core"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/workspace_core.rs"
+doctest = false
+
+[features]
+test-support = ["gpui/test-support"]
+
+[dependencies]
+any_vec.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+smallvec.workspace = true
+gpui-kit.workspace = true
+util.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

@@ -104,7 +104,7 @@ native: React controlled props → `properties` + `triggerEvent` (e.g.
   - SwiftUI: bare View; Environment values / ViewModifier hooks
   - Jetpack Compose: unstyled composable; Modifier parameters /
     CompositionLocal slots
-  - Qt: unstyled QML item; property hooks / theme bindings
+  - Qt: unstyled QML item; property hooks / theme BINDINGS
   - Mini-program (native): Component() constructor — properties / data /
     observers as the API; externalClasses as the class-slot mechanism;
     WXSS variables / theme.json as token hooks. Cross-end (Taro / uni-app):

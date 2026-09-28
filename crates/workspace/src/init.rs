@@ -11,4 +11,7 @@ use crate::keymap;
 /// after `settings::init` and `AppState::set_global`, before any window.
 pub fn install(cx: &mut App) {
     keymap::install(cx);
+    // Install the assembly search-bar seam + session-restore registration,
+    // mirroring how `zed.rs` wires `PaneSearchBarCallbacks` at startup.
+    workspace_zed::init(cx);
 }

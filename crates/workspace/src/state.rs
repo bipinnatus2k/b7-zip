@@ -12,11 +12,7 @@ use std::sync::Arc;
 
 use gpui::{App, Entity, Global, WindowOptions};
 
-use crate::workspace_store::WorkspaceStore;
-
 pub struct AppState {
-    /// Registry of every live workspace container across all windows.
-    pub workspace_store: Entity<WorkspaceStore>,
     /// Builds the platform `WindowOptions` for new windows. Zed also passes
     /// the restored display id here once window bounds persistence exists.
     pub build_window_options: fn(&mut App) -> WindowOptions,
