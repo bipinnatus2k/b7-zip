@@ -202,49 +202,48 @@ impl Toolbar {
 
 impl Render for Toolbar {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::toolbar::Toolbar as ToolbarVisual;
+
         if !self.has_any_visible_items() {
-            return div();
+            return div().into_any_element();
         }
 
-        let secondary_items = self.secondary_items().map(|item| item.to_any());
         let has_left_items = self.left_items().count() > 0;
         let has_right_items = self.right_items().count() > 0;
 
-        v_flex()
-            .group("toolbar")
-            .relative()
+        // gpui-component's Toolbar supplies the ARIA toolbar semantics and the
+        // roving arrow-key focus; this shell only places the primary left /
+        // right slots and the secondary row. Background and border belong to
+        // the assembly layer that embeds the row.
+        ToolbarVisual::new("pane-toolbar")
+            .size_full()
             .px_2()
             .py_1()
-            .border_b_1()
-            .when(has_left_items || has_right_items, |this| {
-                this.gap_1().child(
-                    h_flex()
-                        .items_start()
-                        .justify_between()
-                        .gap_2()
-                        .when(has_left_items, |this| {
-                            this.child(
-                                h_flex()
-                                    .min_h_8()
-                                    .flex_auto()
-                                    .justify_start()
-                                    .overflow_x_hidden()
-                                    .children(self.left_items().map(|item| item.to_any())),
-                            )
-                        })
-                        .when(has_right_items, |this| {
-                            this.child(
-                                h_flex()
-                                    .h_8()
-                                    .flex_row_reverse()
-                                    .when(has_left_items, |this| this.flex_none())
-                                    .justify_end()
-                                    .children(self.right_items().map(|item| item.to_any())),
-                            )
-                        }),
-                )
-            })
-            .children(secondary_items)
+            .content(
+                h_flex()
+                    .min_w_0()
+                    .flex_auto()
+                    .justify_start()
+                    .overflow_x_hidden()
+                    .when(has_left_items, |row| {
+                        row.gap_1().children(self.left_items().map(|item| item.to_any()))
+                    }),
+            )
+            .content(
+                h_flex()
+                    .flex_shrink_0()
+                    .flex_row_reverse()
+                    .justify_end()
+                    .when(has_right_items, |row| {
+                        row.gap_1()
+                            .children(self.right_items().map(|item| item.to_any()))
+                    }),
+            )
+            .contents(
+                self.secondary_items()
+                    .map(|item| item.to_any().into_any_element()),
+            )
+            .into_any_element()
     }
 }
 

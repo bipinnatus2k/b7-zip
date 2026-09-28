@@ -90,6 +90,10 @@ pub type ItemOpener = Rc<
 pub enum Event {
     PaneAdded(Entity<Pane>),
     PaneRemoved,
+    /// The active (focused) center pane changed. Window-level chrome that
+    /// follows focus across splits — the toolbar row, status items, dock
+    /// panel contents — re-resolves its source pane on this event.
+    ActivePaneChanged,
     ItemAdded {
         item: Box<dyn ItemHandle>,
     },
@@ -1417,9 +1421,12 @@ impl Workspace {
         &mut self,
         pane: &Entity<Pane>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        self.active_pane = pane.clone();
+        if self.active_pane != *pane {
+            self.active_pane = pane.clone();
+            cx.emit(Event::ActivePaneChanged);
+        }
         self.last_active_center_pane = Some(pane.downgrade());
     }
 

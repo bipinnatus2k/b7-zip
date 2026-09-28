@@ -768,6 +768,8 @@ struct Root {
     /// Turns the services' [`ZedServiceEvent`]s into toasts, so signing in and
     /// finding an update surface in the running window.
     _service_subscription: Subscription,
+    /// Re-renders the window-level toolbar row when focus moves between panes.
+    _active_pane_subscription: Subscription,
 }
 
 impl Root {
@@ -834,6 +836,13 @@ impl Root {
         // `client::Client`/auto-updater events drive the workspace notification
         // layer in production.
         let services = cx.new(|_cx| MockZedServices::new());
+        // The pane toolbar now lives at window level: source it from the
+        // active pane and re-render when focus crosses a split.
+        let _active_pane_subscription =
+            cx.subscribe(&workspace, |_: &mut Root, _, event, cx| match event {
+                workspace_core::workspace::Event::ActivePaneChanged => cx.notify(),
+                _ => {}
+            });
         let _service_subscription =
             cx.subscribe(&services, |this: &mut Root, _services, event, cx| {
                 let message = match event {
@@ -857,6 +866,7 @@ impl Root {
             status_bar,
             services,
             _service_subscription,
+            _active_pane_subscription,
             dock_panels: (
                 cx.new(|cx| LeftPanel::new(cx)),
                 cx.new(|cx| BottomPanel::new(cx)),
@@ -1462,6 +1472,20 @@ impl Render for Root {
                             this.on_toggle_dock(DockPosition::Right, window, cx)
                         })
                     })),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(rgb(0x444444))
+                    .child(
+                        self.workspace
+                            .read(cx)
+                            .active_pane()
+                            .read(cx)
+                            .toolbar()
+                            .clone(),
+                    ),
             )
             .child(div().flex_1().min_h_0().child(self.workspace.clone()))
             .child(

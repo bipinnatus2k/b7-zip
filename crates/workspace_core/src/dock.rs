@@ -1565,6 +1565,9 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext, px};
 
     fn build_workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        // The pane tab strip renders through gpui-component's TabBar/Tab, which
+        // read the theme global at draw time; headless windows need it first.
+        cx.update(gpui_kit::component::theme::init);
         cx.add_window_view(|window, cx| Workspace::new(None, PaneConfig::default(), window, cx))
     }
 

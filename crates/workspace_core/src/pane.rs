@@ -14,16 +14,20 @@
 //! - `open_item`/`InvalidItemView` dedup, diagnostics, welcome page, status
 //!   bar, drag-and-drop predicates, and the `SaveAs` path prompt
 //!   (needs the OpenProtocol interface) are not ported yet.
-//! - The [`Toolbar`] is owned and rendered here, but core registers no
+//! - The [`Toolbar`] is owned by the pane but rendered by the assembly layer
+//!   at window level (sourced from the active pane via [`Pane::toolbar`], so
+//!   the row follows focus across splits); core registers no
 //!   [`workspace_ui::toolbar::ToolbarItemView`]s into it (the search bar is a
-//!   project+language concern); the assembly layer adds concrete views via
-//!   [`Pane::toolbar`].
+//!   project+language concern), the assembly layer adds concrete views.
 //! - `skip_save_on_close` approximates the original's per-project-item
 //!   dirty analysis with singleton path equality.
 
 use anyhow::{Result, anyhow};
 use gpui::prelude::FluentBuilder;
-use gpui::{Action as _, App, AppContext as _, AsyncWindowContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt, WeakEntity, Window, div};
+use gpui::{Action as _, App, AppContext as _, AnyElement, AsyncWindowContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt, WeakEntity, Window, div, px};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::tab::{Tab, TabBar};
 use std::cmp;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -139,6 +143,9 @@ pub struct Pane {
     can_toggle_zoom: bool,
     _subscriptions: Vec<Subscription>,
     tab_bar_scroll_handle: gpui::ScrollHandle,
+    /// Document-window panes hide the strip entirely: one window carries one
+    /// archive, so a one-tab strip is only chrome. Main-window panes keep it.
+    should_display_tab_bar: bool,
     /// True when a user scroll occurred more recently than a system scroll;
     /// certain system scrolls are suppressed while set.
     suppress_scroll: bool,
@@ -209,6 +216,7 @@ impl Pane {
             can_toggle_zoom: true,
             _subscriptions: subscriptions,
             tab_bar_scroll_handle: gpui::ScrollHandle::new(),
+            should_display_tab_bar: true,
             suppress_scroll: false,
             save_modals_spawned: HashSet::default(),
             close_pane_if_empty: true,
@@ -391,8 +399,21 @@ impl Pane {
     /// This pane's toolbar. The container is core-owned, but core registers no
     /// toolbar item views into it — the assembly layer adds concrete
     /// [`workspace_ui::toolbar::ToolbarItemView`]s (nav buttons, the search bar) here.
+    ///
+    /// The assembly also renders it: the toolbar row lives at window level
+    /// (below the title bar, above this pane's tab strip), sourced from the
+    /// active pane so it follows focus across splits.
     pub fn toolbar(&self) -> &Entity<Toolbar> {
         &self.toolbar
+    }
+
+    /// Hides the pane's tab strip for the lifetime of the pane (document
+    /// windows). Hiding is structural: the strip is not rendered at all.
+    pub fn set_should_display_tab_bar(&mut self, should_display: bool, cx: &mut Context<Self>) {
+        if self.should_display_tab_bar != should_display {
+            self.should_display_tab_bar = should_display;
+            cx.notify();
+        }
     }
 
     /// Pushes the current active item into the toolbar so each registered view
@@ -2039,63 +2060,10 @@ impl Pane {
 }
 
 impl Render for Pane {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus_handle = self.focus_handle(cx);
-        let active_index = self.active_item_index;
 
-        // Collect tab metadata before building elements so the mutable borrow
-        // of `cx` required by the click listeners does not overlap the item
-        // reads used to label each tab.
-        let tabs: Vec<(usize, SharedString, bool, bool)> = self
-            .items()
-            .enumerate()
-            .map(|(ix, item)| {
-                let name = item.tab_content_text(ix, cx);
-                let is_preview = self.preview_item_id == Some(item.item_id());
-                (ix, name, ix == active_index, is_preview)
-            })
-            .collect();
-
-        let tab_bar = div()
-            .id("pane-tab-bar")
-            .flex()
-            .flex_row()
-            .children(tabs.into_iter().map(|(ix, name, is_active, is_preview)| {
-                let label = if is_preview {
-                    SharedString::from(format!("{name} (preview)"))
-                } else {
-                    name
-                };
-                div()
-                    .id(gpui::ElementId::Name(SharedString::from(format!(
-                        "pane-tab-{ix}"
-                    ))))
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .py_1()
-                    .child(label)
-                    .when(is_active, |tab| tab.bg(gpui::blue()))
-                    .on_click(cx.listener(move |this, _event, window, cx| {
-                        this.activate_item(ix, true, true, window, cx);
-                    }))
-                    .child(
-                        div()
-                            .id(gpui::ElementId::Name(SharedString::from(format!(
-                                "pane-tab-close-{ix}"
-                            ))))
-                            .ml_1()
-                            .child("x")
-                            .on_click(cx.listener(move |this, _event, window, cx| {
-                                let id = this.items().nth(ix).map(|item| item.item_id());
-                                if let Some(id) = id {
-                                    this.close_item_by_id(id, SaveIntent::Close, window, cx)
-                                        .detach_and_log_err(cx);
-                                }
-                            })),
-                    )
-            }));
+        let tab_bar = self.render_tab_bar(window, cx);
 
         let content = match self.active_item() {
             Some(item) => item.to_any_view().into_any_element(),
@@ -2109,17 +2077,66 @@ impl Render for Pane {
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .child(tab_bar)
+            .children(tab_bar)
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .child(self.toolbar.clone())
                     .child(content),
             )
+    }
+}
+
+impl Pane {
+    /// The pane's tab strip, drawn with gpui-kit's `TabBar`/`Tab`. Hidden
+    /// entirely for document-window panes; the toolbar is deliberately not
+    /// rendered here — the assembly surfaces the active pane's toolbar at
+    /// window level so the row follows focus across splits.
+    fn render_tab_bar(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.should_display_tab_bar {
+            return None;
+        }
+
+        let active_index = self.active_item_index;
+        let tabs = self
+            .items()
+            .enumerate()
+            .map(|(ix, item)| {
+                let name = item.tab_content_text(ix, cx);
+                let item_id = item.item_id();
+                let is_preview = self.preview_item_id == Some(item_id);
+                let label = if is_preview {
+                    SharedString::from(format!("{name} (preview)"))
+                } else {
+                    name
+                };
+
+                Tab::new()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate_item(ix, true, true, window, cx);
+                    }))
+                    .suffix(
+                        div()
+                            .id(SharedString::from(format!("pane-tab-close-{ix}")))
+                            .child(Icon::new(IconName::Close).size(px(12.)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_item_by_id(item_id, SaveIntent::Close, window, cx)
+                                    .detach_and_log_err(cx);
+                            }))
+                            .into_any_element(),
+                    )
+            })
+            .collect::<Vec<_>>();
+
+        Some(
+            TabBar::new("pane-tab-bar")
+                .track_scroll(&self.tab_bar_scroll_handle)
+                .selected_index(active_index)
+                .children(tabs)
+                .into_any_element(),
+        )
     }
 }
 
