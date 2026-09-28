@@ -1,29 +1,19 @@
-//! Startup window restoration. The Zed-shaped entry point stays; the
-//! persistence-backed restore (`WorkspaceDb`/KVP, `restore_on_startup`)
-//! lands with the session-persistence task. For now: when no window is open
-//! (fresh launch, or the dock re-open gesture), open a fresh Home window.
-
-use std::sync::Arc;
+//! Startup window restoration. The persistence-backed restore (`WorkspaceDb`/
+//! KVP, `restore_on_startup`) lands with the session-persistence task. For
+//! now: when no window is open (fresh launch, or the dock re-open gesture),
+//! open the startup shell for the snapshotted windowing mode — the main
+//! window (welcome tab) in single-window mode, an empty document window in
+//! multi-window mode (it shows the welcome content and takes the first
+//! opened archive, CONTEXT.md 空态).
 
 use gpui::AsyncApp;
 
-use workspace::{self, placeholder, AppState};
+use workspace;
 
-pub(crate) async fn restore_or_create_workspace(
-    app_state: Arc<AppState>,
-    cx: &mut AsyncApp,
-) -> anyhow::Result<()> {
+pub(crate) async fn restore_or_create_workspace(cx: &mut AsyncApp) -> anyhow::Result<()> {
     let needs_window = cx.update(|cx| cx.windows().is_empty());
     if needs_window {
-        let task = cx.update(|cx| {
-            workspace::open_new(
-                Default::default(),
-                app_state,
-                cx,
-                |workspace, window, cx| placeholder::add_home(workspace, window, cx),
-            )
-        });
-        task.await?;
+        cx.update(|cx| workspace::open_startup_window(cx))?;
     }
     Ok(())
 }

@@ -110,6 +110,32 @@ impl WindowRegistry {
             })
             .map(|entry| entry.window)
     }
+
+    /// The most recent document window still in its empty state (the startup
+    /// window of a multi-window session). The first opened archive fills it
+    /// instead of spawning another window.
+    pub fn empty_document_window(&self) -> Option<RegisteredWindow> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| entry.shape == WindowShape::Document && entry.document_path.is_none())
+            .map(|entry| RegisteredWindow {
+                window: entry.window,
+                host: entry.host.clone(),
+            })
+    }
+
+    /// Records that the given window now shows `path` (an empty startup
+    /// document window took its first archive).
+    pub fn set_document_path(&mut self, window: AnyWindowHandle, path: PathBuf) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.window == window)
+        {
+            entry.document_path = Some(path);
+        }
+    }
 }
 
 /// Activates the most relevant window: the main window if one exists,

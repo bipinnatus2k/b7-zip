@@ -32,6 +32,6 @@ pub mod windowing;
 
 pub use app_host::AppHost;
 pub use init::install;
-pub use open::{open_archives, open_main_window};
+pub use open::{open_archives, open_main_window, open_startup_window};
 pub use state::WindowingPolicy;
 pub use windowing::{WindowRegistry, WindowShape, activate_any_window};

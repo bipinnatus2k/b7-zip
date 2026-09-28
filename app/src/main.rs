@@ -36,7 +36,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use std::{io, process};
 use util::ResultExt;
-use workspace::{self, AppState};
+use workspace;
 
 // #[cfg(feature = "mimalloc")]
 #[global_allocator]
@@ -351,16 +351,12 @@ fn main() {
         }
     });
     app.on_reopen(move |cx| {
-        if let Some(app_state) = AppState::try_global(cx) {
-            cx.spawn({
-                async move |cx| {
-                    if let Err(e) = restore_or_create_workspace(app_state, cx).await {
-                        fail_to_open_window_async(e, cx)
-                    }
-                }
-            })
-                .detach();
-        }
+        cx.spawn(async move |cx| {
+            if let Err(e) = restore_or_create_workspace(cx).await {
+                fail_to_open_window_async(e, cx)
+            }
+        })
+        .detach();
     });
 
 
@@ -375,7 +371,9 @@ fn main() {
         tray::init(
             cx,
             Arc::new(|cx: &mut App| {
-                workspace::activate_any_workspace_window(cx);
+                if !workspace::activate_any_window(cx) {
+                    let _ = workspace::open_startup_window(cx);
+                }
             }),
         );
 
@@ -428,31 +426,28 @@ fn main() {
 
         gpui_router::init(cx);
 
-        // The workspace layer's shared state must exist before any window:
-        // every container registers itself with the store on creation.
-        AppState::set_global(
-            AppState {
-                workspace_store: cx.new(workspace::WorkspaceStore::new),
-                build_window_options: build_window_options,
+        // The windowing policy must exist before any window: the open flow
+        // reads the mode snapshot. It is read once here — the session never
+        // re-reads the setting (CONTEXT.md 窗口模式).
+        workspace::WindowingPolicy::set_global(
+            workspace::WindowingPolicy {
+                windowing_mode: settings::global(cx).windowing_mode,
+                build_window_options,
             },
             cx,
         );
         workspace::install(cx);
 
-        // Startup: restore a window (Zed's main.rs:1424 shape; persistence
-        // is deferred, so this opens a fresh Home), then open any archive
-        // paths from the command line on top of it.
-        let app_state = AppState::global(cx);
+        // Startup: open the startup shell for the snapshotted windowing mode
+        // (persistence is deferred), then open any archive paths from the
+        // command line on top of it.
         let cli_paths = args.paths.clone();
         cx.spawn(async move |cx| {
-            if let Err(e) = restore_or_create_workspace(app_state.clone(), cx).await {
+            if let Err(e) = restore_or_create_workspace(cx).await {
                 fail_to_open_window_async(e, cx);
             }
             if !cli_paths.is_empty() {
-                cx.update(|cx| {
-                    workspace::open_paths(&cli_paths, app_state, Default::default(), cx)
-                        .detach_and_log_err(cx);
-                });
+                cx.update(|cx| workspace::open_archives(&cli_paths, cx));
             }
         })
         .detach();
@@ -496,13 +491,7 @@ fn pump_open_request(request: RawOpenRequest, cx: &mut App) {
             if paths.is_empty() {
                 return;
             }
-            workspace::open_paths(
-                &paths,
-                AppState::global(cx),
-                workspace::OpenOptions::default(),
-                cx,
-            )
-            .detach_and_log_err(cx);
+            workspace::open_archives(&paths, cx);
         }
         behavior => {
             log::info!("open behavior {behavior:?} is not handled yet (paths: {paths:?})");
