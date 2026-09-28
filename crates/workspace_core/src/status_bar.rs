@@ -52,6 +52,7 @@ pub trait StatusItemViewHandle: Any + Send {
 /// and re-broadcasts that pane's active item to every view on activation.
 pub struct StatusBar {
     left_items: Vec<Box<dyn StatusItemViewHandle>>,
+    center_items: Vec<Box<dyn StatusItemViewHandle>>,
     right_items: Vec<Box<dyn StatusItemViewHandle>>,
     active_pane: Entity<Pane>,
     focus_handle: FocusHandle,
@@ -77,6 +78,7 @@ impl Render for StatusBar {
                     .gap_1()
                     .children(self.left_items.iter().map(|item| item.to_any())),
             )
+            .children(self.center_items.iter().map(|item| item.to_any()))
             .right(
                 h_flex()
                     .flex_shrink_0()
@@ -96,6 +98,7 @@ impl StatusBar {
             });
         let mut this = Self {
             left_items: Vec::new(),
+            center_items: Vec::new(),
             right_items: Vec::new(),
             active_pane,
             focus_handle,
@@ -112,6 +115,23 @@ impl StatusBar {
         let active_pane_item = self.active_pane.read(cx).active_item();
         item.set_active_pane_item(active_pane_item.as_deref(), window, cx);
         self.left_items.push(Box::new(item));
+        cx.notify();
+    }
+
+    /// Adds an item to the center zone — between the left and right rows.
+    /// The dock-position toggles sit here (bottom dock toggle) per the
+    /// window-shell design.
+    pub fn add_center_item<T>(
+        &mut self,
+        item: Entity<T>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) where
+        T: 'static + StatusItemView,
+    {
+        let active_pane_item = self.active_pane.read(cx).active_item();
+        item.set_active_pane_item(active_pane_item.as_deref(), window, cx);
+        self.center_items.push(Box::new(item));
         cx.notify();
     }
 
@@ -198,7 +218,12 @@ impl StatusBar {
 
     fn update_active_pane_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active_pane_item = self.active_pane.read(cx).active_item();
-        for item in self.left_items.iter().chain(&self.right_items) {
+        for item in self
+            .left_items
+            .iter()
+            .chain(&self.center_items)
+            .chain(&self.right_items)
+        {
             item.set_active_pane_item(active_pane_item.as_deref(), window, cx);
         }
     }

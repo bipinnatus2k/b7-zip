@@ -38,18 +38,10 @@ struct WindowEntry {
 /// Process-wide list of live workspace windows. The open flow inserts entries
 /// on creation; the `on_window_closed` hook installed by
 /// [`WindowRegistry::install`] removes them.
+#[derive(Default)]
 pub struct WindowRegistry {
     entries: Vec<WindowEntry>,
     _window_closed: Option<gpui::Subscription>,
-}
-
-impl Default for WindowRegistry {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            _window_closed: None,
-        }
-    }
 }
 
 impl Global for WindowRegistry {}

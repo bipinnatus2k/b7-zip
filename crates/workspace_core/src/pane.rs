@@ -23,7 +23,6 @@
 //!   dirty analysis with singleton path equality.
 
 use anyhow::{Result, anyhow};
-use gpui::prelude::FluentBuilder;
 use gpui::{Action as _, App, AppContext as _, AnyElement, AsyncWindowContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt, WeakEntity, Window, div, px};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -43,6 +42,16 @@ use crate::split::{SplitDirection, SplitMode};
 use crate::workspace::{CloseWindow, Workspace, move_item};
 use crate::{ModelEntryId, ModelHandle, WorkspacePath};
 use crate::toolbar::Toolbar;
+
+gpui::actions!(
+    pane,
+    [
+        /// Activates the next tab in the focused pane (wraps around).
+        ActivateNextItem,
+        /// Activates the previous tab in the focused pane (wraps around).
+        ActivatePrevItem,
+    ]
+);
 
 pub enum Event {
     AddItem {
@@ -2077,6 +2086,12 @@ impl Render for Pane {
             .flex_col()
             .size_full()
             .overflow_hidden()
+            .on_action(cx.listener(|this, _: &ActivateNextItem, window, cx| {
+                this.cycle_active_item(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ActivatePrevItem, window, cx| {
+                this.cycle_active_item(-1, window, cx);
+            }))
             .children(tab_bar)
             .child(
                 div()
@@ -2093,6 +2108,17 @@ impl Pane {
     /// entirely for document-window panes; the toolbar is deliberately not
     /// rendered here — the assembly surfaces the active pane's toolbar at
     /// window level so the row follows focus across splits.
+    /// Moves the active tab by `delta` positions, wrapping around both ends.
+    fn cycle_active_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.items_len();
+        if count < 2 {
+            return;
+        }
+        let count = count as isize;
+        let next = (self.active_item_index as isize + delta).rem_euclid(count) as usize;
+        self.activate_item(next, true, true, window, cx);
+    }
+
     fn render_tab_bar(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.should_display_tab_bar {
             return None;

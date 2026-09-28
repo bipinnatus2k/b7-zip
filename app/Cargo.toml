@@ -14,7 +14,9 @@ rfd = { version = "0.15", features = ["xdg-portal", "async-std"] }
 
 [dependencies]
 anyhow.workspace = true
+app_action.workspace = true
 app_constants.workspace = true
+rfd.workspace = true
 assets.workspace = true
 bit7z-rs.workspace = true
 clap.workspace = true

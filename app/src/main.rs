@@ -21,6 +21,7 @@ use crate::init::resource::load_embedded_fonts;
 use crate::init::ui::dump_all_gpui_actions;
 use crate::init::workspace::restore_or_create_workspace;
 use crate::opener::{OpenBehavior, OpenListener, RawOpenRequest};
+use app_action::{NewWindow, OpenArchive, OpenArchiveDialog, Quit};
 use app_constants::APP_NAME;
 use clap::Parser;
 use collections::HashMap;
@@ -437,6 +438,29 @@ fn main() {
             cx,
         );
         workspace::install(cx);
+
+        // App-level action handlers: menus and toolbar buttons dispatch,
+        // these bridge into the open flow (document-level actions keep
+        // waiting for the archive-document layer).
+        cx.on_action(|_: &OpenArchiveDialog, cx| {
+            cx.spawn(async move |cx| {
+                let Some(file) = rfd::AsyncFileDialog::new().pick_file().await else {
+                    return;
+                };
+                let path: PathBuf = file.path().into();
+                cx.update(|cx| workspace::open_archives(&[path], cx));
+            })
+            .detach();
+        });
+        cx.on_action(|action: &OpenArchive, cx| {
+            workspace::open_archives(std::slice::from_ref(&action.0), cx);
+        });
+        cx.on_action(|_: &NewWindow, cx| {
+            if let Err(error) = workspace::open_main_window(cx) {
+                log::error!("new window failed: {error:#}");
+            }
+        });
+        cx.on_action(|_: &Quit, cx| cx.quit());
 
         // Startup: open the startup shell for the snapshotted windowing mode
         // (persistence is deferred), then open any archive paths from the

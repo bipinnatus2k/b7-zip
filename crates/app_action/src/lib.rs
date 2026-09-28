@@ -77,5 +77,9 @@ actions!(
         EnterPassword,
         /// Creates an empty folder under the active directory (F7).
         NewFolder,
+        /// Opens a fresh main window (tabbed shell) regardless of mode.
+        NewWindow,
+        /// Quits the application.
+        Quit,
     ]
 );

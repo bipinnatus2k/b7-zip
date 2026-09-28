@@ -36,6 +36,12 @@ impl MockArchiveItem {
         &self.path
     }
 
+    /// One-line status-bar summary. Placeholder data until the real document
+    /// layer reports actual entry counts.
+    pub fn entry_summary(&self) -> SharedString {
+        "8 个条目（mock）".into()
+    }
+
     fn display_name(&self) -> SharedString {
         self.path
             .file_name()

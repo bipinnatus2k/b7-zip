@@ -60,6 +60,9 @@ pub fn open_archives(paths: &[PathBuf], cx: &mut App) {
                 continue;
             }
         };
+        settings::update(cx, |settings| {
+            settings.push_recent_archive(&canonical.to_string_lossy());
+        });
         match mode {
             WindowingMode::SingleWindow => open_into_main_window(canonical, cx),
             WindowingMode::MultiWindow => open_document_window(Some(canonical), cx),

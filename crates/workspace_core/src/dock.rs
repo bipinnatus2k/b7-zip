@@ -26,11 +26,10 @@
 //!     mirroring the `pane_group.rs` bridge.
 
 use anyhow::Context as _;
-use gpui::{deferred, div, px, Action, Anchor, AnyView, App, AppContext, Axis, Context, Entity, EntityId, FocusHandle, Focusable, Hsla, IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, SharedString, StyleRefinement, Styled, Subscription, WeakEntity, Window, InteractiveElement, StatefulInteractiveElement, ParentElement, AnyElement};
+use gpui::{deferred, div, px, Action, AnyView, App, AppContext, Axis, Context, Entity, EntityId, FocusHandle, Focusable, Hsla, IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, StyleRefinement, Styled, Subscription, WeakEntity, Window, InteractiveElement, StatefulInteractiveElement, ParentElement, AnyElement};
 use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui_kit::base::StyledExt;
-use util::ResultExt as _;
 
 use crate::focus_follows_mouse::FocusFollowsMouse as _;
 use crate::modal_layer::ModalLayer;

@@ -12,9 +12,6 @@
 //! - Window-level commands (dialogs, layout) bind without a context and
 //!   match anywhere in the window.
 
-// use crate::actions::{
-//     ActivateNextWorkspace, ActivatePreviousWorkspace, CloseWorkspace, NewWindow,
-// };
 use app_action::{
     AddFiles, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces, ExtractSelected,
     NavigateUp, NewArchiveDialog, NewFolder, NewWorkspaceDialog, OpenArchiveDialog, RenameEntry,
@@ -30,7 +27,7 @@ pub(crate) const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Number of [`BINDINGS`] [`bindings()`] returns; the test keeps the table and
 /// its documentation honest when rows are added or removed.
 #[cfg(test)]
-const BINDING_COUNT: usize = 23;
+const BINDING_COUNT: usize = 26;
 
 /// The default table, test-visible so its size and ordering stay pinned.
 fn bindings() -> Vec<KeyBinding> {
@@ -44,11 +41,12 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-n", NewWorkspaceDialog, None),
         KeyBinding::new("ctrl-alt-i", app_action::ToggleDevTools, None),
         KeyBinding::new("ctrl-,", app_action::ToggleSettings, None),
-        // Workspace container: tab switching and windowing modes.
-        // KeyBinding::new("ctrl-tab", ActivateNextWorkspace, None),
-        // KeyBinding::new("ctrl-shift-tab", ActivatePreviousWorkspace, None),
-        // KeyBinding::new("ctrl-shift-w", CloseWorkspace, None),
-        // KeyBinding::new("ctrl-alt-n", NewWindow, None),        // Document level: operate on the active archive tab's selection.
+        // Container: tab switching (Ctrl+Tab cycles tabs in the focused
+        // pane) and windowing.
+        KeyBinding::new("ctrl-tab", workspace_core::pane::ActivateNextItem, None),
+        KeyBinding::new("ctrl-shift-tab", workspace_core::pane::ActivatePrevItem, None),
+        KeyBinding::new("ctrl-alt-n", app_action::NewWindow, None),
+        // Document level: operate on the active archive tab's selection.
         KeyBinding::new("f5", ExtractSelected, context),
         KeyBinding::new("f2", RenameEntry, context),
         KeyBinding::new("f7", NewFolder, context),

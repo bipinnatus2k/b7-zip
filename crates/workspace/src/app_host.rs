@@ -20,6 +20,8 @@ use workspace_zed::SettingsBridge;
 use crate::components::app_titlebar::AppTitleBar;
 use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
+use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, SettingsToggle};
+use crate::components::toolbar_items::{ArchiveToolbarItem, WelcomeToolbarItem};
 use crate::components::welcome::{WelcomeScreen, welcome_empty_state};
 use crate::windowing::WindowShape;
 
@@ -87,8 +89,17 @@ impl AppHost {
 
         // A status bar over the initial active pane; core re-broadcasts the
         // pane's active item to each StatusItemView as items are added/closed.
+        // Dock toggles sit at the edges nearest their docks; the bottom/right
+        // toggles wait for their first panels.
         let status_pane = workspace.read(cx).active_pane().clone();
         let status_bar = cx.new(|cx| StatusBar::new(status_pane, window, cx));
+        status_bar.update(cx, |bar, cx| {
+            bar.add_left_item(cx.new(|_| LeftDockToggle), window, cx);
+            bar.add_left_item(cx.new(|_| ActiveItemSummary::new()), window, cx);
+            // bar.add_center_item(cx.new(|_| BottomDockToggle), window, cx);
+            // bar.add_right_item(cx.new(|_| RightDockToggle), window, cx);
+            bar.add_right_item(cx.new(|_| SettingsToggle), window, cx);
+        });
 
         let _subscriptions = vec![cx.subscribe_in(
             &workspace,
@@ -100,9 +111,19 @@ impl AppHost {
                 WorkspaceEvent::ItemRemoved { .. } => {
                     this.maintain_welcome_tab(window, cx);
                 }
+                // Splits create fresh panes with empty toolbars; give each
+                // one the shell's item segments.
+                WorkspaceEvent::PaneAdded(pane) => {
+                    this.register_pane_toolbar_items(pane, window, cx);
+                }
                 _ => {}
             },
         )];
+
+        {
+            let pane = workspace.read(cx).active_pane().clone();
+            this_pane_toolbar_setup(&pane, window, cx);
+        }
 
         let mut this = Self {
             shape,
@@ -151,6 +172,18 @@ impl AppHost {
         self.add_item(Box::new(item), window, cx);
     }
 
+    /// Registers the shell's toolbar segments into a pane's toolbar. Every
+    /// segment views the pane's active tab and shows itself only while its
+    /// own tab kind is active.
+    fn register_pane_toolbar_items(
+        &self,
+        pane: &Entity<Pane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        this_pane_toolbar_setup(pane, window, cx);
+    }
+
     fn add_item(&mut self, item: Box<dyn ItemHandle>, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace.update(cx, |workspace, cx| {
             workspace.add_item_to_active_pane(item, None, true, window, cx)
@@ -191,6 +224,18 @@ impl AppHost {
         }
         None
     }
+}
+
+/// Registers the shell's toolbar segments into a pane's toolbar. Free of any
+/// `AppHost` borrow so the pre-assembly setup can share it with the
+/// `PaneAdded` handler.
+fn this_pane_toolbar_setup(pane: &Entity<Pane>, window: &mut Window, cx: &mut App) {
+    pane.update(cx, |pane, cx| {
+        pane.toolbar().update(cx, |toolbar, cx| {
+            toolbar.add_item(cx.new(|_| WelcomeToolbarItem), window, cx);
+            toolbar.add_item(cx.new(|_| ArchiveToolbarItem), window, cx);
+        });
+    });
 }
 
 impl Render for AppHost {

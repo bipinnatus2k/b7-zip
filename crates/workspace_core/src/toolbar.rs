@@ -12,10 +12,10 @@
 use std::any::Any;
 
 use gpui::{
-    AnyView, App, Context, Entity, EntityId, EventEmitter, InteractiveElement, IntoElement,
+    AnyView, App, Context, Entity, EntityId, EventEmitter, IntoElement,
     KeyContext, ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 
 use crate::item::ItemHandle;
 
