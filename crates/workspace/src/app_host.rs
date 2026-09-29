@@ -20,7 +20,7 @@ use workspace_zed::SettingsBridge;
 use crate::components::app_titlebar::AppTitleBar;
 use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
-use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, SettingsToggle};
+use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, ModeToggleButton};
 use crate::components::toolbar_items::{ArchiveToolbarItem, WelcomeToolbarItem};
 use crate::components::welcome::{WelcomeScreen, welcome_empty_state};
 use crate::windowing::WindowShape;
@@ -94,11 +94,12 @@ impl AppHost {
         let status_pane = workspace.read(cx).active_pane().clone();
         let status_bar = cx.new(|cx| StatusBar::new(status_pane, window, cx));
         status_bar.update(cx, |bar, cx| {
-            bar.add_left_item(cx.new(|_| LeftDockToggle), window, cx);
+            let workspace = workspace.downgrade();
+            bar.add_left_item(cx.new(|_| LeftDockToggle::new(workspace.clone())), window, cx);
             bar.add_left_item(cx.new(|_| ActiveItemSummary::new()), window, cx);
-            // bar.add_center_item(cx.new(|_| BottomDockToggle), window, cx);
-            // bar.add_right_item(cx.new(|_| RightDockToggle), window, cx);
-            bar.add_right_item(cx.new(|_| SettingsToggle), window, cx);
+            // bar.add_center_item(cx.new(|_| BottomDockToggle::new(...)), window, cx);
+            // bar.add_right_item(cx.new(|_| RightDockToggle::new(...)), window, cx);
+            bar.add_right_item(cx.new(|_| ModeToggleButton::new(workspace)), window, cx);
         });
 
         let _subscriptions = vec![cx.subscribe_in(
@@ -156,15 +157,65 @@ impl AppHost {
 
     /// Opens an archive inside this shell, enforcing the single-tab rule:
     /// an item for the same canonical path already present in any pane is
-    /// activated instead of duplicated (CONTEXT.md 压缩文档).
-    pub fn open_archive_document(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// activated instead of duplicated (CONTEXT.md 压缩文档). Opening while
+    /// the welcome state is front-and-center transitions IN PLACE — the
+    /// welcome tab becomes the archive tab (CONTEXT.md 空态, same in both
+    /// window shapes); opening onto a loaded tab adds a new one next to it.
+    pub fn open_archive_document(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some((pane, index)) = self.find_archive_item(&path, cx) {
             pane.update(cx, |pane, cx| {
                 pane.activate_item(index, true, true, window, cx)
             });
             return;
         }
+
+        let welcome_item_id = self.active_welcome_item_id(cx);
         self.add_archive_item(path, window, cx);
+        if let Some(item_id) = welcome_item_id {
+            self.close_item_everywhere(item_id, window, cx);
+        }
+    }
+
+    /// The active tab's id when it is the welcome (empty state) tab.
+    fn active_welcome_item_id(&self, cx: &App) -> Option<gpui::EntityId> {
+        let pane = self.workspace.read(cx).active_pane();
+        let active = pane.read(cx).active_item()?;
+        active
+            .to_any()
+            .downcast::<WelcomeScreen>()
+            .ok()
+            .map(|_| active.item_id())
+    }
+
+    /// Closes an item wherever it lives. The item is clean by construction
+    /// here (only the welcome tab qualifies), so no save prompt can appear.
+    fn close_item_everywhere(
+        &self,
+        item_id: gpui::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace.update(cx, |workspace, cx| {
+            for pane in workspace.panes() {
+                if pane.read(cx).index_for_item_id(item_id).is_some() {
+                    pane.update(cx, |pane, cx| {
+                        pane.close_item_by_id(
+                            item_id,
+                            workspace_core::item::SaveIntent::Close,
+                            window,
+                            cx,
+                        )
+                        .detach();
+                    });
+                    return;
+                }
+            }
+        });
     }
 
     fn add_archive_item(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {

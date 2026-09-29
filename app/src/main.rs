@@ -385,6 +385,17 @@ fn main() {
         // settings and uploads leftover reports from previous runs.
         settings::init(cx);
 
+        // Test entry: `--windowing-mode` overrides and persists the mode
+        // before the startup snapshot is taken below.
+        if let Some(mode) = args.windowing_mode {
+            settings::update(cx, |settings| {
+                settings.windowing_mode = match mode {
+                    WindowingModeArg::SingleWindow => settings::WindowingMode::SingleWindow,
+                    WindowingModeArg::MultiWindow => settings::WindowingMode::MultiWindow,
+                };
+            });
+        }
+
         #[cfg(target_os = "windows")]
         etw_tracing_ui::init(cx);
 
@@ -523,12 +534,24 @@ fn pump_open_request(request: RawOpenRequest, cx: &mut App) {
     }
 }
 
+/// CLI spelling of `settings::WindowingMode`.
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+enum WindowingModeArg {
+    SingleWindow,
+    MultiWindow,
+}
+
 /// Command-line arguments. Only positional file paths are accepted.
 #[derive(Parser, Debug)]
 #[command(name = "bit7zfm", max_term_width = 100)]
 struct Args {
     /// Archive paths to open.
     paths: Vec<PathBuf>,
+
+    /// Overrides the persisted windowing mode for this launch (test entry for
+    /// the mode switch; the value is also written back to settings).
+    #[arg(long, value_enum)]
+    windowing_mode: Option<WindowingModeArg>,
 
     /// Sets a custom directory for all user data (e.g., database, extensions, logs).
     /// This overrides the default platform-specific data directory location:

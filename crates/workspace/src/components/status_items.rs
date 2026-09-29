@@ -1,34 +1,40 @@
-//! Status bar items: the dock-position toggles and the active-tab summary.
-//! Each dock button sits at the status-bar edge nearest the dock it toggles
-//! (left dock → far left, bottom → center, right → far right), per the
-//! window-shell design. The bottom/right docks have no panels yet, so their
+//! Status bar items: the dock-position toggles, the mode-switch test entry,
+//! and the active-tab summary. Each dock button sits at the status-bar edge
+//! nearest the dock it toggles (left dock → far left, bottom → center,
+//! right → far right). The bottom/right docks have no panels yet, so their
 //! buttons stay commented out until those panels land.
+//!
+//! The toggles call `Workspace::toggle_dock` directly instead of dispatching
+//! the `Toggle*Dock` actions: action dispatch follows the focus path, and a
+//! click on a status-bar button leaves the workspace subtree (or nothing at
+//! all) focused, so the workspace's own handlers never saw those actions.
 
-use gpui::{Action, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, px};
+use gpui::{
+    AppContext, Context, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity,
+    Window, div, px,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use workspace_core::dock;
+use settings::WindowingMode;
 use workspace_core::item::ItemHandle;
+use workspace_core::panel::DockPosition;
 use workspace_core::status_bar::StatusItemView;
+use workspace_core::workspace::Workspace;
 
 use crate::components::mock_archive::MockArchiveItem;
-
-/// A status-bar button that dispatches an action (dock toggles, settings).
-fn status_toggle_button(icon: IconName, action: Box<dyn Action>) -> Button {
-    Button::new(SharedString::from(format!(
-        "dock-toggle-{}",
-        icon.path().replace('/', "-")
-    )))
-    .ghost()
-    .icon(Icon::new(icon).size(px(14.)))
-    .on_click(move |_event, window, cx| {
-        window.dispatch_action(action.boxed_clone(), cx);
-    })
-}
+use crate::components::mode_switch::{ModeSwitchNotification, ModeSwitchToast};
 
 /// Toggles the left dock. Lives at the far left of the status bar.
-pub struct LeftDockToggle;
+pub struct LeftDockToggle {
+    workspace: WeakEntity<Workspace>,
+}
+
+impl LeftDockToggle {
+    pub fn new(workspace: WeakEntity<Workspace>) -> Self {
+        Self { workspace }
+    }
+}
 
 impl StatusItemView for LeftDockToggle {
     fn set_active_pane_item(
@@ -42,25 +48,41 @@ impl StatusItemView for LeftDockToggle {
 
 impl Render for LeftDockToggle {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        status_toggle_button(IconName::PanelLeft, Box::new(dock::ToggleLeftDock))
+        let workspace = self.workspace.clone();
+        Button::new("status-toggle-left-dock")
+            .ghost()
+            .icon(Icon::new(IconName::PanelLeft).size(px(14.)))
+            .on_click(move |_event, window, cx| {
+                if let Some(workspace) = workspace.upgrade() {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.toggle_dock(DockPosition::Left, window, cx)
+                    });
+                }
+            })
     }
 }
 
 // /// Toggles the bottom dock (center of the status bar). Enable together with
-// /// the first bottom-dock panel.
+// /// the first bottom-dock panel: same shape as [`LeftDockToggle`] with
+// /// `IconName::PanelBottom` and `DockPosition::Bottom`.
 // pub struct BottomDockToggle;
-//
-// impl StatusItemView for BottomDockToggle { ... same shape ... }
-// impl Render for BottomDockToggle {
-//     fn render(...) -> impl IntoElement {
-//         dock_toggle_button(IconName::PanelBottom, Box::new(dock::ToggleBottomDock))
-//     }
-// }
 
-/// Opens settings. Lives at the far right of the status bar.
-pub struct SettingsToggle;
+/// Switches the windowing mode (the test entry for the snapshot semantics):
+/// persists the other mode to settings — effective next launch — and surfaces
+/// a toast plus a notification announcing the switch. Lives at the far right
+/// of the status bar; replaced by the real settings panel entry once that
+/// lands.
+pub struct ModeToggleButton {
+    workspace: WeakEntity<Workspace>,
+}
 
-impl StatusItemView for SettingsToggle {
+impl ModeToggleButton {
+    pub fn new(workspace: WeakEntity<Workspace>) -> Self {
+        Self { workspace }
+    }
+}
+
+impl StatusItemView for ModeToggleButton {
     fn set_active_pane_item(
         &mut self,
         _active_pane_item: Option<&dyn ItemHandle>,
@@ -70,9 +92,38 @@ impl StatusItemView for SettingsToggle {
     }
 }
 
-impl Render for SettingsToggle {
+impl Render for ModeToggleButton {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        status_toggle_button(IconName::Settings, Box::new(app_action::ToggleSettings))
+        let workspace = self.workspace.clone();
+        Button::new("status-mode-toggle")
+            .ghost()
+            .icon(Icon::new(IconName::Settings).size(px(14.)))
+            .on_click(move |_event, _window, cx| {
+                let new_mode = settings::update(cx, |settings| {
+                    settings.windowing_mode = match settings.windowing_mode {
+                        WindowingMode::SingleWindow => WindowingMode::MultiWindow,
+                        WindowingMode::MultiWindow => WindowingMode::SingleWindow,
+                    };
+                    settings.windowing_mode
+                });
+                let message = match new_mode {
+                    WindowingMode::SingleWindow => "窗口模式已切换为：单窗口（重启后生效）",
+                    WindowingMode::MultiWindow => "窗口模式已切换为：多窗口（重启后生效）",
+                };
+
+                let Some(workspace) = workspace.upgrade() else {
+                    return;
+                };
+                workspace.update(cx, |workspace, cx| {
+                    let toast = cx.new(|cx| ModeSwitchToast::new(message, cx));
+                    workspace.show_toast(toast, cx);
+                    workspace.show_notification(
+                        workspace_core::notifications::NotificationId::named(SharedString::new_static("mode-switch")),
+                        cx,
+                        |cx| cx.new(|cx| ModeSwitchNotification::new(message, cx)),
+                    );
+                });
+            })
     }
 }
 
