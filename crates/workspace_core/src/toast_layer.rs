@@ -10,7 +10,7 @@ use std::{
 use gpui::{div, AnyView, Context, DismissEvent, Entity, EntityId, FocusHandle, IntoElement, ManagedView, MouseButton, Render, Subscription, Task, Window, Styled, ParentElement, px, InteractiveElement, StatefulInteractiveElement, ElementId, SharedString, App};
 use gpui_kit::base::{h_flex, v_flex};
 
-const DEFAULT_TOAST_DURATION: Duration = Duration::from_secs(10);
+const DEFAULT_TOAST_DURATION: Duration = Duration::from_secs(4);
 const MINIMUM_RESUME_DURATION: Duration = Duration::from_millis(800);
 
 pub trait ToastView: ManagedView {

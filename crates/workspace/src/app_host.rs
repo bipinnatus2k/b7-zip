@@ -22,7 +22,7 @@ use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
 use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, ModeToggleButton};
 use crate::components::toolbar_items::{ArchiveToolbarItem, WelcomeToolbarItem};
-use crate::components::welcome::{WelcomeScreen, welcome_empty_state};
+use crate::components::welcome::WelcomeScreen;
 use crate::windowing::WindowShape;
 
 /// The neutral `WorkspaceModel` stand-in for the archive project model; the
@@ -141,12 +141,15 @@ impl AppHost {
             _subscriptions,
         };
 
-        match shape {
-            WindowShape::Main => this.maintain_welcome_tab(window, cx),
-            WindowShape::Document => {
-                if let Some(path) = document_path {
-                    this.add_archive_item(path, window, cx);
-                }
+        // Every window starts on the welcome state (CONTEXT.md 空态): the
+        // main window shows it as a tab, the document window as its content
+        // with the strip hidden. Opening an archive replaces it in place, so
+        // the workspace — and with it the toast/notification layers — is
+        // always mounted.
+        this.maintain_welcome_tab(window, cx);
+        if shape == WindowShape::Document {
+            if let Some(path) = document_path {
+                this.open_archive_document(path, window, cx);
             }
         }
 
@@ -247,12 +250,10 @@ impl AppHost {
         });
     }
 
-    /// Main windows only: when no pane holds an item, add the welcome tab so
-    /// closing the last tab lands on the empty state instead of a bare shell.
+    /// When no pane holds an item, add the welcome item: closing the last
+    /// tab lands on the empty state instead of a bare shell, and document
+    /// windows boot into theirs. The workspace stays mounted either way.
     fn maintain_welcome_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shape != WindowShape::Main {
-            return;
-        }
         let has_items = self
             .workspace
             .read(cx)
@@ -307,22 +308,6 @@ impl Render for AppHost {
             .toolbar()
             .clone();
 
-        // An empty document window shows the welcome content instead of the
-        // workspace; loading an archive swaps the workspace back in.
-        let center = if self.shape == WindowShape::Document
-            && self.workspace.read(cx).active_pane().read(cx).items_len() == 0
-        {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(welcome_empty_state())
-                .into_any_element()
-        } else {
-            div().size_full().child(self.workspace.clone()).into_any_element()
-        };
-
         div()
             .id("root")
             .flex()
@@ -335,7 +320,7 @@ impl Render for AppHost {
                     .border_b_1()
                     .child(toolbar),
             )
-            .child(div().flex_1().min_h_0().child(center))
+            .child(div().flex_1().min_h_0().child(self.workspace.clone()))
             .child(
                 div()
                     .flex_shrink_0()
