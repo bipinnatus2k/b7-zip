@@ -26,6 +26,7 @@ use anyhow::{Result, anyhow};
 use gpui::{Action as _, App, AppContext as _, AnyElement, AsyncWindowContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt, WeakEntity, Window, div, px};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::tab::{Tab, TabBar};
 use std::cmp;
 use std::collections::{HashMap, HashSet};
@@ -54,6 +55,9 @@ gpui::actions!(
 );
 
 pub enum Event {
+    /// The tab strip's "+" button was clicked. Core does not decide what a
+    /// new tab is — the assembly answers (a welcome tab in main windows).
+    NewTabRequested,
     AddItem {
         item: Box<dyn ItemHandle>,
     },
@@ -88,6 +92,7 @@ pub enum Event {
 impl std::fmt::Debug for Event {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Event::NewTabRequested => f.write_str("NewTabRequested"),
             Event::AddItem { item } => f
                 .debug_struct("AddItem")
                 .field("item", &item.item_id())
@@ -2098,6 +2103,8 @@ impl Render for Pane {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
+                    .flex()
+                    .flex_col()
                     .child(content),
             )
     }
@@ -2161,6 +2168,15 @@ impl Pane {
                 .track_scroll(&self.tab_bar_scroll_handle)
                 .selected_index(active_index)
                 .children(tabs)
+                .suffix(
+                    Button::new("pane-new-tab")
+                        .ghost()
+                        .icon(Icon::new(IconName::Plus).size(px(14.)))
+                        .on_click(cx.listener(|_this, _event, _window, cx| {
+                            cx.emit(Event::NewTabRequested);
+                        }))
+                        .into_any_element(),
+                )
                 .into_any_element(),
         )
     }

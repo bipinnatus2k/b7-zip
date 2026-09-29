@@ -117,6 +117,12 @@ impl AppHost {
                 WorkspaceEvent::PaneAdded(pane) => {
                     this.register_pane_toolbar_items(pane, window, cx);
                 }
+                // The tab strip's "+" asks for a new tab; a welcome tab is
+                // the empty-state answer (CONTEXT.md 空态).
+                WorkspaceEvent::NewTabRequested => {
+                    let welcome = cx.new(|cx| WelcomeScreen::new(cx));
+                    this.add_item(Box::new(welcome), window, cx);
+                }
                 _ => {}
             },
         )];

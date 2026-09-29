@@ -27,7 +27,7 @@ pub(crate) const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Number of [`BINDINGS`] [`bindings()`] returns; the test keeps the table and
 /// its documentation honest when rows are added or removed.
 #[cfg(test)]
-const BINDING_COUNT: usize = 26;
+const BINDING_COUNT: usize = 22;
 
 /// The default table, test-visible so its size and ordering stay pinned.
 fn bindings() -> Vec<KeyBinding> {

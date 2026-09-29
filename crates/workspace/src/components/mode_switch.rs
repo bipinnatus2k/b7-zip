@@ -4,9 +4,8 @@
 //! layers end-to-end while the mode-switch flow is verified.
 
 use gpui::{
-    App, AppContext, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    px, prelude::FluentBuilder as _,
+    App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, Window, div, px,
 };
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};

@@ -1155,8 +1155,8 @@ impl Render for Dock {
                 .track_focus(&self.focus_handle(cx))
                 .focus_follows_mouse(self.focus_follows_mouse, cx)
                 .flex()
-                .bg(DOCK_PANEL_BACKGROUND)
-                .border_color(DOCK_BORDER)
+                // .bg(DOCK_PANEL_BACKGROUND)
+                // .border_color(DOCK_BORDER)
                 .overflow_hidden()
                 .map(|this| match self.position().axis() {
                     // Width and height are always set on the workspace wrapper

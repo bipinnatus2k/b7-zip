@@ -43,10 +43,11 @@ use gpui::{
     Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px, relative,
 };
 use gpui_kit::base::h_flex;
+use gpui_kit::component::ActiveTheme;
 use util::ResultExt as _;
 
 use crate::dock::{
-    DOCK_BORDER, DOCK_PANEL_BACKGROUND, Dock, DockData, DockStructure, DraggedDock, PanelHandle,
+    DOCK_BORDER, Dock, DockData, DockStructure, DraggedDock, PanelHandle,
     RESIZE_HANDLE_SIZE, ToggleBottomDock, ToggleLeftDock, ToggleRightDock,
 };
 use crate::item::{Item, ItemHandle, SaveIntent, WeakItemHandle};
@@ -94,6 +95,9 @@ pub enum Event {
     /// follows focus across splits — the toolbar row, status items, dock
     /// panel contents — re-resolves its source pane on this event.
     ActivePaneChanged,
+    /// A pane's tab strip requested a new tab (its "+" button); the
+    /// assembly decides what to open.
+    NewTabRequested,
     ItemAdded {
         item: Box<dyn ItemHandle>,
     },
@@ -1662,6 +1666,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
+            pane::Event::NewTabRequested => {
+                cx.emit(Event::NewTabRequested);
+            }
             pane::Event::AddItem { item } => {
                 item.added_to_pane(self, pane.clone(), window, cx);
                 cx.emit(Event::ItemAdded {
@@ -1817,7 +1824,7 @@ impl Render for Workspace {
             .child(
                 div()
                     .id("workspace")
-                    .bg(DOCK_PANEL_BACKGROUND)
+                    .bg(cx.theme().background)
                     .relative()
                     .flex_1()
                     .w_full()
@@ -2068,7 +2075,7 @@ impl Render for Workspace {
                             .absolute()
                             .overflow_hidden()
                             .border_color(DOCK_BORDER)
-                            .bg(DOCK_PANEL_BACKGROUND)
+                            .bg(cx.theme().background)
                             .child(zoomed_view)
                             .inset_0()
                             .shadow_lg();
