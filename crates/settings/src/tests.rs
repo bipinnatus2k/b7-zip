@@ -8,9 +8,9 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::backend::{MemBackend, SettingsBackend};
-use crate::key::{Key, KvBase, KvKind, KeyMeta};
+use crate::key::{Key, KeyMeta, KvBase, KvKind};
 use crate::leaf::{Json, KvLeaf};
-use crate::registry::{validate_paths, RegisteredKey};
+use crate::registry::{RegisteredKey, validate_paths};
 use crate::{flush, init_with_backend, update};
 
 fn meta(base: KvBase, nullable: bool) -> KeyMeta {

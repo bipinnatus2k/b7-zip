@@ -18,12 +18,15 @@
 //!   * `cx.theme().colors()` reads become [`gpui`] color constants; the theme
 //!     bridge (UI rendering interface) replaces them with live theme colors.
 
-use gpui::{div, Along, AnyView, AnyWeakView, App, Axis, Bounds, Entity, Hsla, IntoElement, Pixels, Point, StyleRefinement, WeakEntity, Window, Element, Styled, ParentElement};
-use gpui::prelude::FluentBuilder;
-use gpui_kit::base::StyledExt;
 use crate::leader::LeaderDecoration;
 use crate::pane::Pane;
 use crate::split::SplitDirection;
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    Along, AnyView, AnyWeakView, App, Axis, Bounds, Element, Entity, Hsla, IntoElement,
+    ParentElement, Pixels, Point, StyleRefinement, Styled, WeakEntity, Window, div,
+};
+use gpui_kit::base::StyledExt;
 
 pub const HANDLE_HITBOX_SIZE: f32 = 4.0;
 const HORIZONTAL_MIN_SIZE: f32 = 80.;
@@ -965,7 +968,11 @@ mod element {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use gpui::{px, relative, size, Along, AnyElement, App, Axis, BorderStyle, Bounds, CursorStyle, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, IntoElement, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Size, Style, Window};
+    use gpui::{
+        Along, AnyElement, App, Axis, BorderStyle, Bounds, CursorStyle, Element, ElementId,
+        GlobalElementId, Hitbox, HitboxBehavior, IntoElement, MouseDownEvent, MouseMoveEvent,
+        MouseUpEvent, ParentElement, Pixels, Point, Size, Style, Window, px, relative, size,
+    };
     use parking_lot::Mutex;
     use smallvec::SmallVec;
 

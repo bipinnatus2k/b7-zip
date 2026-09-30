@@ -7,7 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{div, AnyView, Context, DismissEvent, Entity, EntityId, FocusHandle, IntoElement, ManagedView, MouseButton, Render, Subscription, Task, Window, Styled, ParentElement, px, InteractiveElement, StatefulInteractiveElement, ElementId, SharedString, App};
+use gpui::{
+    AnyView, App, Context, DismissEvent, ElementId, Entity, EntityId, FocusHandle,
+    InteractiveElement, IntoElement, ManagedView, MouseButton, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
+};
 use gpui_kit::base::{h_flex, v_flex};
 
 const DEFAULT_TOAST_DURATION: Duration = Duration::from_secs(4);
@@ -240,8 +244,7 @@ impl Render for ToastLayer {
                             }),
                         )
                         .child(active_toast.toast.view()),
-                )
-                // .animate_in(AnimationDirection::FromBottom, true),
+                ), // .animate_in(AnimationDirection::FromBottom, true),
         )
     }
 }
@@ -249,7 +252,9 @@ impl Render for ToastLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext, EventEmitter, Focusable, SharedString, TestAppContext, VisualTestContext};
+    use gpui::{
+        AppContext, EventEmitter, Focusable, SharedString, TestAppContext, VisualTestContext,
+    };
 
     struct ToyToast {
         focus_handle: FocusHandle,

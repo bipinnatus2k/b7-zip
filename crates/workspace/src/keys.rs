@@ -4,7 +4,7 @@
 //! CONTEXT.md 设置 / 最近打开: the future settings panel will not show it).
 
 pub mod general {
-    use settings::keys;
+
 
     /// Session-level windowing mode (CONTEXT.md 窗口模式): where newly
     /// opened archives go. The binary snapshots it into
@@ -33,7 +33,7 @@ pub mod general {
 
 pub mod recents {
     use gpui::App;
-    use settings::{keys, update};
+    use settings::update;
 
     settings::keys! {
         /// 最近打开

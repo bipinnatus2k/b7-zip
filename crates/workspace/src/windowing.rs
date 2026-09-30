@@ -120,11 +120,7 @@ impl WindowRegistry {
     /// Records that the given window now shows `path` (an empty startup
     /// document window took its first archive).
     pub fn set_document_path(&mut self, window: AnyWindowHandle, path: PathBuf) {
-        if let Some(entry) = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.window == window)
-        {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.window == window) {
             entry.document_path = Some(path);
         }
     }
@@ -138,12 +134,7 @@ pub fn activate_any_window(cx: &mut App) -> bool {
     let target = registry
         .main_window()
         .map(|registered| registered.window)
-        .or_else(|| {
-            registry
-                .entries
-                .last()
-                .map(|entry| entry.window)
-        });
+        .or_else(|| registry.entries.last().map(|entry| entry.window));
     let Some(window) = target else {
         return false;
     };

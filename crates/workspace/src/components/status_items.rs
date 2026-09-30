@@ -119,7 +119,9 @@ impl Render for ModeToggleButton {
                     let toast = cx.new(|cx| ModeSwitchToast::new(message, cx));
                     workspace.show_toast(toast, cx);
                     workspace.show_notification(
-                        workspace_core::notifications::NotificationId::named(SharedString::new_static("mode-switch")),
+                        workspace_core::notifications::NotificationId::named(
+                            SharedString::new_static("mode-switch"),
+                        ),
                         cx,
                         |cx| cx.new(|cx| ModeSwitchNotification::new(message, cx)),
                     );

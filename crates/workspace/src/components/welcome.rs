@@ -1,15 +1,21 @@
-use gpui::{div, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, px};
+use gpui::{
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task,
+    WeakEntity, Window, div, px,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
+use gpui_kit::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use gpui_kit::component::{h_flex, v_flex};
 
 use ui::components::responsive::{ContainerSize, Responsive};
 use workspace_core::item::{Item, ItemEvent, SaveOptions, SerializableItem};
-use workspace_core::{ModelHandle, WorkspaceId, WorkspacePath};
 use workspace_core::layout::ItemId;
 use workspace_core::workspace::Workspace;
+use workspace_core::{ModelHandle, WorkspaceId, WorkspacePath};
 
 pub(crate) struct WelcomeScreen {
     focus_handle: FocusHandle,
@@ -18,7 +24,7 @@ pub(crate) struct WelcomeScreen {
 impl WelcomeScreen {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            focus_handle: cx.focus_handle()
+            focus_handle: cx.focus_handle(),
         }
     }
 }
@@ -29,13 +35,9 @@ impl Focusable for WelcomeScreen {
     }
 }
 
-pub(crate) enum WelcomeScreenEvent {
+pub(crate) enum WelcomeScreenEvent {}
 
-}
-
-impl EventEmitter<WelcomeScreenEvent> for WelcomeScreen {
-
-}
+impl EventEmitter<WelcomeScreenEvent> for WelcomeScreen {}
 
 impl Item for WelcomeScreen {
     type Event = WelcomeScreenEvent;
@@ -168,13 +170,11 @@ fn welcome_actions() -> gpui::AnyElement {
                 .flex_wrap()
                 .justify_center()
                 .gap_2()
-                .child(
-                    Button::new("open-archive")
-                        .label("打开压缩包")
-                        .on_click(|_event, window, cx| {
-                            window.dispatch_action(Box::new(app_action::OpenArchiveDialog), cx);
-                        }),
-                )
+                .child(Button::new("open-archive").label("打开压缩包").on_click(
+                    |_event, window, cx| {
+                        window.dispatch_action(Box::new(app_action::OpenArchiveDialog), cx);
+                    },
+                ))
                 .child(
                     Button::new("new-archive")
                         .secondary()

@@ -93,10 +93,7 @@ fn open_into_main_window(path: PathBuf, cx: &mut App) {
 /// startup document window with it, or opens a new document window.
 fn open_document_window(path: Option<PathBuf>, cx: &mut App) {
     if let Some(path) = path.as_ref() {
-        if let Some(existing) = cx
-            .global::<WindowRegistry>()
-            .document_window_for_path(path)
-        {
+        if let Some(existing) = cx.global::<WindowRegistry>().document_window_for_path(path) {
             activate(existing, cx);
             return;
         }
@@ -135,7 +132,9 @@ fn fill_empty_document_window(empty: RegisteredWindow, path: PathBuf, cx: &mut A
         return;
     };
     let result = empty.window.update(cx, |_, window, cx| {
-        host.update(cx, |host, cx| host.open_archive_document(path.clone(), window, cx))
+        host.update(cx, |host, cx| {
+            host.open_archive_document(path.clone(), window, cx)
+        })
     });
     match result {
         Ok(()) => cx

@@ -26,5 +26,6 @@ workspace_zed = { path = "../workspace_zed" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+settings.workspace = true
 util.workspace = true
 workspace_sqlite = { path = "../workspace_sqlite", features = ["test-support"] }

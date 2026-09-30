@@ -35,9 +35,9 @@
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
-use quote::{format_ident, quote, ToTokens};
+use quote::{ToTokens, format_ident, quote};
 use syn::parse::{Parse, ParseStream};
-use syn::{braced, parse_macro_input, Attribute, Expr, Ident, LitStr, Token, Type, Visibility};
+use syn::{Attribute, Expr, Ident, LitStr, Token, Type, Visibility, braced, parse_macro_input};
 
 /// Declares one settings key group. See the crate docs for the DSL.
 #[proc_macro]
@@ -137,7 +137,7 @@ fn parse_items(input: ParseStream) -> syn::Result<Vec<Item>> {
             let content;
             braced!(content in input);
             let sub_items = parse_items(&content)?;
-            if !input.is_empty() {
+            if input.peek(Token![,]) {
                 input.parse::<Token![,]>()?;
             }
             items.push(Item::Sub {
@@ -333,7 +333,7 @@ fn kind_of(ty: &Type) -> (KindBase, bool) {
     match last.ident.to_string().as_str() {
         "bool" => (KindBase::Bool, false),
         "i64" | "u64" => (KindBase::Int, false),
-        "f64" => (KindBase::Float, false),
+        "f32" | "f64" => (KindBase::Float, false),
         "String" => (KindBase::Str, false),
         "Vec" => (KindBase::StrList, false),
         "Json" => (KindBase::Json, false),

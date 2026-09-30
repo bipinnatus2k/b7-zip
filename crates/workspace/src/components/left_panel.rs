@@ -1,7 +1,12 @@
-use gpui::{div, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Window, Styled, ParentElement, px, Pixels, AnyElement, Action};
+use gpui::{
+    Action, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Pixels, Render, Styled, Window, div, px,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
-use gpui_kit::component::sidebar::{Sidebar, SidebarCollapsible, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem};
+use gpui_kit::component::sidebar::{
+    Sidebar, SidebarCollapsible, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
+};
 use workspace_core::panel::{DockPosition, Panel, PanelEvent};
 
 pub struct FilesPanel {
@@ -27,46 +32,30 @@ impl Focusable for FilesPanel {
 impl EventEmitter<PanelEvent> for FilesPanel {}
 
 impl Render for FilesPanel {
-    fn render(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .flex_1()
-            .p_2()
-            .child(
-                Sidebar::new("file_sidebar")
-                    .collapsible(SidebarCollapsible::None)
-                    .child(
-                        SidebarGroup::new("Folders")
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex_1().p_2().child(
+            Sidebar::new("file_sidebar")
+                .collapsible(SidebarCollapsible::None)
+                .child(
+                    SidebarGroup::new("Folders").child(
+                        SidebarMenu::new()
                             .child(
-                                SidebarMenu::new()
-                                    .child(
-                                        SidebarMenuItem::new("src")
-                                            .icon(IconName::FolderOpen)
-                                            .active(true)
-                                            .children([
-                                                SidebarMenuItem::new("components")
-                                                    .icon(IconName::Folder),
-                                                SidebarMenuItem::new("utils")
-                                                    .icon(IconName::Folder),
-                                                SidebarMenuItem::new("main.rs")
-                                                    .icon(IconName::FileCode)
-                                                    .active(true),
-                                            ])
-                                    )
-                                    .child(
-                                        SidebarMenuItem::new("tests")
-                                            .icon(IconName::Folder)
-                                    )
-                                    .child(
-                                        SidebarMenuItem::new("Cargo.toml")
-                                            .icon(IconName::FileText)
-                                    )
+                                SidebarMenuItem::new("src")
+                                    .icon(IconName::FolderOpen)
+                                    .active(true)
+                                    .children([
+                                        SidebarMenuItem::new("components").icon(IconName::Folder),
+                                        SidebarMenuItem::new("utils").icon(IconName::Folder),
+                                        SidebarMenuItem::new("main.rs")
+                                            .icon(IconName::FileCode)
+                                            .active(true),
+                                    ]),
                             )
-                    )
-            )
+                            .child(SidebarMenuItem::new("tests").icon(IconName::Folder))
+                            .child(SidebarMenuItem::new("Cargo.toml").icon(IconName::FileText)),
+                    ),
+                ),
+        )
     }
 }
 impl Panel for FilesPanel {

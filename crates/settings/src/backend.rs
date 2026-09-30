@@ -180,7 +180,10 @@ fn nest_one(root: &mut KvValue, path: &str, value: &KvValue) {
 }
 
 /// Walks (creating on the way) to the object map that holds `path`'s leaf.
-fn descend<'a>(node: &'a mut KvValue, path: &str) -> Option<&'a mut serde_json::Map<String, KvValue>> {
+fn descend<'a>(
+    node: &'a mut KvValue,
+    path: &str,
+) -> Option<&'a mut serde_json::Map<String, KvValue>> {
     let mut segments = path.split('.');
     let _last = segments.next_back()?;
     let mut node = node;

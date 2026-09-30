@@ -22,6 +22,7 @@ gpui.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
+settings_leaf.workspace = true
 smallvec.workspace = true
 gpui-kit.workspace = true
 util.workspace = true

@@ -34,6 +34,7 @@ members = [
     "crates/release_channel",
     "crates/session",
     "crates/settings",
+    "crates/settings_leaf",
     "crates/settings_macros",
     "crates/signals",
     "crates/streaming_diff",
@@ -116,6 +117,7 @@ release_channel = { path = "crates/release_channel" }
 rope = { path = "crates/rope" }
 session = { path = "crates/session" }
 settings = { path = "crates/settings" }
+settings_leaf = { path = "crates/settings_leaf" }
 settings_macros = { path = "crates/settings_macros" }
 system_specs = { path = "crates/system_specs" }
 task = { path = "crates/task" }

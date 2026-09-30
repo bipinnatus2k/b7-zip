@@ -8,8 +8,8 @@
 //! render disabled for now.
 
 use gpui::{Context, EventEmitter, IntoElement, ParentElement, Render, Styled, Window};
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::Disableable;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use workspace_core::item::ItemHandle;
 use workspace_core::toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
@@ -28,8 +28,8 @@ impl ToolbarItemView for WelcomeToolbarItem {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> ToolbarItemLocation {
-        let is_welcome = active_pane_item
-            .is_some_and(|item| item.to_any().downcast::<WelcomeScreen>().is_ok());
+        let is_welcome =
+            active_pane_item.is_some_and(|item| item.to_any().downcast::<WelcomeScreen>().is_ok());
         if is_welcome {
             ToolbarItemLocation::PrimaryLeft
         } else {

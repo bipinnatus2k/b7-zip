@@ -128,8 +128,10 @@ impl Render for MockArchiveItem {
             .gap_2()
             .child(div().text_size(gpui::px(18.0)).child(self.display_name()))
             .child(div().child(format!("mock archive — {}", self.path.display())))
-            .children(entries.into_iter().map(|name| {
-                div().px_2().py_1().child(format!("  {name}"))
-            }))
+            .children(
+                entries
+                    .into_iter()
+                    .map(|name| div().px_2().py_1().child(format!("  {name}"))),
+            )
     }
 }

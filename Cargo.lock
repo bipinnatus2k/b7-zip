@@ -7560,8 +7560,17 @@ dependencies = [
  "paths",
  "serde",
  "serde_json",
+ "settings_leaf",
  "settings_macros",
  "tempfile",
+]
+
+[[package]]
+name = "settings_leaf"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -10303,6 +10312,7 @@ dependencies = [
  "log",
  "serde",
  "settings",
+ "settings_leaf",
  "ui",
  "workspace_core",
  "workspace_zed",
@@ -10319,6 +10329,7 @@ dependencies = [
  "log",
  "parking_lot",
  "serde",
+ "settings_leaf",
  "smallvec",
  "util",
 ]
@@ -10331,6 +10342,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
+ "settings",
  "ui",
  "util",
  "workspace_core",
@@ -10379,6 +10391,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "regex",
+ "settings",
  "thiserror 2.0.21",
  "util",
  "workspace_core",

@@ -37,11 +37,11 @@ mod tests;
 extern crate self as settings;
 
 pub use backend::{BackendError, JsonFileBackend, MemBackend, SettingsBackend};
-pub use key::{Key, KvBase, KvKind, KeyMeta};
-pub use leaf::{Json, KvLeaf, KvValue};
-pub use registry::{registered_keys, validate_paths, validate_registry, RegisteredKey};
+pub use key::{Key, KeyMeta, KvBase, KvKind};
+pub use leaf::{impl_kv_string_enum, Json, KvLeaf, KvValue};
+pub use registry::{RegisteredKey, registered_keys, validate_paths, validate_registry};
 pub use schema::json_schema;
-pub use store::{flush, global, init, init_with_backend, update, KeyError, SettingsStore};
+pub use store::{KeyError, SettingsStore, flush, global, init, init_with_backend, update};
 
 /// The key-tree declaration macro. See `settings_macros` for the DSL.
 pub use settings_macros::keys;

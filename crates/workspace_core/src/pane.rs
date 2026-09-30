@@ -23,7 +23,12 @@
 //!   dirty analysis with singleton path equality.
 
 use anyhow::{Result, anyhow};
-use gpui::{Action as _, App, AppContext as _, AnyElement, AsyncWindowContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt, WeakEntity, Window, div, px};
+use gpui::{
+    Action as _, AnyElement, App, AppContext as _, AsyncWindowContext, Context, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TaskExt, WeakEntity, Window, div, px,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -40,9 +45,9 @@ use crate::item::{
 use crate::nav_history::{ActivationHistoryEntry, ItemNavHistory, NavHistory, NavigationMode};
 use crate::settings::{ActivateOnClose, PaneConfig};
 use crate::split::{SplitDirection, SplitMode};
+use crate::toolbar::Toolbar;
 use crate::workspace::{CloseWindow, Workspace, move_item};
 use crate::{ModelEntryId, ModelHandle, WorkspacePath};
-use crate::toolbar::Toolbar;
 
 gpui::actions!(
     pane,

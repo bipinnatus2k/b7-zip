@@ -20,11 +20,11 @@ pub mod path;
 pub mod search;
 pub mod settings;
 pub mod split;
+pub mod status_bar;
 pub mod toast_layer;
+pub mod toolbar;
 pub mod window_title;
 pub mod workspace;
-pub mod status_bar;
-pub mod toolbar;
 
 use gpui::{AnyEntity, App, Entity, EntityId};
 pub use path::{RootId, WorkspacePath};

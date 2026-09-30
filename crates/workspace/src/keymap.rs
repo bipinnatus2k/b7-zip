@@ -44,7 +44,11 @@ fn bindings() -> Vec<KeyBinding> {
         // Container: tab switching (Ctrl+Tab cycles tabs in the focused
         // pane) and windowing.
         KeyBinding::new("ctrl-tab", workspace_core::pane::ActivateNextItem, None),
-        KeyBinding::new("ctrl-shift-tab", workspace_core::pane::ActivatePrevItem, None),
+        KeyBinding::new(
+            "ctrl-shift-tab",
+            workspace_core::pane::ActivatePrevItem,
+            None,
+        ),
         KeyBinding::new("ctrl-alt-n", app_action::NewWindow, None),
         // Document level: operate on the active archive tab's selection.
         KeyBinding::new("f5", ExtractSelected, context),

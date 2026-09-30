@@ -12,7 +12,6 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 
-
 use app_action::{NewWindow, OpenArchiveDialog, Quit, ToggleDevTools, ToggleSettings};
 
 actions!(
@@ -58,26 +57,27 @@ impl AppTitleBar {
         menu.menu("打开压缩包…", Box::new(OpenArchiveDialog))
             .menu("新建压缩包…", Box::new(app_action::NewArchiveDialog))
             .separator()
-            .submenu("最近打开", window, cx, move |mut recents_menu, _window, _cx| {
-                for entry in recents.iter() {
-                    recents_menu = recents_menu.menu(
-                        entry.clone(),
-                        Box::new(app_action::OpenArchive(std::path::PathBuf::from(entry))),
-                    );
-                }
-                recents_menu
-            })
+            .submenu(
+                "最近打开",
+                window,
+                cx,
+                move |mut recents_menu, _window, _cx| {
+                    for entry in recents.iter() {
+                        recents_menu = recents_menu.menu(
+                            entry.clone(),
+                            Box::new(app_action::OpenArchive(std::path::PathBuf::from(entry))),
+                        );
+                    }
+                    recents_menu
+                },
+            )
             .separator()
             .menu("新建窗口", Box::new(NewWindow))
             .separator()
             .menu("退出", Box::new(Quit))
     }
 
-    fn view_menu(
-        menu: PopupMenu,
-        _window: &mut Window,
-        _cx: &mut Context<PopupMenu>,
-    ) -> PopupMenu {
+    fn view_menu(menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>) -> PopupMenu {
         menu.menu("左侧面板", Box::new(workspace_core::dock::ToggleLeftDock))
             .menu("底部面板", Box::new(workspace_core::dock::ToggleBottomDock))
             .menu("右侧面板", Box::new(workspace_core::dock::ToggleRightDock))
@@ -86,11 +86,7 @@ impl AppTitleBar {
             .menu("开发者工具", Box::new(ToggleDevTools))
     }
 
-    fn help_menu(
-        menu: PopupMenu,
-        _window: &mut Window,
-        _cx: &mut Context<PopupMenu>,
-    ) -> PopupMenu {
+    fn help_menu(menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>) -> PopupMenu {
         menu.menu("关于 Bit7zFM", Box::new(About))
     }
 }

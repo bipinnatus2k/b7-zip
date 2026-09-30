@@ -10,6 +10,7 @@ use gpui::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     Styled, Subscription, Window, div,
 };
+use settings::SettingsStore;
 use workspace_core::item::ItemHandle;
 use workspace_core::pane::Pane;
 use workspace_core::status_bar::StatusBar;
@@ -71,7 +72,7 @@ impl AppHost {
         // back to core's neutral default when no store is installed.
         let config = cx
             .try_global::<SettingsBridge>()
-            .map(|bridge| bridge.pane_config())
+            .map(|bridge| bridge.pane_config(cx))
             .unwrap_or_default();
 
         let workspace = cx.new(|cx| Workspace::new(Some(model), config, window, cx));
@@ -95,37 +96,60 @@ impl AppHost {
         let status_bar = cx.new(|cx| StatusBar::new(status_pane, window, cx));
         status_bar.update(cx, |bar, cx| {
             let workspace = workspace.downgrade();
-            bar.add_left_item(cx.new(|_| LeftDockToggle::new(workspace.clone())), window, cx);
+            bar.add_left_item(
+                cx.new(|_| LeftDockToggle::new(workspace.clone())),
+                window,
+                cx,
+            );
             bar.add_left_item(cx.new(|_| ActiveItemSummary::new()), window, cx);
             // bar.add_center_item(cx.new(|_| BottomDockToggle::new(...)), window, cx);
             // bar.add_right_item(cx.new(|_| RightDockToggle::new(...)), window, cx);
             bar.add_right_item(cx.new(|_| ModeToggleButton::new(workspace)), window, cx);
         });
 
-        let _subscriptions = vec![cx.subscribe_in(
-            &workspace,
-            window,
-            |this: &mut Self, _workspace, event, window, cx| match event {
-                // The toolbar row follows the focused pane across splits.
-                WorkspaceEvent::ActivePaneChanged => cx.notify(),
-                // Closing the last tab in a main window returns to welcome.
-                WorkspaceEvent::ItemRemoved { .. } => {
-                    this.maintain_welcome_tab(window, cx);
-                }
-                // Splits create fresh panes with empty toolbars; give each
-                // one the shell's item segments.
-                WorkspaceEvent::PaneAdded(pane) => {
-                    this.register_pane_toolbar_items(pane, window, cx);
-                }
-                // The tab strip's "+" asks for a new tab; a welcome tab is
-                // the empty-state answer (CONTEXT.md 空态).
-                WorkspaceEvent::NewTabRequested => {
-                    let welcome = cx.new(|cx| WelcomeScreen::new(cx));
-                    this.add_item(Box::new(welcome), window, cx);
-                }
-                _ => {}
-            },
-        )];
+        // Live settings: re-derive the pane config from the settings keys
+        // whenever the store changes and push it into this window's
+        // workspace (the `Pane::settings_changed` analog).
+        let settings_subscription = window.observe_global::<SettingsStore>(cx, {
+            let workspace = workspace.clone();
+            move |window, cx| {
+                let Some(bridge) = cx.try_global::<SettingsBridge>() else {
+                    return;
+                };
+                let config = bridge.pane_config(cx);
+                workspace.update(cx, |workspace, cx| {
+                    workspace.update_config(config, window, cx);
+                });
+            }
+        });
+
+        let _subscriptions = vec![
+            settings_subscription,
+            cx.subscribe_in(
+                &workspace,
+                window,
+                |this: &mut Self, _workspace, event, window, cx| match event {
+                    // The toolbar row follows the focused pane across splits.
+                    WorkspaceEvent::ActivePaneChanged => cx.notify(),
+                    // Closing the last tab in a main window returns to welcome.
+                    WorkspaceEvent::ItemRemoved { .. } => {
+                        this.maintain_welcome_tab(window, cx);
+                    }
+                    // Splits create fresh panes with empty toolbars; give each
+                    // one the shell's item segments.
+                    WorkspaceEvent::PaneAdded(pane) => {
+                        this.register_pane_toolbar_items(pane, window, cx);
+                    }
+                    // The tab strip's "+" asks for a new tab; a welcome tab is
+                    // the empty-state answer (CONTEXT.md 空态).
+                    WorkspaceEvent::NewTabRequested => {
+                        let welcome = cx.new(|cx| WelcomeScreen::new(cx));
+                        this.add_item(Box::new(welcome), window, cx);
+                    }
+                    _ => {}
+                },
+            ),
+        ];
 
         {
             let pane = workspace.read(cx).active_pane().clone();
@@ -266,11 +290,7 @@ impl AppHost {
         }
     }
 
-    fn find_archive_item(
-        &self,
-        path: &Path,
-        cx: &App,
-    ) -> Option<(Entity<Pane>, usize)> {
+    fn find_archive_item(&self, path: &Path, cx: &App) -> Option<(Entity<Pane>, usize)> {
         for pane in self.workspace.read(cx).panes() {
             for (index, item) in pane.read(cx).items().enumerate() {
                 if let Ok(archive) = item.to_any().downcast::<MockArchiveItem>()
@@ -314,17 +334,8 @@ impl Render for AppHost {
             .flex_col()
             .size_full()
             .child(self.title_bar.clone())
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .border_b_1()
-                    .child(toolbar),
-            )
+            .child(div().flex_shrink_0().border_b_1().child(toolbar))
             .child(div().flex_1().min_h_0().child(self.workspace.clone()))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(self.status_bar.clone()),
-            )
+            .child(div().flex_shrink_0().child(self.status_bar.clone()))
     }
 }

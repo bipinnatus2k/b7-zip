@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::key::{KvBase, KvKind};
 use crate::leaf::KvValue;
-use serde_json::{json, Map};
+use serde_json::{Map, json};
 
 /// Builds the schema: one object property per group (titled with the group
 /// label), nested by the remaining path segments, leaf nodes carrying type,

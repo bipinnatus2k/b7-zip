@@ -22,6 +22,8 @@
 //! whole-word axes of the project query and performs matching through the
 //! `regex` crate.
 
+pub mod keys;
+
 use std::any::Any;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -43,7 +45,6 @@ use workspace_core::item::SerializableItem;
 use workspace_core::item::{Item, ItemEvent, ItemHandle, SaveOptions};
 use workspace_core::layout::ItemId;
 use workspace_core::pane::Pane;
-use workspace_core::panel::DockPosition;
 use workspace_core::search::{
     Direction, SearchEvent, SearchQuery, SearchToken, SearchableItem, SearchableItemHandle,
     SeedQuery, SelectNextMatch, SelectPrevMatch, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord,
@@ -51,9 +52,9 @@ use workspace_core::search::{
 use workspace_core::settings::{
     ActivateOnClose, BottomDockLayout, CloseWindowWhenNoItems, FocusFollowsMouse, PaneConfig,
 };
+use workspace_core::toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 use workspace_core::workspace::Workspace;
 use workspace_core::{ModelHandle, WorkspaceId, WorkspacePath};
-use workspace_core::toolbar::{Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
 /// Failure building a [`ZedSearchQuery`] from user-supplied text.
 #[derive(Debug, Error)]
@@ -156,7 +157,10 @@ impl ZedSearchQuery {
 
     /// All non-overlapping matches as byte ranges, in source order.
     pub fn find_all(&self, haystack: &str) -> Vec<Range<usize>> {
-        self.matcher.find_iter(haystack).map(|m| m.range()).collect()
+        self.matcher
+            .find_iter(haystack)
+            .map(|m| m.range())
+            .collect()
     }
 
     /// Replaces every match with [`ZedSearchQuery::replacement`]. Returns the
@@ -606,7 +610,9 @@ impl BufferSearchBar {
                 self.case_sensitive,
             )
         };
-        query.ok().map(|query| Arc::new(query) as Arc<dyn SearchQuery>)
+        query
+            .ok()
+            .map(|query| Arc::new(query) as Arc<dyn SearchQuery>)
     }
 
     /// Run a find through the erased handle and adopt the results, activating the
@@ -810,138 +816,49 @@ pub fn register_pane_search_actions(div: Div, pane: Entity<Pane>) -> Div {
         })
 }
 
-/// The nested `active_pane_modifiers` object the original `WorkspaceSettings`
-/// exposed: how the inactive-pane overlay dims a non-active pane and the
-/// thickness of the active-pane border.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ActivePaneModifiers {
-    pub inactive_opacity: Option<f32>,
-    pub border_size: Option<f32>,
-}
-
-/// The `WorkspaceSettings` subset a pane reads, kept in its nested store shape
-/// so the mapping into core's flat [`PaneConfig`] mirrors the real one.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MockWorkspaceSettings {
-    pub focus_follows_mouse: FocusFollowsMouse,
-    pub bottom_dock_layout: BottomDockLayout,
-    pub zoomed_padding: bool,
-    pub resize_all_panels_in_dock: Vec<DockPosition>,
-    pub when_closing_with_no_tabs: CloseWindowWhenNoItems,
-    pub active_pane_modifiers: ActivePaneModifiers,
-}
-
-/// The `ItemSettings` subset a pane reads.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MockItemSettings {
-    pub activate_on_close: ActivateOnClose,
-    pub autosave_should_save_on_close: bool,
-}
-
-/// The `TabBarSettings` subset a pane reads.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MockTabBarSettings {
-    pub max_tabs: Option<NonZeroUsize>,
-}
-
-/// The `PreviewTabsSettings` subset a pane reads.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MockPreviewTabsSettings {
-    pub enabled: bool,
-}
-
-/// The four settings domains the original `Pane` consulted as globals, bundled
-/// as the mock store the bridge maps from. Real settings observe file writes
-/// and keymap reloads — side-effect-heavy, so the goal allows them to be
-/// mocked; the mapping and the live fan-out below are the real seam.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MockSettingsStore {
-    pub workspace: MockWorkspaceSettings,
-    pub items: MockItemSettings,
-    pub tab_bar: MockTabBarSettings,
-    pub preview_tabs: MockPreviewTabsSettings,
-}
-
-impl Default for MockSettingsStore {
-    fn default() -> Self {
-        // Chosen so `to_pane_config()` equals [`PaneConfig::default`], i.e. so
-        // installing the bridge in the running example is behavior-neutral.
-        Self {
-            workspace: MockWorkspaceSettings {
-                focus_follows_mouse: FocusFollowsMouse::default(),
-                bottom_dock_layout: BottomDockLayout::default(),
-                zoomed_padding: true,
-                resize_all_panels_in_dock: vec![DockPosition::Left],
-                when_closing_with_no_tabs: CloseWindowWhenNoItems::default(),
-                active_pane_modifiers: ActivePaneModifiers {
-                    inactive_opacity: Some(1.0),
-                    border_size: Some(0.0),
-                },
-            },
-            items: MockItemSettings {
-                activate_on_close: ActivateOnClose::default(),
-                autosave_should_save_on_close: false,
-            },                                                                                                                          
-            tab_bar: MockTabBarSettings { max_tabs: None },
-            preview_tabs: MockPreviewTabsSettings { enabled: true },
-        }
-    }
-}
-
-impl MockSettingsStore {
-    /// Flatten the nested store into the neutral [`PaneConfig`] surface core's
-    /// panes consume. This is the settings bridge's read direction.
-    pub fn to_pane_config(&self) -> PaneConfig {
-        PaneConfig {
-            preview_tabs_enabled: self.preview_tabs.enabled,
-            max_tabs: self.tab_bar.max_tabs,
-            activate_on_close: self.items.activate_on_close,
-            close_window_when_no_items: self.workspace.when_closing_with_no_tabs,
-            autosave_should_save_on_close: self.items.autosave_should_save_on_close,
-            inactive_pane_overlay_opacity: self.workspace.active_pane_modifiers.inactive_opacity,
-            active_pane_border_size: self.workspace.active_pane_modifiers.border_size,
-            focus_follows_mouse: self.workspace.focus_follows_mouse,
-            resize_all_panels_in_dock: self.workspace.resize_all_panels_in_dock.clone(),
-            bottom_dock_layout: self.workspace.bottom_dock_layout,
-            zoomed_padding: self.workspace.zoomed_padding,
-        }
-    }
-}
-
-/// The assembly layer's settings store as core sees it: maps the nested mock
-/// settings into the neutral [`PaneConfig`] and pushes the result into a live
-/// workspace, mirroring the original `Pane::settings_changed` observers.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SettingsBridge {
-    store: MockSettingsStore,
-}
+/// The assembly layer's settings seam as core sees it: assembles the neutral
+/// [`PaneConfig`] from the workspace settings keys ([`crate::keys`]). Each
+/// `AppHost` observes the settings store and pushes the re-derived config
+/// into its workspace — the live fan-out the original `Pane`
+/// ::settings_changed observers performed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SettingsBridge;
 
 impl Global for SettingsBridge {}
 
 impl SettingsBridge {
-    pub fn new(store: MockSettingsStore) -> Self {
-        Self { store }
-    }
+    /// Flattens the workspace settings keys into the neutral [`PaneConfig`]
+    /// surface core's panes consume. Falls back to core's neutral default
+    /// when no settings store is installed (tests that skip settings init).
+    pub fn pane_config(&self, cx: &App) -> PaneConfig {
+        use crate::keys::workspace::settings as workspace_keys;
 
-    pub fn store(&self) -> &MockSettingsStore {
-        &self.store
-    }
-
-    pub fn set_store(&mut self, store: MockSettingsStore) {
-        self.store = store;
-    }
-
-    pub fn pane_config(&self) -> PaneConfig {
-        self.store.to_pane_config()
-    }
-
-    /// Re-derive the [`PaneConfig`] and apply it to `workspace` and every pane
-    /// it owns — the live update the original performed when settings changed.
-    pub fn apply_to(&self, workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
-        let config = self.pane_config();
-        workspace.update(cx, |workspace, cx| {
-            workspace.update_config(config, window, cx);
-        });
+        if cx.try_global::<settings::SettingsStore>().is_none() {
+            return PaneConfig::default();
+        }
+        let keys = workspace_keys();
+        PaneConfig {
+            preview_tabs_enabled: keys.preview_tabs.enabled.get(cx),
+            max_tabs: keys
+                .max_tabs
+                .get(cx)
+                .and_then(|limit| usize::try_from(limit).ok())
+                .and_then(NonZeroUsize::new),
+            activate_on_close: keys.activate_on_close.get(cx),
+            close_window_when_no_items: keys.close_window_when_no_items.get(cx),
+            autosave_should_save_on_close: keys.autosave_should_save_on_close.get(cx),
+            inactive_pane_overlay_opacity: keys.inactive_pane_overlay_opacity.get(cx),
+            active_pane_border_size: keys.active_pane_border_size.get(cx),
+            focus_follows_mouse: FocusFollowsMouse {
+                enabled: keys.focus_follows_mouse.enabled.get(cx),
+                debounce: std::time::Duration::from_millis(
+                    keys.focus_follows_mouse.debounce_ms.get(cx),
+                ),
+            },
+            resize_all_panels_in_dock: keys.resize_all_panels_in_dock.get(cx).0,
+            bottom_dock_layout: keys.bottom_dock_layout.get(cx),
+            zoomed_padding: keys.zoomed_padding.get(cx),
+        }
     }
 }
 
@@ -954,7 +871,7 @@ pub fn init(cx: &mut App) {
         setup_search_bar: setup_buffer_search_bar,
         wrap_div_with_search_actions: register_pane_search_actions,
     });
-    cx.set_global(SettingsBridge::default());
+    cx.set_global(SettingsBridge);
 }
 
 /// Where the mock account service sits in the sign-in lifecycle. Mirrors the
@@ -1124,7 +1041,11 @@ impl MockZedServices {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use settings::Json;
+    use workspace_core::panel::DockPosition;
     use workspace_core::WorkspaceModel;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     #[test]
     fn literal_query_finds_case_sensitive_substrings() {
@@ -1203,9 +1124,8 @@ mod tests {
             cx.add_window_view(|_window, cx| BufferSearchItem::new("foo bar foo baz foo", cx));
         let query: Arc<dyn SearchQuery> =
             Arc::new(ZedSearchQuery::text("foo", None, false, true).unwrap());
-        let found = window_cx.update(|window, cx| {
-            item.update(cx, |item, cx| item.find_matches(query, window, cx))
-        });
+        let found = window_cx
+            .update(|window, cx| item.update(cx, |item, cx| item.find_matches(query, window, cx)));
         assert_eq!(found.await, vec![0..3, 8..11, 16..19]);
     }
 
@@ -1221,7 +1141,11 @@ mod tests {
             let item = item.read(cx);
             (item.active_index(), item.cursor())
         });
-        assert_eq!(after_update, (Some(1), Some(8)), "the caret sits at the active match");
+        assert_eq!(
+            after_update,
+            (Some(1), Some(8)),
+            "the caret sits at the active match"
+        );
         let after_activate = window_cx.update(|window, cx| {
             item.update(cx, |item, cx| {
                 item.activate_match(2, &matches, SearchToken::new(2), window, cx)
@@ -1257,12 +1181,16 @@ mod tests {
                 item.query_suggestion(None, window, cx)
             })
         });
-        assert_eq!(suggestion, "foo", "the active match's own text is suggested");
+        assert_eq!(
+            suggestion, "foo",
+            "the active match's own text is suggested"
+        );
     }
 
     #[gpui::test]
     async fn buffer_item_active_match_index_wraps_by_direction(cx: &mut gpui::TestAppContext) {
-        let (item, window_cx) = cx.add_window_view(|_window, cx| BufferSearchItem::new("a b c", cx));
+        let (item, window_cx) =
+            cx.add_window_view(|_window, cx| BufferSearchItem::new("a b c", cx));
         let matches = vec![0..1, 2..3, 4..5];
         let (next, prev) = window_cx.update(|window, cx| {
             item.update(cx, |item, cx| {
@@ -1357,7 +1285,9 @@ mod tests {
         cx.update(|cx| register_buffer_search_item(cx));
         let (workspace, window_cx) = build_mock_workspace(cx);
         window_cx.update(|_window, cx| {
-            workspace.update(cx, |workspace, _cx| workspace.set_database_id(WorkspaceId(1)))
+            workspace.update(cx, |workspace, _cx| {
+                workspace.set_database_id(WorkspaceId(1))
+            })
         });
         let item = window_cx.new(|cx| BufferSearchItem::new("persisted body", cx));
 
@@ -1383,7 +1313,9 @@ mod tests {
                 cx,
             )
         });
-        let restored = restored.await.expect("the item restores from the persisted map");
+        let restored = restored
+            .await
+            .expect("the item restores from the persisted map");
         let text = window_cx.update(|_window, cx| restored.read(cx).text().to_string());
         assert_eq!(text, "persisted body");
     }
@@ -1395,7 +1327,9 @@ mod tests {
         cx.update(|cx| register_buffer_search_item(cx));
         let (workspace, window_cx) = build_mock_workspace(cx);
         window_cx.update(|_window, cx| {
-            workspace.update(cx, |workspace, _cx| workspace.set_database_id(WorkspaceId(2)))
+            workspace.update(cx, |workspace, _cx| {
+                workspace.set_database_id(WorkspaceId(2))
+            })
         });
         let item = window_cx.new(|cx| BufferSearchItem::new("doomed body", cx));
 
@@ -1460,7 +1394,9 @@ mod tests {
         assert_eq!(after_find, (3, Some(0)), "find adopts three matches");
 
         window_cx.update(|window, cx| {
-            bar.update(cx, |bar, cx| bar.activate_match(Direction::Next, window, cx));
+            bar.update(cx, |bar, cx| {
+                bar.activate_match(Direction::Next, window, cx)
+            });
         });
         let after_next = window_cx.update(|_window, cx| bar.read(cx).active_index());
         assert_eq!(after_next, Some(1), "next advances to the second match");
@@ -1472,7 +1408,11 @@ mod tests {
             });
         });
         let after_prev = window_cx.update(|_window, cx| bar.read(cx).active_index());
-        assert_eq!(after_prev, Some(2), "prev wraps from the second to the last");
+        assert_eq!(
+            after_prev,
+            Some(2),
+            "prev wraps from the second to the last"
+        );
 
         window_cx.update(|window, cx| {
             bar.update(cx, |bar, cx| bar.replace_all(window, cx));
@@ -1483,13 +1423,15 @@ mod tests {
             let bar = bar.read(cx);
             (bar.match_count(), bar.active_index())
         });
-        assert_eq!(after_replace, (0, None), "replace clears the stale result set");
+        assert_eq!(
+            after_replace,
+            (0, None),
+            "replace clears the stale result set"
+        );
     }
 
     #[gpui::test]
-    async fn setup_search_bar_seam_installs_into_pane_toolbar(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    async fn setup_search_bar_seam_installs_into_pane_toolbar(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| init(cx));
         let (workspace, window_cx) = build_mock_workspace(cx);
         let item = window_cx.new(|cx| BufferSearchItem::new("foo bar foo baz foo", cx));
@@ -1504,12 +1446,7 @@ mod tests {
         // runs ToolbarItemView::set_active_pane_item, which must adopt the searchable
         // handle already on the active item and reveal the bar.
         let bar = window_cx.update(|window, cx| {
-            let toolbar = workspace
-                .read(cx)
-                .active_pane()
-                .read(cx)
-                .toolbar()
-                .clone();
+            let toolbar = workspace.read(cx).active_pane().read(cx).toolbar().clone();
             (cx.global::<PaneSearchBarCallbacks>().setup_search_bar)(&toolbar, window, cx);
             toolbar.read(cx).item_of_type::<BufferSearchBar>()
         });
@@ -1610,81 +1547,95 @@ mod tests {
         );
     }
 
-    #[test]
-    fn settings_bridge_maps_nested_settings_into_a_flat_pane_config() {
-        let store = MockSettingsStore {
-            workspace: MockWorkspaceSettings {
-                focus_follows_mouse: FocusFollowsMouse {
-                    enabled: true,
-                    debounce: std::time::Duration::from_millis(30),
-                },
-                bottom_dock_layout: BottomDockLayout::Full,
-                zoomed_padding: false,
-                resize_all_panels_in_dock: vec![DockPosition::Right],
-                when_closing_with_no_tabs: CloseWindowWhenNoItems::CloseWindow,
-                active_pane_modifiers: ActivePaneModifiers {
-                    inactive_opacity: Some(0.5),
-                    border_size: Some(2.0),
-                },
-            },
-            items: MockItemSettings {
-                activate_on_close: ActivateOnClose::Neighbour,
-                autosave_should_save_on_close: true,
-            },
-            tab_bar: MockTabBarSettings {
-                max_tabs: NonZeroUsize::new(9),
-            },
-            preview_tabs: MockPreviewTabsSettings { enabled: false },
-        };
-        let config = store.to_pane_config();
-        assert!(!config.preview_tabs_enabled);
-        assert_eq!(config.max_tabs, NonZeroUsize::new(9));
-        assert_eq!(config.activate_on_close, ActivateOnClose::Neighbour);
-        assert_eq!(
-            config.close_window_when_no_items,
-            CloseWindowWhenNoItems::CloseWindow
-        );
-        assert!(config.autosave_should_save_on_close);
-        assert_eq!(config.inactive_pane_overlay_opacity, Some(0.5));
-        assert_eq!(config.active_pane_border_size, Some(2.0));
-        assert!(config.focus_follows_mouse.enabled);
-        assert_eq!(
-            config.focus_follows_mouse.debounce,
-            std::time::Duration::from_millis(30)
-        );
-        assert_eq!(config.resize_all_panels_in_dock, vec![DockPosition::Right]);
-        assert_eq!(config.bottom_dock_layout, BottomDockLayout::Full);
-        assert!(!config.zoomed_padding);
+    #[gpui::test]
+    async fn settings_bridge_assembles_the_workspace_keys_into_a_flat_pane_config(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            settings::init_with_backend(Arc::new(settings::MemBackend::new(BTreeMap::new())), cx);
+            cx.set_global(SettingsBridge);
+        });
 
-        // The shipped default round-trips to core's own default, so wiring the
-        // bridge into the running example is behavior-neutral.
-        assert_eq!(
-            MockSettingsStore::default().to_pane_config(),
-            PaneConfig::default()
-        );
+        // Defaults are behavior-neutral: the assembled config equals core's
+        // own default, so wiring the bridge into the running shell changes
+        // nothing until a key is set.
+        cx.update(|cx| {
+            assert_eq!(SettingsBridge.pane_config(cx), PaneConfig::default());
+        });
+
+        cx.update(|cx| {
+            let keys = crate::keys::workspace::settings();
+            keys.preview_tabs.enabled.set(false, cx);
+            keys.max_tabs.set(Some(9), cx);
+            keys.activate_on_close.set(ActivateOnClose::Neighbour, cx);
+            keys.close_window_when_no_items
+                .set(CloseWindowWhenNoItems::CloseWindow, cx);
+            keys.autosave_should_save_on_close.set(true, cx);
+            keys.inactive_pane_overlay_opacity.set(Some(0.5), cx);
+            keys.active_pane_border_size.set(Some(2.0), cx);
+            keys.focus_follows_mouse.enabled.set(true, cx);
+            keys.focus_follows_mouse.debounce_ms.set(30, cx);
+            keys.resize_all_panels_in_dock
+                .set(Json(vec![DockPosition::Right]), cx);
+            keys.bottom_dock_layout.set(BottomDockLayout::Full, cx);
+            keys.zoomed_padding.set(false, cx);
+        });
+
+        cx.update(|cx| {
+            let config = SettingsBridge.pane_config(cx);
+            assert!(!config.preview_tabs_enabled);
+            assert_eq!(config.max_tabs, NonZeroUsize::new(9));
+            assert_eq!(config.activate_on_close, ActivateOnClose::Neighbour);
+            assert_eq!(
+                config.close_window_when_no_items,
+                CloseWindowWhenNoItems::CloseWindow
+            );
+            assert!(config.autosave_should_save_on_close);
+            assert_eq!(config.inactive_pane_overlay_opacity, Some(0.5));
+            assert_eq!(config.active_pane_border_size, Some(2.0));
+            assert!(config.focus_follows_mouse.enabled);
+            assert_eq!(
+                config.focus_follows_mouse.debounce,
+                std::time::Duration::from_millis(30)
+            );
+            assert_eq!(config.resize_all_panels_in_dock, vec![DockPosition::Right]);
+            assert_eq!(config.bottom_dock_layout, BottomDockLayout::Full);
+            assert!(!config.zoomed_padding);
+        });
     }
 
     #[gpui::test]
-    async fn settings_bridge_applies_config_to_live_panes(cx: &mut gpui::TestAppContext) {
+    async fn settings_changes_flow_into_live_panes_via_the_bridge(cx: &mut gpui::TestAppContext) {
         let (workspace, window_cx) = build_mock_workspace(cx);
+        window_cx.update(|_window, cx| {
+            settings::init_with_backend(Arc::new(settings::MemBackend::new(BTreeMap::new())), cx);
+            cx.set_global(SettingsBridge);
+        });
         let before = window_cx.update(|_window, cx| workspace.read(cx).config().clone());
         assert!(
             before.preview_tabs_enabled,
             "a fresh workspace starts on the neutral default"
         );
 
-        let bridge = SettingsBridge::new(MockSettingsStore {
-            preview_tabs: MockPreviewTabsSettings { enabled: false },
-            items: MockItemSettings {
-                activate_on_close: ActivateOnClose::Neighbour,
-                autosave_should_save_on_close: false,
-            },
-            ..MockSettingsStore::default()
-        });
-        window_cx.update(|window, cx| {
-            bridge.apply_to(&workspace, window, cx);
+        window_cx.update(|_window, cx| {
+            let keys = crate::keys::workspace::settings();
+            keys.preview_tabs.enabled.set(false, cx);
+            keys.activate_on_close.set(ActivateOnClose::Neighbour, cx);
         });
 
+        // Assembly direction: the bridge re-derives the config from the
+        // keys. (AppHost owns the per-window store observation that pushes
+        // this into live workspaces in the real shell.)
+        let config = window_cx.update(|_window, cx| SettingsBridge.pane_config(cx));
+        assert!(!config.preview_tabs_enabled);
+        assert_eq!(config.activate_on_close, ActivateOnClose::Neighbour);
+
+        // Core's fan-out: update_config propagates into each live pane.
+        window_cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.update_config(config.clone(), window, cx);
+            });
+        });
         let after = window_cx.update(|_window, cx| {
             (
                 workspace.read(cx).config().clone(),
@@ -1693,11 +1644,12 @@ mod tests {
         });
         assert!(
             !after.0.preview_tabs_enabled,
-            "the workspace adopted the bridge's settings"
+            "the workspace adopted the new settings"
         );
         assert_eq!(after.0.activate_on_close, ActivateOnClose::Neighbour);
         assert!(
-            !after.1.preview_tabs_enabled && after.1.activate_on_close == ActivateOnClose::Neighbour,
+            !after.1.preview_tabs_enabled
+                && after.1.activate_on_close == ActivateOnClose::Neighbour,
             "update_config fanned the settings into each live pane"
         );
     }
@@ -1741,16 +1693,14 @@ mod tests {
         let found = services.update(cx, |services, cx| services.check_for_update("0.200.0", cx));
         assert_eq!(found.await, Some(SharedString::from("0.200.0")));
         assert!(
-            !services
-                .read_with(cx, |s, _| s.pending_update().unwrap().is_downloaded()),
+            !services.read_with(cx, |s, _| s.pending_update().unwrap().is_downloaded()),
             "a freshly found update is not yet downloaded"
         );
 
         let downloaded = services.update(cx, |services, cx| services.download_update(cx));
         assert_eq!(downloaded.await.unwrap(), SharedString::from("0.200.0"));
         assert!(
-            services
-                .read_with(cx, |s, _| s.pending_update().unwrap().is_downloaded()),
+            services.read_with(cx, |s, _| s.pending_update().unwrap().is_downloaded()),
             "the update flips to ready-to-install"
         );
     }

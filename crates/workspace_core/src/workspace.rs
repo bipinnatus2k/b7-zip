@@ -47,8 +47,8 @@ use gpui_kit::component::ActiveTheme;
 use util::ResultExt as _;
 
 use crate::dock::{
-    DOCK_BORDER, Dock, DockData, DockStructure, DraggedDock, PanelHandle,
-    RESIZE_HANDLE_SIZE, ToggleBottomDock, ToggleLeftDock, ToggleRightDock,
+    DOCK_BORDER, Dock, DockData, DockStructure, DraggedDock, PanelHandle, RESIZE_HANDLE_SIZE,
+    ToggleBottomDock, ToggleLeftDock, ToggleRightDock,
 };
 use crate::item::{Item, ItemHandle, SaveIntent, WeakItemHandle};
 use crate::modal_layer::ModalLayer;
@@ -890,10 +890,8 @@ impl Workspace {
                     .map(|(panel, s)| s.size.unwrap_or_else(|| panel.default_size(window, cx)))
                     .unwrap_or_default();
                 let available = (workspace_width - opposite_fixed).max(RESIZE_HANDLE_SIZE);
-                Some(
-                    (flex / (flex + center_column_count) * available).max(RESIZE_HANDLE_SIZE),
-                )
-            }
+                Some((flex / (flex + center_column_count) * available).max(RESIZE_HANDLE_SIZE))
+            };
         }
 
         Some(
@@ -1770,7 +1768,6 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-
         let focus_handle = self.focus_handle(cx);
         let bottom_dock_layout = self.config.bottom_dock_layout;
 

@@ -12,8 +12,8 @@
 use std::any::Any;
 
 use gpui::{
-    AnyView, App, Context, Entity, EntityId, EventEmitter, IntoElement,
-    KeyContext, ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _,
+    AnyView, App, Context, Entity, EntityId, EventEmitter, IntoElement, KeyContext,
+    ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_kit::component::h_flex;
 
@@ -226,7 +226,8 @@ impl Render for Toolbar {
                     .justify_start()
                     .overflow_x_hidden()
                     .when(has_left_items, |row| {
-                        row.gap_1().children(self.left_items().map(|item| item.to_any()))
+                        row.gap_1()
+                            .children(self.left_items().map(|item| item.to_any()))
                     }),
             )
             .content(
@@ -283,11 +284,11 @@ impl<T: ToolbarItemView> ToolbarItemViewHandle for Entity<T> {
 mod tests {
     use super::*;
     use crate::item::{Item, ItemEvent, SaveOptions};
+    use gpui::private::anyhow;
     use gpui::{
         AppContext as _, FocusHandle, Focusable, IntoElement, SharedString, Task, TestAppContext,
         VisualTestContext, div,
     };
-    use gpui::private::anyhow;
 
     struct ToyToolbarView {
         location: ToolbarItemLocation,

@@ -14,9 +14,9 @@
 
 use anyhow::Result;
 use gpui::{
-    Action, AnyElement, AnyView, App, Bounds, ClickEvent, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, Focusable, Pixels, Render, SharedString, Subscription, Task, WeakEntity,
-    Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    Action, AnyElement, AnyView, App, Bounds, ClickEvent, Context, DismissEvent, Entity,
+    EventEmitter, FocusHandle, Focusable, Pixels, Render, SharedString, Subscription, Task,
+    WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 use std::path::PathBuf;
@@ -38,12 +38,12 @@ use workspace_core::pane::Pane;
 use workspace_core::panel::{DockPosition, Panel, PanelEvent};
 use workspace_core::search::{SearchQuery, SearchToken, SearchableItemHandle};
 use workspace_core::split::SplitDirection;
+use workspace_core::status_bar::{StatusBar, StatusItemView};
 use workspace_core::toast_layer::{ToastAction, ToastView};
+use workspace_core::toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 use workspace_core::window_title::{WindowTitleContext, render_window_title_format};
 use workspace_core::workspace::{Workspace, clone_active_item, move_active_item, move_item};
 use workspace_core::{ModelHandle, WorkspaceId, WorkspacePath};
-use workspace_core::status_bar::{StatusBar, StatusItemView};
-use workspace_core::toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 use workspace_project::SimpleProjectModel;
 use workspace_zed::{BufferSearchItem, MockZedServices, ZedSearchQuery, ZedServiceEvent};
 
@@ -754,7 +754,6 @@ impl Render for MockNotification {
 const MOCK_LEADER: LeaderId = LeaderId::Peer(1);
 const MOCK_LEADER_PROJECT: u64 = 7;
 
-
 /// The window root: a toolbar of lifecycle buttons above the [`Workspace`]
 /// view. Each button routes through the same public API an IDE shell would.
 struct Root {
@@ -790,7 +789,7 @@ impl Root {
         // this is behavior-neutral in the running app.
         let config = cx
             .try_global::<workspace_zed::SettingsBridge>()
-            .map(|bridge| bridge.pane_config())
+            .map(|bridge| bridge.pane_config(cx))
             .unwrap_or_default();
         let workspace = cx.new(|cx| Workspace::new(Some(model), config, window, cx));
         workspace.update(cx, |workspace, _cx| {
@@ -1086,8 +1085,7 @@ impl Root {
     /// Splits the active pane and opens a fresh item in the new pane.
     fn on_split_item(&mut self, _event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace.update(cx, |workspace, cx| {
-            let item: Box<dyn ItemHandle> =
-                Box::new(cx.new(|cx| MockItem::new("split item", cx)));
+            let item: Box<dyn ItemHandle> = Box::new(cx.new(|cx| MockItem::new("split item", cx)));
             workspace.split_item(SplitDirection::Right, item, window, cx);
         });
     }
@@ -1297,7 +1295,6 @@ impl Root {
         });
     }
 
-
     // fn stop_follow(&mut self, cx: &mut Context<Self>) {
     //     self.workspace.update(cx, |workspace, cx| {
     //         workspace.set_leader_decorator(None, cx);
@@ -1435,7 +1432,10 @@ impl Render for Root {
                     // ))
                     .child(tool_button("Show Toast", cx.listener(Self::on_show_toast)))
                     .child(tool_button("Sign In", cx.listener(Self::on_sign_in)))
-                    .child(tool_button("Check Update", cx.listener(Self::on_check_update)))
+                    .child(tool_button(
+                        "Check Update",
+                        cx.listener(Self::on_check_update),
+                    ))
                     .child(tool_button("Hide Toast", {
                         let workspace_handle = self.workspace.clone();
                         move |_event, _window, cx| {
@@ -1544,14 +1544,19 @@ mod tests {
 
     #[gpui::test]
     async fn example_reads_workspace_config_from_the_settings_bridge(cx: &mut TestAppContext) {
-        // Install a bridge whose settings differ from core's default BEFORE
-        // building Root; Root::new must source its PaneConfig from it.
+        // Install a settings store whose preview-tabs key differs from the
+        // default BEFORE building Root; Root::new must source its PaneConfig
+        // from the bridge, which assembles the config from the keys.
         cx.update(|cx| {
-            let store = workspace_zed::MockSettingsStore {
-                preview_tabs: workspace_zed::MockPreviewTabsSettings { enabled: false },
-                ..workspace_zed::MockSettingsStore::default()
-            };
-            cx.set_global(workspace_zed::SettingsBridge::new(store));
+            settings::init_with_backend(
+                std::sync::Arc::new(settings::MemBackend::new(std::collections::BTreeMap::new())),
+                cx,
+            );
+            cx.set_global(workspace_zed::SettingsBridge);
+            workspace_zed::keys::workspace::settings()
+                .preview_tabs
+                .enabled
+                .set(false, cx);
         });
         let (root, window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
         let preview_tabs = window_cx.update(|_window, cx| {
@@ -1610,7 +1615,10 @@ mod tests {
         let (root, mut window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
         let pane = window_cx.update(|_window, cx| workspace.read(cx).panes()[0].clone());
-        assert_eq!(tab_texts(&pane, &mut window_cx), vec!["buffer 0", "buffer 1"]);
+        assert_eq!(
+            tab_texts(&pane, &mut window_cx),
+            vec!["buffer 0", "buffer 1"]
+        );
 
         // take_active_item synchronously removes the active tab and hands back its
         // handle (unlike the close_* family it bypasses the save-on-close flow).
@@ -1660,7 +1668,9 @@ mod tests {
             workspace.update(cx, |ws, cx| {
                 ws.add_item(pane.clone(), item, None, false, false, window, cx);
             });
-            pane.update(cx, |pane, cx| pane.activate_item(1, false, false, window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(1, false, false, window, cx)
+            });
         });
         assert_eq!(
             tab_texts(&pane, &mut window_cx),
@@ -1669,7 +1679,9 @@ mod tests {
 
         // close_active_item removes the middle ("buffer 1") tab.
         let close_active = window_cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| pane.close_active_item(None, false, window, cx))
+            pane.update(cx, |pane, cx| {
+                pane.close_active_item(None, false, window, cx)
+            })
         });
         close_active
             .await
@@ -1714,7 +1726,9 @@ mod tests {
             workspace.update(cx, |ws, cx| {
                 ws.add_item(pane.clone(), item, None, false, false, window, cx);
             });
-            pane.update(cx, |pane, cx| pane.activate_item(1, false, false, window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(1, false, false, window, cx)
+            });
         });
         assert_eq!(
             tab_texts(&pane, &mut window_cx),
@@ -1865,9 +1879,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn example_adjacent_pane_splits_when_no_laid_out_neighbor(
-        cx: &mut TestAppContext,
-    ) {
+    async fn example_adjacent_pane_splits_when_no_laid_out_neighbor(cx: &mut TestAppContext) {
         let (root, window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
 
@@ -1877,12 +1889,14 @@ mod tests {
         // Headless windows have no laid-out frame, so the directional lookup
         // finds no neighbor and `adjacent_pane` falls through to splitting —
         // the documented seam of the ported method.
-        let new_pane = window_cx.update(|window, cx| {
-            workspace.update(cx, |ws, cx| ws.adjacent_pane(window, cx))
-        });
+        let new_pane = window_cx
+            .update(|window, cx| workspace.update(cx, |ws, cx| ws.adjacent_pane(window, cx)));
         let (after, returned_is_new) = window_cx.update(|_window, cx| {
             let ws = workspace.read(cx);
-            (ws.panes().len(), new_pane.entity_id() != ws.active_pane().entity_id())
+            (
+                ws.panes().len(),
+                new_pane.entity_id() != ws.active_pane().entity_id(),
+            )
         });
         assert_eq!(after, 2, "adjacent pane split created a second pane");
         assert!(returned_is_new, "the newly split pane was returned");
@@ -1909,10 +1923,15 @@ mod tests {
                 panes[1].entity_id(),
             )
         });
-        assert_eq!(active_id, first, "the leftmost pane stays active after split");
+        assert_eq!(
+            active_id, first,
+            "the leftmost pane stays active after split"
+        );
 
         let moved = window_cx.update(|_window, cx| {
-            workspace.update(cx, |ws, cx| ws.move_pane_to_border(SplitDirection::Right, cx))
+            workspace.update(cx, |ws, cx| {
+                ws.move_pane_to_border(SplitDirection::Right, cx)
+            })
         });
         assert!(
             moved.expect("border move ran"),
@@ -1924,7 +1943,10 @@ mod tests {
             (panes[0].entity_id(), panes[1].entity_id())
         });
         assert_eq!(new_first, second, "the other pane became leftmost");
-        assert_eq!(new_second, active_id, "the active pane moved to the right border");
+        assert_eq!(
+            new_second, active_id,
+            "the active pane moved to the right border"
+        );
     }
 
     #[gpui::test]
@@ -1952,7 +1974,12 @@ mod tests {
 
         let (seeded_items, seeded_panes) = window_cx.update(|_window, cx| {
             let ws = workspace.read(cx);
-            let total: usize = ws.center().panes().iter().map(|p| p.read(cx).items_len()).sum();
+            let total: usize = ws
+                .center()
+                .panes()
+                .iter()
+                .map(|p| p.read(cx).items_len())
+                .sum();
             (total, ws.center().panes().len())
         });
         assert_eq!(seeded_panes, 1, "Root::new starts with a single pane");
@@ -1974,7 +2001,10 @@ mod tests {
             )
         });
         assert_eq!(panes_after, 2, "split_item created a second pane");
-        assert_eq!(left_items, seeded_items, "the original pane keeps its items");
+        assert_eq!(
+            left_items, seeded_items,
+            "the original pane keeps its items"
+        );
         assert_eq!(right_items, 1, "the new pane holds the freshly split item");
     }
 
@@ -2015,7 +2045,10 @@ mod tests {
             seeded_items,
             "no items are gained or lost, only relocated"
         );
-        assert_eq!(right_items, 1, "exactly the active item moved to the new pane");
+        assert_eq!(
+            right_items, 1,
+            "exactly the active item moved to the new pane"
+        );
     }
 
     #[gpui::test]
@@ -2039,7 +2072,11 @@ mod tests {
                 .map(|p| p.read(cx).items_len())
                 .collect::<Vec<_>>()
         });
-        assert_eq!(before, vec![2, 0], "left pane seeded, right pane empty after split");
+        assert_eq!(
+            before,
+            vec![2, 0],
+            "left pane seeded, right pane empty after split"
+        );
 
         window_cx.update(|window, cx| {
             workspace.update(cx, |ws, cx| {
@@ -2142,7 +2179,11 @@ mod tests {
                 .map(|p| p.read(cx).items_len())
                 .collect::<Vec<_>>()
         });
-        assert_eq!(before, vec![2, 0], "left pane seeded, right pane empty after split");
+        assert_eq!(
+            before,
+            vec![2, 0],
+            "left pane seeded, right pane empty after split"
+        );
 
         window_cx.update(|window, cx| {
             workspace.update(cx, |ws, cx| {
@@ -2176,11 +2217,8 @@ mod tests {
         let (root, window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
 
-        let seeded = window_cx.update(|_window, cx| {
-            workspace.read(cx).center().panes()[0]
-                .read(cx)
-                .items_len()
-        });
+        let seeded = window_cx
+            .update(|_window, cx| workspace.read(cx).center().panes()[0].read(cx).items_len());
         assert_eq!(seeded, 2, "Root::new seeds two items in the single pane");
 
         let new_pane = window_cx
@@ -2345,7 +2383,10 @@ mod tests {
             let pane = pane.read(cx);
             (pane.pinned_count(), pane.is_tab_pinned(0))
         });
-        assert_eq!(count_after_pin, 1, "pinning the active tab grew the pinned prefix");
+        assert_eq!(
+            count_after_pin, 1,
+            "pinning the active tab grew the pinned prefix"
+        );
         assert!(tab0_pinned_after, "the front tab is now pinned");
 
         window_cx.update(|window, cx| {
@@ -2366,14 +2407,15 @@ mod tests {
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
         let pane = window_cx.update(|_window, cx| workspace.read(cx).panes()[0].clone());
 
-        let read_active_label = |pane: &Entity<Pane>, window_cx: &mut VisualTestContext| -> String {
-            window_cx.update(|_window, cx| {
-                pane.read(cx)
-                    .active_item()
-                    .map(|item| item.tab_content_text(0, cx).to_string())
-                    .unwrap_or_default()
-            })
-        };
+        let read_active_label =
+            |pane: &Entity<Pane>, window_cx: &mut VisualTestContext| -> String {
+                window_cx.update(|_window, cx| {
+                    pane.read(cx)
+                        .active_item()
+                        .map(|item| item.tab_content_text(0, cx).to_string())
+                        .unwrap_or_default()
+                })
+            };
         let initial = read_active_label(&pane, &mut window_cx);
 
         // Two items: activate_next_item with wrap always flips to the other one.
@@ -2402,18 +2444,21 @@ mod tests {
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
         let pane = window_cx.update(|_window, cx| workspace.read(cx).panes()[0].clone());
 
-        let read_active_label = |pane: &Entity<Pane>, window_cx: &mut VisualTestContext| -> String {
-            window_cx.update(|_window, cx| {
-                pane.read(cx)
-                    .active_item()
-                    .map(|item| item.tab_content_text(0, cx).to_string())
-                    .unwrap_or_default()
-            })
-        };
+        let read_active_label =
+            |pane: &Entity<Pane>, window_cx: &mut VisualTestContext| -> String {
+                window_cx.update(|_window, cx| {
+                    pane.read(cx)
+                        .active_item()
+                        .map(|item| item.tab_content_text(0, cx).to_string())
+                        .unwrap_or_default()
+                })
+            };
 
         // Absolute by-index activation: index 0 selects the first seeded tab.
         window_cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| pane.activate_item(0, true, false, window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(0, true, false, window, cx)
+            });
         });
         assert_eq!(
             read_active_label(&pane, &mut window_cx),
@@ -2422,7 +2467,9 @@ mod tests {
         );
 
         window_cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| pane.activate_item(1, true, false, window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(1, true, false, window, cx)
+            });
         });
         assert_eq!(
             read_active_label(&pane, &mut window_cx),
@@ -2432,7 +2479,9 @@ mod tests {
 
         // Out-of-range index is ignored, leaving the active tab unchanged.
         window_cx.update(|window, cx| {
-            pane.update(cx, |pane, cx| pane.activate_item(99, true, false, window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(99, true, false, window, cx)
+            });
         });
         assert_eq!(
             read_active_label(&pane, &mut window_cx),
@@ -2455,28 +2504,32 @@ mod tests {
             })
         });
         window_cx.update(|window, cx| {
-            let item: Box<dyn ItemHandle> =
-                Box::new(cx.new(|cx| MockItem::new("pane b item", cx)));
+            let item: Box<dyn ItemHandle> = Box::new(cx.new(|cx| MockItem::new("pane b item", cx)));
             workspace.update(cx, |ws, cx| {
                 ws.add_item(right_pane.clone(), item, None, false, false, window, cx);
             });
         });
 
-        let (total_items, typed_count, left_owner, right_owner) = window_cx.update(|_window, cx| {
-            let ws = workspace.read(cx);
-            let total = ws.items(cx).count();
-            let typed = ws.items_of_type::<MockItem>(cx).count();
-            let left = ws.panes()[0].clone();
-            let left_id = left.read(cx).items().next().map(|item| item.item_id());
-            let left_owner = left_id
-                .and_then(|id| ws.pane_for_item_id(id, cx))
-                .map(|pane| pane.entity_id());
-            let right_id = right_pane.read(cx).items().next().map(|item| item.item_id());
-            let right_owner = right_id
-                .and_then(|id| ws.pane_for_item_id(id, cx))
-                .map(|pane| pane.entity_id());
-            (total, typed, left_owner, right_owner)
-        });
+        let (total_items, typed_count, left_owner, right_owner) =
+            window_cx.update(|_window, cx| {
+                let ws = workspace.read(cx);
+                let total = ws.items(cx).count();
+                let typed = ws.items_of_type::<MockItem>(cx).count();
+                let left = ws.panes()[0].clone();
+                let left_id = left.read(cx).items().next().map(|item| item.item_id());
+                let left_owner = left_id
+                    .and_then(|id| ws.pane_for_item_id(id, cx))
+                    .map(|pane| pane.entity_id());
+                let right_id = right_pane
+                    .read(cx)
+                    .items()
+                    .next()
+                    .map(|item| item.item_id());
+                let right_owner = right_id
+                    .and_then(|id| ws.pane_for_item_id(id, cx))
+                    .map(|pane| pane.entity_id());
+                (total, typed, left_owner, right_owner)
+            });
 
         assert_eq!(total_items, 3, "items() flattens across every pane");
         assert_eq!(
@@ -2574,7 +2627,8 @@ mod tests {
             });
         });
 
-        let after = window_cx.update(|window, cx| workspace.read(cx).capture_dock_state(window, cx));
+        let after =
+            window_cx.update(|window, cx| workspace.read(cx).capture_dock_state(window, cx));
         assert!(after.left.visible, "the left dock opened");
         assert_eq!(
             after.left.active_panel.as_deref(),
@@ -2588,7 +2642,8 @@ mod tests {
         let (root, window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
 
-        let initial = window_cx.update(|window, cx| workspace.read(cx).capture_dock_state(window, cx));
+        let initial =
+            window_cx.update(|window, cx| workspace.read(cx).capture_dock_state(window, cx));
         assert!(
             !initial.left.visible && !initial.right.visible && !initial.bottom.visible,
             "the example starts with every dock closed"
@@ -2608,7 +2663,8 @@ mod tests {
             });
         });
 
-        let after = window_cx.update(|window, cx| workspace.read(cx).capture_dock_state(window, cx));
+        let after =
+            window_cx.update(|window, cx| workspace.read(cx).capture_dock_state(window, cx));
         assert!(
             after.left.visible,
             "set_dock_structure reopened the left dock"
@@ -3083,15 +3139,13 @@ mod tests {
             (root.workspace.clone(), root.services.clone())
         });
 
-        let found = window_cx.update(|_window, cx| {
-            services.update(cx, |s, cx| s.check_for_update("0.200.0", cx))
-        });
+        let found = window_cx
+            .update(|_window, cx| services.update(cx, |s, cx| s.check_for_update("0.200.0", cx)));
         assert_eq!(found.await, Some(SharedString::from("0.200.0")));
         window_cx.run_until_parked();
 
-        let downloaded = window_cx.update(|_window, cx| {
-            services.update(cx, |s, cx| s.download_update(cx))
-        });
+        let downloaded =
+            window_cx.update(|_window, cx| services.update(cx, |s, cx| s.download_update(cx)));
         assert_eq!(downloaded.await.unwrap(), SharedString::from("0.200.0"));
         window_cx.run_until_parked();
 
@@ -3408,9 +3462,7 @@ mod tests {
     /// does not. Pushing under `GoingBack` mode is what lands an entry in the
     /// forward stack, exactly as a real go_back does for the item it leaves.
     #[gpui::test]
-    async fn example_go_forward_reactivates_a_newer_item_still_open(
-        cx: &mut TestAppContext,
-    ) {
+    async fn example_go_forward_reactivates_a_newer_item_still_open(cx: &mut TestAppContext) {
         let (root, window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
 
@@ -3420,13 +3472,7 @@ mod tests {
             let newer = cx.new(|cx| MockItem::new("nav-newer", cx));
             let newer_id = newer.entity_id();
             workspace.update(cx, |workspace, cx| {
-                workspace.add_item_to_active_pane(
-                    Box::new(older.clone()),
-                    None,
-                    true,
-                    window,
-                    cx,
-                );
+                workspace.add_item_to_active_pane(Box::new(older.clone()), None, true, window, cx);
                 workspace.add_item_to_active_pane(Box::new(newer.clone()), None, true, window, cx);
             });
             // Record `newer` as the item go_back stepped away from: pushing it
@@ -3451,7 +3497,9 @@ mod tests {
         window_cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
                 let pane = workspace.active_pane().downgrade();
-                workspace.go_forward(pane, window, cx).detach_and_log_err(cx);
+                workspace
+                    .go_forward(pane, window, cx)
+                    .detach_and_log_err(cx);
             });
         });
         window_cx.run_until_parked();
@@ -3534,7 +3582,9 @@ mod tests {
             workspace.update(cx, |workspace, cx| {
                 workspace.add_item_to_active_pane(Box::new(third), None, true, window, cx);
             });
-            pane.update(cx, |pane, cx| pane.activate_item(0, false, false, window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(0, false, false, window, cx)
+            });
             assert_eq!(
                 pane.read(cx)
                     .active_item()
@@ -3676,9 +3726,7 @@ mod tests {
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
 
         assert_eq!(
-            window_cx.update(|_window, cx| workspace
-                .read(cx)
-                .panel_size_state::<LeftPanel>(cx)),
+            window_cx.update(|_window, cx| workspace.read(cx).panel_size_state::<LeftPanel>(cx)),
             Some(PanelSizeState::default()),
             "a freshly added panel starts at the default size state"
         );
@@ -3692,12 +3740,13 @@ mod tests {
                 workspace.set_panel_size_state::<LeftPanel>(custom, window, cx)
             })
         });
-        assert!(did_set, "set_panel_size_state finds the LeftPanel dock entry");
+        assert!(
+            did_set,
+            "set_panel_size_state finds the LeftPanel dock entry"
+        );
 
         assert_eq!(
-            window_cx.update(|_window, cx| workspace
-                .read(cx)
-                .panel_size_state::<LeftPanel>(cx)),
+            window_cx.update(|_window, cx| workspace.read(cx).panel_size_state::<LeftPanel>(cx)),
             Some(custom),
             "the stored state round-trips back unchanged"
         );
@@ -3886,14 +3935,8 @@ mod tests {
         let (root, window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
         let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
 
-        let toolbar = window_cx.update(|_window, cx| {
-            workspace
-                .read(cx)
-                .active_pane()
-                .read(cx)
-                .toolbar()
-                .clone()
-        });
+        let toolbar = window_cx
+            .update(|_window, cx| workspace.read(cx).active_pane().read(cx).toolbar().clone());
 
         window_cx.update(|_window, cx| {
             assert!(

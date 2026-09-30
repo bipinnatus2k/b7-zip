@@ -26,10 +26,15 @@
 //!     mirroring the `pane_group.rs` bridge.
 
 use anyhow::Context as _;
-use gpui::{deferred, div, px, Action, AnyView, App, AppContext, Axis, Context, Entity, EntityId, FocusHandle, Focusable, Hsla, IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, StyleRefinement, Styled, Subscription, WeakEntity, Window, InteractiveElement, StatefulInteractiveElement, ParentElement, AnyElement};
-use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
+use gpui::{
+    Action, AnyElement, AnyView, App, AppContext, Axis, Context, Entity, EntityId, FocusHandle,
+    Focusable, Hsla, InteractiveElement, IntoElement, KeyContext, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement, Pixels, Render, StatefulInteractiveElement, StyleRefinement,
+    Styled, Subscription, WeakEntity, Window, deferred, div, px,
+};
 use gpui_kit::base::StyledExt;
+use std::sync::Arc;
 
 use crate::focus_follows_mouse::FocusFollowsMouse as _;
 use crate::modal_layer::ModalLayer;
@@ -1399,7 +1404,7 @@ impl Render for Dock {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test {
     use super::*;
-    use gpui::{div, px, AnyElement, App, Context, EventEmitter, Window};
+    use gpui::{AnyElement, App, Context, EventEmitter, Window, div, px};
 
     pub struct TestPanel {
         pub position: DockPosition,

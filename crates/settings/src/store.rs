@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::channel::mpsc;
 use futures::StreamExt;
+use futures::channel::mpsc;
 use gpui::{App, Global};
 
 use crate::backend::{DirtyBatch, JsonFileBackend, SettingsBackend};
@@ -89,12 +89,10 @@ pub fn init_with_backend(backend: Arc<dyn SettingsBackend>, cx: &mut App) {
     if let Err(error) = crate::validate_registry() {
         panic!("settings key registry is invalid: {error}");
     }
-    let mut values = backend
-        .load_all()
-        .unwrap_or_else(|error| {
-            zlog::error!("settings backend load failed, starting from defaults: {error}");
-            BTreeMap::new()
-        });
+    let mut values = backend.load_all().unwrap_or_else(|error| {
+        zlog::error!("settings backend load failed, starting from defaults: {error}");
+        BTreeMap::new()
+    });
     let mut staging = DirtyBatch::new();
     for removed in migrate_aliases(&mut values) {
         staging.insert(removed, None);

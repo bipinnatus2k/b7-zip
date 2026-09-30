@@ -1,5 +1,9 @@
-use gpui::{div, AnyView, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Global, ManagedView, MouseButton, Subscription, WeakFocusHandle, Window, IntoElement, Render, Styled, InteractiveElement, ParentElement, px, AppContext};
 use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyView, App, AppContext, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Global,
+    InteractiveElement, IntoElement, ManagedView, MouseButton, ParentElement, Render, Styled,
+    Subscription, WeakFocusHandle, Window, div, px,
+};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::ActiveTheme;
 

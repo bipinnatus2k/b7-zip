@@ -1,10 +1,14 @@
 use std::time::Duration;
 
+use settings_leaf::impl_kv_string_enum;
+
 use crate::panel::DockPosition;
 
 /// Ported from `settings_content::workspace::BottomDockLayout`: where the
-/// bottom dock sits relative to the left and right docks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// bottom dock sits relative to the left and right docks. A settings leaf
+/// value (string-backed), assembled by the host layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BottomDockLayout {
     /// Contained between the left and right docks
     #[default]
@@ -13,9 +17,11 @@ pub enum BottomDockLayout {
     Full,
     /// Extends under the left dock while snapping to the right dock
     LeftAligned,
-    /// Extends under the right dock while snapping to the left dock
+    /// Extends under the right dock while snapping to the right dock
     RightAligned,
 }
+
+impl_kv_string_enum!(BottomDockLayout);
 
 /// Plain value describing focus-follows-mouse behavior.
 ///
@@ -39,8 +45,10 @@ impl Default for FocusFollowsMouse {
 
 /// Ported from `settings_content::workspace::ActivateOnClose`, the value
 /// behind `ItemSettings::activate_on_close` that decides which tab becomes
-/// active when the current one closes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// active when the current one closes. A settings leaf value
+/// (string-backed).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ActivateOnClose {
     #[default]
     History,
@@ -48,15 +56,21 @@ pub enum ActivateOnClose {
     LeftNeighbour,
 }
 
+impl_kv_string_enum!(ActivateOnClose);
+
 /// Ported from `settings_content::workspace::CloseWindowWhenNoItems`, the
-/// value behind `WorkspaceSettings::when_closing_with_no_tabs`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// value behind `WorkspaceSettings::when_closing_with_no_tabs`. A settings
+/// leaf value (string-backed).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CloseWindowWhenNoItems {
     #[default]
     PlatformDefault,
     CloseWindow,
     KeepWindowOpen,
 }
+
+impl_kv_string_enum!(CloseWindowWhenNoItems);
 
 impl CloseWindowWhenNoItems {
     pub fn should_close(&self) -> bool {

@@ -14,7 +14,10 @@
 //! The `PanelHandle` erasure trait and the `Dock` entity live in
 //! [`crate::dock`](crate::dock).
 
-use gpui::{Action, AnyElement, App, Axis, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Render, Window};
+use gpui::{
+    Action, AnyElement, App, Axis, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    Render, Window,
+};
 
 use crate::pane::Pane;
 
@@ -22,7 +25,11 @@ use crate::pane::Pane;
 #[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PanelSlotId(pub u64);
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+/// Dock side. Serialized (snake_case) as the element type of the
+/// `workspace.resize_all_panels_in_dock` settings leaf (stored via the
+/// `Json<T>` wrapper).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DockPosition {
     Left,
     Bottom,

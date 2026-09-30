@@ -100,11 +100,7 @@ impl Render for ModeSwitchNotification {
                 h_flex()
                     .justify_between()
                     .gap_4()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .child(self.message.clone()),
-                    )
+                    .child(div().text_size(px(12.)).child(self.message.clone()))
                     .child(
                         Button::new("dismiss-mode-switch")
                             .ghost()

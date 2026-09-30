@@ -17,6 +17,7 @@ any_vec.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 regex.workspace = true
+settings.workspace = true
 thiserror.workspace = true
 util.workspace = true
 workspace_core.workspace = true
