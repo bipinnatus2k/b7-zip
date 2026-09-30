@@ -16,6 +16,7 @@ dunce.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
+serde.workspace = true
 settings.workspace = true
 ui.workspace = true
 workspace_core.workspace = true

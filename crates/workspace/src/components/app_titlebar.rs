@@ -11,7 +11,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
-use settings;
+
 
 use app_action::{NewWindow, OpenArchiveDialog, Quit, ToggleDevTools, ToggleSettings};
 
@@ -48,11 +48,11 @@ impl AppTitleBar {
     }
 
     fn file_menu(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
-        let recents: Vec<String> = settings::global(cx)
-            .recent_archives
-            .iter()
+        let recents: Vec<String> = crate::keys::recents::settings()
+            .archives
+            .get(cx)
+            .into_iter()
             .take(8)
-            .cloned()
             .collect();
 
         menu.menu("打开压缩包…", Box::new(OpenArchiveDialog))

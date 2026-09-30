@@ -7556,15 +7556,22 @@ dependencies = [
  "futures",
  "gpui-pre",
  "gpui-pre-zlog",
+ "inventory",
  "paths",
  "serde",
  "serde_json",
+ "settings_macros",
  "tempfile",
 ]
 
 [[package]]
-name = "settings_content"
+name = "settings_macros"
 version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "sha1"
@@ -10294,6 +10301,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "log",
+ "serde",
  "settings",
  "ui",
  "workspace_core",
@@ -10368,6 +10376,7 @@ version = "0.1.0"
 dependencies = [
  "any_vec",
  "anyhow",
+ "gpui-kit",
  "gpui-pre",
  "regex",
  "thiserror 2.0.21",

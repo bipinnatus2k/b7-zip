@@ -203,8 +203,10 @@ impl std::fmt::Display for MissingField {
 }
 
 /// The persisted form of the extract dialog: serializable so "last used"
-/// can round-trip through the settings store. The password has no field by
-/// construction.
+/// values can persist across launches. The password has no field by
+/// construction. Persistence shape (ADR-0001): when the dialog lands, its
+/// last-used values are declared as scalar settings keys under the
+/// [`Self::SETTINGS_KEY`] path stem, not as a blob.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ExtractOptions {
     pub destination: std::path::PathBuf,
@@ -295,8 +297,10 @@ impl CompressJob {
 }
 
 /// The persisted form of the new-archive dialog: serializable so "last
-/// used" can round-trip through the settings store. The password has no
-/// field by construction.
+/// used" values can persist across launches. The password has no field by
+/// construction. Persistence shape (ADR-0001): when the dialog lands, its
+/// last-used values are declared as scalar settings keys under the
+/// [`Self::SETTINGS_KEY`] path stem, not as a blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompressOptions {
     pub format: FormatSpec,
@@ -319,14 +323,14 @@ impl Default for CompressOptions {
 }
 
 impl CompressOptions {
-    /// The key this form's last-used values live under in the settings
-    /// store.
+    /// Path stem of this form's last-used keys in the settings tree
+    /// (`new-archive.*`, declared when the dialog lands).
     pub const SETTINGS_KEY: &'static str = "new-archive";
 }
 
 impl ExtractOptions {
-    /// The key this form's last-used values live under in the settings
-    /// store.
+    /// Path stem of this form's last-used keys in the settings tree
+    /// (`extract.*`, declared when the dialog lands).
     pub const SETTINGS_KEY: &'static str = "extract";
 }
 

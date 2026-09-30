@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod init;
+pub mod keys;
 pub(crate) mod opener;
 mod windows_only_instance;
 
@@ -384,24 +385,30 @@ fn main() {
         // menu behavior). Crash reporting runs after: it is opt-in via
         // settings and uploads leftover reports from previous runs.
         settings::init(cx);
+        cx.on_app_quit(|cx| {
+            settings::flush(cx);
+            async {}
+        })
+        .detach();
 
         // Test entry: `--windowing-mode` overrides and persists the mode
         // before the startup snapshot is taken below.
         if let Some(mode) = args.windowing_mode {
-            settings::update(cx, |settings| {
-                settings.windowing_mode = match mode {
-                    WindowingModeArg::SingleWindow => settings::WindowingMode::SingleWindow,
-                    WindowingModeArg::MultiWindow => settings::WindowingMode::MultiWindow,
-                };
-            });
+            let mode = match mode {
+                WindowingModeArg::SingleWindow => workspace::WindowingMode::SingleWindow,
+                WindowingModeArg::MultiWindow => workspace::WindowingMode::MultiWindow,
+            };
+            workspace::keys::general::settings()
+                .windowing_mode
+                .set(mode, cx);
         }
 
         #[cfg(target_os = "windows")]
         etw_tracing_ui::init(cx);
 
         {
-            let telemetry_on = settings::global(cx).telemetry_enabled;
-            let dsn = settings::global(cx).telemetry_dsn.clone();
+            let telemetry_on = keys::settings().enabled.get(cx);
+            let dsn = keys::settings().dsn.get(cx);
             if telemetry_on && let Some(dsn) = dsn.filter(|dsn| !dsn.trim().is_empty()) {
                 let logs_dir = paths::logs_dir().clone();
                 let version = env!("CARGO_PKG_VERSION").to_string();
@@ -443,7 +450,9 @@ fn main() {
         // re-reads the setting (CONTEXT.md 窗口模式).
         workspace::WindowingPolicy::set_global(
             workspace::WindowingPolicy {
-                windowing_mode: settings::global(cx).windowing_mode,
+                windowing_mode: workspace::keys::general::settings()
+                    .windowing_mode
+                    .get(cx),
                 build_window_options,
             },
             cx,
@@ -534,7 +543,7 @@ fn pump_open_request(request: RawOpenRequest, cx: &mut App) {
     }
 }
 
-/// CLI spelling of `settings::WindowingMode`.
+/// CLI spelling of `workspace::WindowingMode`.
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
 enum WindowingModeArg {
     SingleWindow,

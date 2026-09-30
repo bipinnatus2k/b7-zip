@@ -52,6 +52,14 @@
 - **解压配置窗口**（f3296af3）：解压先弹配置对话框——目标目录（默认归档所在目录、异步 Browse）、覆盖策略四项（Ask/Overwrite/Skip/AutoRename）、可选密码（覆盖已存密码）、选择区/整个归档；OK 经既有 TaskRunner 链路执行。
 - **Test 进度**：核实为已完整接通（runner Test 分支将 progress/file 回调传入 `TestOptions`，GUI 经 ProgressPanel 以 "Testing …" 标题显示），非回归；`progress_flow::test_emits_progress_events` 固化该链路，全绿。
 
+## 待办功能方向（2026-09-30 起）
+
+### 设置系统与面板（ADR-0001）
+
+- **设置架构已重构**（2026-09-30）：KV 键树 + `keys!` 宏声明 + inventory 自注册 + KV 形 `SettingsBackend`（详见 `docs/adr/0001-settings-kv-store.md`）；首批键 telemetry/general/recents 已接线，旧扁平 settings.json 直接作废。
+- **设置面板**（待做）：`ToggleSettings` 目前是悬挂动作（菜单 + `ctrl-,`）。按 ADR-0001 的设计意图做**数据驱动面板**——直接消费键注册表（路径、分组 label、doc 描述、KvKind、默认值），加键不改 UI 代码；先覆盖 general/recents/telemetry 三个组。
+- **PaneConfig 接入**（Phase 2，待做）：workspace_core 叶子枚举加 serde + KvLeaf，`workspace_zed` 声明 workspace 键组、从叶子键装配 `PaneConfig`，`SettingsBridge` 改由 `observe_global` 驱动，删除 `MockSettingsStore`。
+
 ## 实施提示
 
 - 耦合关系：「新建压缩文件」↔「change list 重构」需统一编辑模型；「标题栏」↔「工具栏」、「状态栏合并」↔「控显按钮」宜一批实施；预览栏依赖后台任务模式 + LRU；侧边栏注释可复用现有 `archive_comment` FFI 链路。

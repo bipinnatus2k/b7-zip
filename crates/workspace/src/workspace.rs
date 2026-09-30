@@ -17,6 +17,7 @@
 //! | [`open`]      | the open flow: routing, singleton matching, creation     |
 //! | [`components`]| shell components: title bar, panels, welcome, mock doc   |
 //! | [`keymap`]    | the default keymap                                       |
+//! | [`keys`]      | this crate's settings keys (general / recents groups)    |
 //! | [`init`]      | composition root                                         |
 //!
 //! The container machinery itself (panes, docks, items, toolbar/status
@@ -26,12 +27,14 @@ pub mod app_host;
 pub mod components;
 pub mod init;
 pub mod keymap;
+pub mod keys;
 pub mod open;
 pub mod state;
 pub mod windowing;
 
 pub use app_host::AppHost;
 pub use init::install;
+pub use keys::general::WindowingMode;
 pub use open::{open_archives, open_main_window, open_startup_window};
 pub use state::WindowingPolicy;
 pub use windowing::{WindowRegistry, WindowShape, activate_any_window};

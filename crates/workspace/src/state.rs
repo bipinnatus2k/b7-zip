@@ -5,7 +5,8 @@
 //! session — it takes effect on the next launch.
 
 use gpui::{App, Global, WindowOptions};
-use settings::WindowingMode;
+
+use crate::keys::general::WindowingMode;
 
 /// The process-wide windowing decisions, installed before any window opens.
 pub struct WindowingPolicy {

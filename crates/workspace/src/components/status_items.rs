@@ -16,8 +16,9 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use settings::WindowingMode;
 use workspace_core::item::ItemHandle;
+
+use crate::keys::general::WindowingMode;
 use workspace_core::panel::DockPosition;
 use workspace_core::status_bar::StatusItemView;
 use workspace_core::workspace::Workspace;
@@ -99,13 +100,13 @@ impl Render for ModeToggleButton {
             .ghost()
             .icon(Icon::new(IconName::Settings).size(px(14.)))
             .on_click(move |_event, _window, cx| {
-                let new_mode = settings::update(cx, |settings| {
-                    settings.windowing_mode = match settings.windowing_mode {
-                        WindowingMode::SingleWindow => WindowingMode::MultiWindow,
-                        WindowingMode::MultiWindow => WindowingMode::SingleWindow,
-                    };
-                    settings.windowing_mode
-                });
+                let mode_key = crate::keys::general::settings().windowing_mode;
+                let flipped = match mode_key.get(cx) {
+                    WindowingMode::SingleWindow => WindowingMode::MultiWindow,
+                    WindowingMode::MultiWindow => WindowingMode::SingleWindow,
+                };
+                mode_key.set(flipped, cx);
+                let new_mode = flipped;
                 let message = match new_mode {
                     WindowingMode::SingleWindow => "窗口模式已切换为：单窗口（重启后生效）",
                     WindowingMode::MultiWindow => "窗口模式已切换为：多窗口（重启后生效）",

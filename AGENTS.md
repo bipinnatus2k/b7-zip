@@ -32,7 +32,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # assembles dist/
 
 ## Architecture boundaries (do not violate)
 
-- Crate isolation: only `task` knows job files; only `vfs` knows VFS trees; `fs_watcher` knows nothing about VFS; `multi-workspace-core` stays framework-agnostic (GPUI mapping lives in the host via its `Adapter` trait).
+- Crate isolation: only `task` knows job files; only `vfs` knows VFS trees; `fs_watcher` knows nothing about VFS; `workspace_core` stays framework-agnostic — it receives plain-value config (e.g. `PaneConfig`) through the assembly layer (`workspace_zed` bridges settings into panes/docks). The old `multi-workspace-core` name in earlier docs is deprecated; this is the live crate.
 - Cross-process contract: `executor`, `cli`, and the shell extensions never touch the engine directly — they exchange JSON job files (`crates/task/src/job.rs`). **Passwords never enter job files**; specs carry only `password_hint`, the secret is supplied out-of-band (dialog/CLI flag).
 - 7-Zip is single-threaded: all engine access goes through one Mutex; long operations run on background threads and report progress via channels/events.
 - No panics may cross FFI boundaries (C++ bridge callbacks, shell DLL exports — wrapped in `catch_unwind`).
@@ -57,8 +57,8 @@ The UI stack finished its migration from the vendored `guise` library to `gpui-p
 - `crates/explorer_model` and `crates/explorer_view` were deleted; their role is now `crates/explorer` (TableView host) + `crates/ui`.
 - The local `zlog`/`zlog_settings`/`ztracing`/`ztracing_macro` directories are intentionally kept on disk although they are commented out of workspace members: they were the planned zed-style logging/tracing crates and are now superseded by the `zlog`/`ztracing` aliases that resolve to gpui-pre's crates. Do NOT delete these directories, and do not re-enable the members (the local crate names would collide with the aliases).
 - `crates/thirdparties/guise/` stays tracked and untouched for the same reason (owner uses its components as reference). Unused UI modules inside `crates/ui` (appshell, async_resource, dataview, …) and orphan crates (`format_detector`, `platform_title_bar`, `multi-workspace-demo`) are also kept — several are staging areas for unimplemented features. Do not remove "unused" code without asking.
-- `crates/workspace`'s old `workspace.rs`/`welcome.rs`/`task.rs` are deleted; the live code is `multi_workspace.rs`, `panels/`, and `tab_bar.rs`.
-- `crates/settings` is a real, active member (JSON-backed `SettingsStore` global with `settings::global`/`settings::update`; the settings panel in `crates/workspace` edits it).
+- `crates/workspace` was restructured again for the gpui-kit shell: the live code is `app_host.rs`, `components/`, `keys.rs` (settings keys), `open.rs`, `state.rs`, `windowing.rs`, `keymap.rs`, and `init.rs`.
+- `crates/settings` is the KV key-tree store (ADR-0001 in `docs/adr/`): modules declare keys as a struct tree with `settings::keys!` (`crates/settings_macros`), reads/writes go through typed `Key` handles (`telemetry::settings().enabled.get(cx)`), persistence sits behind a KV-shaped `SettingsBackend` (single `settings.json`), change propagation is `observe_global::<SettingsStore>`, and `Option` keys are three-state (absent → default, `null` → explicit `None`, value → `Some`). A settings panel does not exist yet (`ToggleSettings` is a dangling action); a future one is meant to be data-driven from the key registry.
 
 ## Platform
 

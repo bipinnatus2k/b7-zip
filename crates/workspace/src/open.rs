@@ -9,7 +9,9 @@
 use std::path::PathBuf;
 
 use gpui::{AnyEntity, App, AppContext};
-use settings::WindowingMode;
+
+use crate::keys::general::WindowingMode;
+use crate::keys::recents;
 
 use crate::app_host::AppHost;
 use crate::state::WindowingPolicy;
@@ -60,9 +62,7 @@ pub fn open_archives(paths: &[PathBuf], cx: &mut App) {
                 continue;
             }
         };
-        settings::update(cx, |settings| {
-            settings.push_recent_archive(&canonical.to_string_lossy());
-        });
+        recents::push(cx, &canonical.to_string_lossy());
         match mode {
             WindowingMode::SingleWindow => open_into_main_window(canonical, cx),
             WindowingMode::MultiWindow => open_document_window(Some(canonical), cx),

@@ -4,7 +4,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::{h_flex, v_flex};
-use settings;
+
 use ui::components::responsive::{ContainerSize, Responsive};
 use workspace_core::item::{Item, ItemEvent, SaveOptions, SerializableItem};
 use workspace_core::{ModelHandle, WorkspaceId, WorkspacePath};
@@ -189,7 +189,7 @@ fn welcome_actions() -> gpui::AnyElement {
 
 /// The recents block: real entries from settings, click to open.
 fn recents_list(cx: &App) -> gpui::AnyElement {
-    let recents: Vec<String> = settings::global(cx).recent_archives.clone();
+    let recents: Vec<String> = crate::keys::recents::settings().archives.get(cx);
 
     v_flex()
         .w(px(280.0))
