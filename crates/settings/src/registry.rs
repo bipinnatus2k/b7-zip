@@ -20,6 +20,13 @@ pub struct RegisteredKey {
     pub label: &'static str,
     /// Old paths this key answers to; migrated at load time.
     pub aliases: &'static [&'static str],
+    /// Legal values for a string-backed enum key (dropdown rendering); empty
+    /// for everything else.
+    pub variants: &'static [&'static str],
+    /// True for application-state keys (e.g. recents) that live in the file
+    /// but are not user preferences — the settings panel skips them (see
+    /// CONTEXT.md 设置 / 最近打开).
+    pub state: bool,
     /// The default value, as JSON (schema export and documentation).
     pub default: fn() -> KvValue,
     /// Whether a stored JSON value is representable by the key's type; the

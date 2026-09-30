@@ -4,8 +4,6 @@
 //! CONTEXT.md 设置 / 最近打开: the future settings panel will not show it).
 
 pub mod general {
-
-
     /// Session-level windowing mode (CONTEXT.md 窗口模式): where newly
     /// opened archives go. The binary snapshots it into
     /// [`crate::state::WindowingPolicy`] at startup; changing the setting
@@ -26,6 +24,7 @@ pub mod general {
         /// 通用
         pub group general, label = "通用" {
             /// 新压缩文档的落点：主窗口 Tab 还是独立文档窗口（仅启动时读取）。
+            #[variants("single_window", "multi_window")]
             pub windowing_mode: WindowingMode = WindowingMode::SingleWindow,
         }
     }
@@ -37,7 +36,7 @@ pub mod recents {
 
     settings::keys! {
         /// 最近打开
-        pub group recents, label = "最近打开" {
+        pub group recents, label = "最近打开", state {
             /// 最近打开的压缩文档路径，最新在前。
             pub archives: Vec<String> = Vec::new(),
         }

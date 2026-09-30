@@ -18,10 +18,13 @@ use workspace_core::workspace::{Event as WorkspaceEvent, Workspace};
 use workspace_core::{ModelHandle, WorkspaceModel, WorkspacePath};
 use workspace_zed::SettingsBridge;
 
+use app_action::ToggleSettings;
+
 use crate::components::app_titlebar::AppTitleBar;
 use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
-use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, ModeToggleButton};
+use crate::components::settings_panel;
+use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, SettingsButton};
 use crate::components::toolbar_items::{ArchiveToolbarItem, WelcomeToolbarItem};
 use crate::components::welcome::WelcomeScreen;
 use crate::windowing::WindowShape;
@@ -57,6 +60,8 @@ pub struct AppHost {
     /// status-bar dock buttons read it in the components step.
     _files_panel: Entity<FilesPanel>,
     _subscriptions: Vec<Subscription>,
+    /// Whether the settings modal (CONTEXT.md 设置) is open.
+    settings_open: bool,
 }
 
 impl AppHost {
@@ -104,7 +109,7 @@ impl AppHost {
             bar.add_left_item(cx.new(|_| ActiveItemSummary::new()), window, cx);
             // bar.add_center_item(cx.new(|_| BottomDockToggle::new(...)), window, cx);
             // bar.add_right_item(cx.new(|_| RightDockToggle::new(...)), window, cx);
-            bar.add_right_item(cx.new(|_| ModeToggleButton::new(workspace)), window, cx);
+            bar.add_right_item(cx.new(|_| SettingsButton), window, cx);
         });
 
         // Live settings: re-derive the pane config from the settings keys
@@ -163,6 +168,7 @@ impl AppHost {
             status_bar,
             _files_panel: files_panel,
             _subscriptions,
+            settings_open: false,
         };
 
         // Every window starts on the welcome state (CONTEXT.md 空态): the
@@ -330,12 +336,32 @@ impl Render for AppHost {
 
         div()
             .id("root")
+            .relative()
             .flex()
             .flex_col()
             .size_full()
+            .on_action(cx.listener(Self::toggle_settings_panel))
             .child(self.title_bar.clone())
             .child(div().flex_shrink_0().border_b_1().child(toolbar))
             .child(div().flex_1().min_h_0().child(self.workspace.clone()))
             .child(div().flex_shrink_0().child(self.status_bar.clone()))
+            .children(
+                self.settings_open
+                    .then(|| settings_panel::settings_modal(cx)),
+            )
+    }
+}
+
+impl AppHost {
+    /// Toggles the settings modal (menu item, `ctrl-,`, status-bar gear and
+    /// the modal's own close affordances all dispatch `ToggleSettings`).
+    fn toggle_settings_panel(
+        &mut self,
+        _: &ToggleSettings,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_open = !self.settings_open;
+        cx.notify();
     }
 }

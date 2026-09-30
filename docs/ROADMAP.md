@@ -57,7 +57,7 @@
 ### 设置系统与面板（ADR-0001）
 
 - **设置架构已重构**（2026-09-30）：KV 键树 + `keys!` 宏声明 + inventory 自注册 + KV 形 `SettingsBackend`（详见 `docs/adr/0001-settings-kv-store.md`）；首批键 telemetry/general/recents 已接线，旧扁平 settings.json 直接作废。
-- **设置面板**（待做）：`ToggleSettings` 目前是悬挂动作（菜单 + `ctrl-,`）。按 ADR-0001 的设计意图做**数据驱动面板**——直接消费键注册表（路径、分组 label、doc 描述、KvKind、默认值），加键不改 UI 代码；先覆盖 general/recents/telemetry 三个组。
+- **设置面板**（2026-09-30 完成）：数据驱动——gpui-component `setting` 框架（侧栏页/搜索/逐项重置）由键注册表生成，加键不改 UI 代码；store 增加注册表泛化的路径 API（`value_at`/`set_at`/`reset_at`）；宏新增 `#[variants]`（枚举键下拉）与组级 `, state` 标记（应用状态不进面板）；`ToggleSettings` 由 AppHost 以模态浮层承接（菜单/`ctrl-,`/状态栏齿轮三入口），状态栏的窗口模式临时切换按钮由面板接管（其 key 已可在面板中改）。
 - **PaneConfig 接入**（Phase 2，2026-09-30 完成）：叶子值层拆出 gpui-free 的 `settings_leaf` crate（`KvLeaf` trait + 白名单 + 宏，框架无关 crate 可直接依赖）；workspace_core 的 `BottomDockLayout`/`ActivateOnClose`/`CloseWindowWhenNoItems`/`DockPosition` 加 serde + KvLeaf（`PaneConfig` 本体保持纯值）；`workspace_zed` 声明 workspace 键组（12 键，`max_tabs` 用 Option 三态表达"不限"、`resize_all_panels_in_dock` 走 `Json<T>` 编码叶子）；`SettingsBridge` 改为从键装配 `PaneConfig`（默认装配结果 = `PaneConfig::default`，行为中性），`AppHost` 经 `Window::observe_global` 把变更推入本窗口 workspace（`Pane::settings_changed` 镜像）；`MockSettingsStore` 删除。
 
 ## 实施提示

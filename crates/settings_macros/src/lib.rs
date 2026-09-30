@@ -50,6 +50,9 @@ struct Group {
     docs: Vec<Attribute>,
     name: Ident,
     label: Option<LitStr>,
+    /// Marks the group as application state (not a user preference); the
+    /// settings panel skips state groups.
+    state: bool,
     items: Vec<Item>,
 }
 
@@ -57,6 +60,8 @@ enum Item {
     Key {
         docs: Vec<Attribute>,
         aliases: Vec<LitStr>,
+        /// Legal values for a string-backed enum key (`#[variants("a", "b")]`).
+        variants: Vec<LitStr>,
         name: Ident,
         // Boxed: `Type`/`Expr` are much larger than the `Sub` payload.
         ty: Box<Type>,
@@ -79,14 +84,26 @@ impl Parse for Group {
         }
         let name: Ident = input.parse()?;
         let mut label = None;
-        if input.peek(Token![,]) {
+        let mut state = false;
+        while input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
-            let label_keyword: Ident = input.parse()?;
-            if label_keyword != "label" {
-                return Err(syn::Error::new(label_keyword.span(), "expected `label`"));
+            if input.peek(syn::token::Brace) {
+                break;
             }
-            input.parse::<Token![=]>()?;
-            label = Some(input.parse::<LitStr>()?);
+            let keyword: Ident = input.parse()?;
+            match keyword.to_string().as_str() {
+                "label" => {
+                    input.parse::<Token![=]>()?;
+                    label = Some(input.parse::<LitStr>()?);
+                }
+                "state" => state = true,
+                other => {
+                    return Err(syn::Error::new(
+                        keyword.span(),
+                        format!("expected `label` or `state`, found `{other}`"),
+                    ));
+                }
+            }
         }
         let content;
         braced!(content in input);
@@ -95,6 +112,7 @@ impl Parse for Group {
             docs,
             name,
             label,
+            state,
             items,
         })
     }
@@ -120,15 +138,30 @@ fn parse_items(input: ParseStream) -> syn::Result<Vec<Item>> {
                 .filter(|attr| attr.path().is_ident("alias"))
                 .map(|attr| attr.parse_args::<LitStr>())
                 .collect::<syn::Result<Vec<LitStr>>>()?;
-            // `#[alias]` is macro-private; re-emitting it would make rustc
-            // look for an attribute that does not exist.
+            let variants = attrs
+                .iter()
+                .filter(|attr| attr.path().is_ident("variants"))
+                .map(|attr| {
+                    attr.parse_args_with(
+                        syn::punctuated::Punctuated::<LitStr, Token![,]>::parse_terminated,
+                    )
+                    .map(|parsed| parsed.into_iter().collect::<Vec<LitStr>>())
+                })
+                .collect::<syn::Result<Vec<Vec<LitStr>>>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<LitStr>>();
+            // `#[alias]`/`#[variants]` are macro-private; re-emitting them
+            // would make rustc look for attributes that do not exist.
             let docs = attrs
                 .into_iter()
                 .filter(|attr| !attr.path().is_ident("alias"))
+                .filter(|attr| !attr.path().is_ident("variants"))
                 .collect();
             items.push(Item::Key {
                 docs,
                 aliases,
+                variants,
                 name,
                 ty,
                 default,
@@ -162,7 +195,7 @@ fn generate(group: &Group) -> Tokens {
     let struct_ident = format_ident!("{}Keys", pascal_case(&group_name));
     let static_ident = format_ident!("{}_KEYS", group_name.to_ascii_uppercase());
 
-    let level = emit_level(&group.items, &group_name, &group_name, &label);
+    let level = emit_level(&group.items, &group_name, &group_name, &label, group.state);
     let Level {
         structs: level_structs,
         fields: level_fields,
@@ -199,7 +232,7 @@ struct Level {
     submits: Tokens,
 }
 
-fn emit_level(items: &[Item], group: &str, prefix: &str, label: &str) -> Level {
+fn emit_level(items: &[Item], group: &str, prefix: &str, label: &str, state: bool) -> Level {
     let mut structs = Tokens::new();
     let mut fields = Tokens::new();
     let mut inits = Tokens::new();
@@ -209,6 +242,7 @@ fn emit_level(items: &[Item], group: &str, prefix: &str, label: &str) -> Level {
             Item::Key {
                 docs,
                 aliases,
+                variants,
                 name,
                 ty,
                 default,
@@ -242,6 +276,8 @@ fn emit_level(items: &[Item], group: &str, prefix: &str, label: &str) -> Level {
                             group: #group,
                             label: #label,
                             aliases: &[#(#aliases),*],
+                            variants: &[#(#variants),*],
+                            state: #state,
                             default: || ::settings::private::serde_json::to_value(&{
                                 // Anchored to the declared type so bare
                                 // defaults like `None` infer correctly.
@@ -257,7 +293,7 @@ fn emit_level(items: &[Item], group: &str, prefix: &str, label: &str) -> Level {
             Item::Sub { docs, name, items } => {
                 let child_struct = format_ident!("{}Keys", pascal_case(&name.to_string()));
                 let child_path = format!("{prefix}.{}", name);
-                let child = emit_level(items, group, &child_path, label);
+                let child = emit_level(items, group, &child_path, label, state);
                 let child_structs = child.structs;
                 let child_fields = child.fields;
                 let child_inits = child.inits;

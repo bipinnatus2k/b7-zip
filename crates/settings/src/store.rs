@@ -140,6 +140,48 @@ impl SettingsStore {
         self.staging.insert(path.to_string(), Some(stored));
     }
 
+    /// The raw stored value at a dotted path, `None` = absent (the
+    /// registered key's default applies). Registry-generic reads for the
+    /// data-driven settings panel.
+    pub fn value_at(&self, path: &str) -> Option<KvValue> {
+        self.values.get(path).cloned()
+    }
+
+    /// Writes by dotted path, validating against the registered key — the
+    /// generic write side of [`Self::value_at`]. The value must decode as
+    /// the key's type (the same check load-time scrubbing applies).
+    pub fn set_at(&mut self, path: &str, value: KvValue) -> Result<(), String> {
+        let Some(key) = crate::registered_keys().find(|key| key.path == path) else {
+            return Err(format!("unknown settings path `{path}`"));
+        };
+        if !(key.validate)(&value) {
+            return Err(format!(
+                "`{path}` rejects {:?}: not representable as the key's type",
+                value
+            ));
+        }
+        for removed in self.prune_descendants(path) {
+            self.staging.insert(removed, None);
+        }
+        self.values.insert(path.to_string(), value.clone());
+        self.staging.insert(path.to_string(), Some(value));
+        Ok(())
+    }
+
+    /// Deletes by dotted path so the key falls back to its default — the
+    /// generic form of [`Self::reset`].
+    pub fn reset_at(&mut self, path: &str) -> Result<(), String> {
+        if !crate::registered_keys().any(|key| key.path == path) {
+            return Err(format!("unknown settings path `{path}`"));
+        }
+        for removed in self.prune_descendants(path) {
+            self.staging.insert(removed, None);
+        }
+        self.values.remove(path);
+        self.staging.insert(path.to_string(), None);
+        Ok(())
+    }
+
     /// Deletes the entry so the key falls back to its default. Works for
     /// every key regardless of what its default is.
     pub fn reset<T: KvLeaf>(&mut self, key: &Key<T>) {

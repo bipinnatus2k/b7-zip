@@ -10311,6 +10311,7 @@ dependencies = [
  "gpui-pre",
  "log",
  "serde",
+ "serde_json",
  "settings",
  "settings_leaf",
  "ui",

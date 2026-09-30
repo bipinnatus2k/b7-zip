@@ -42,6 +42,8 @@ fn registered(path: &'static str) -> RegisteredKey {
         group: "test",
         label: "test",
         aliases: &[],
+        variants: &[],
+        state: false,
         default: || json!("x"),
         validate: |value| value.is_string(),
     }
@@ -283,4 +285,40 @@ fn schema_contains_registered_keys() {
         json!(["null", "string"])
     );
     assert_eq!(group["properties"]["nick"]["default"], json!(null));
+}
+
+#[gpui::test]
+fn path_apis_round_trip(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| init_test_store(cx, BTreeMap::new()));
+    cx.update(|cx| {
+        assert!(
+            crate::global(cx).value_at("testgroup.flag").is_none(),
+            "absent → None"
+        );
+        update(cx, |store| {
+            store.set_at("testgroup.flag", json!(true)).unwrap();
+            assert_eq!(store.value_at("testgroup.flag"), Some(json!(true)));
+        });
+        // The typed read agrees with the raw path write.
+        assert!(test_settings().flag.get(cx));
+    });
+    cx.update(|cx| {
+        update(cx, |store| store.reset_at("testgroup.flag").unwrap());
+        assert!(crate::global(cx).value_at("testgroup.flag").is_none());
+        assert!(!test_settings().flag.get(cx), "reset → default");
+    });
+}
+
+#[gpui::test]
+fn path_apis_reject_unknown_paths_and_bad_values(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| init_test_store(cx, BTreeMap::new()));
+    cx.update(|cx| {
+        update(cx, |store| {
+            assert!(store.set_at("nope.key", json!(1)).is_err());
+            assert!(store.set_at("testgroup.flag", json!("yes")).is_err());
+            assert!(store.reset_at("nope.key").is_err());
+            // Rejections leave the state untouched.
+            assert!(store.value_at("testgroup.flag").is_none());
+        });
+    });
 }
