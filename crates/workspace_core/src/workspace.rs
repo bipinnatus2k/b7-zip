@@ -47,8 +47,8 @@ use gpui_kit::component::ActiveTheme;
 use util::ResultExt as _;
 
 use crate::dock::{
-    DOCK_BORDER, Dock, DockData, DockStructure, DraggedDock, PanelHandle, RESIZE_HANDLE_SIZE,
-    ToggleBottomDock, ToggleLeftDock, ToggleRightDock,
+    DOCK_BORDER, Dock, DockData, DockStructure, DraggedDock, Event as DockEvent, PanelHandle,
+    RESIZE_HANDLE_SIZE, ToggleBottomDock, ToggleLeftDock, ToggleRightDock,
 };
 use crate::item::{Item, ItemHandle, SaveIntent, WeakItemHandle};
 use crate::modal_layer::ModalLayer;
@@ -174,6 +174,7 @@ pub struct Workspace {
     #[allow(dead_code)]
     maximized_pane: Option<WeakEntity<Pane>>,
     _pane_subscriptions: Vec<Subscription>,
+    _dock_subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
@@ -224,6 +225,32 @@ impl Workspace {
             window,
             cx,
         );
+
+        // The docks answer double-clicked resize handles with an event; the
+        // workspace resolves it against its own config (the flag must not be
+        // read from inside a dock update — the drag path runs with the
+        // workspace leased, and reading it there panics).
+        let dock_subscriptions = [left_dock.clone(), bottom_dock.clone(), right_dock.clone()]
+            .into_iter()
+            .map(|dock| {
+                cx.subscribe_in(
+                    &dock,
+                    window,
+                    |workspace, dock, event: &DockEvent, window, cx| {
+                        if matches!(event, DockEvent::ResetPanelSizesRequested) {
+                            let resize_all = workspace
+                                .config()
+                                .resize_all_panels_in_dock
+                                .contains(&dock.read(cx).position());
+                            dock.update(cx, |dock, cx| {
+                                dock.reset_panel_sizes(resize_all, window, cx)
+                            });
+                        }
+                    },
+                )
+            })
+            .collect();
+
         Self {
             focus_handle: cx.focus_handle(),
             titlebar_item: None,
@@ -253,6 +280,7 @@ impl Workspace {
             previous_dock_drag_coordinates: None,
             maximized_pane: None,
             _pane_subscriptions: vec![subscription],
+            _dock_subscriptions: dock_subscriptions,
         }
     }
 
@@ -981,8 +1009,9 @@ impl Workspace {
         });
 
         let flex_grow = self.dock_flex_for_size(DockPosition::Left, size, window, cx);
+        let resize_all = self.config().resize_all_panels_in_dock.contains(&DockPosition::Left);
         self.left_dock.update(cx, |left_dock, cx| {
-            left_dock.resize_panel_sizes(Some(size), flex_grow, window, cx);
+            left_dock.resize_panel_sizes(Some(size), flex_grow, resize_all, window, cx);
         });
     }
 
@@ -998,15 +1027,17 @@ impl Workspace {
             }
         });
         let flex_grow = self.dock_flex_for_size(DockPosition::Right, size, window, cx);
+        let resize_all = self.config().resize_all_panels_in_dock.contains(&DockPosition::Right);
         self.right_dock.update(cx, |right_dock, cx| {
-            right_dock.resize_panel_sizes(Some(size), flex_grow, window, cx);
+            right_dock.resize_panel_sizes(Some(size), flex_grow, resize_all, window, cx);
         });
     }
 
     fn resize_bottom_dock(&mut self, new_size: Pixels, window: &mut Window, cx: &mut App) {
         let size = new_size.min(self.bounds.bottom() - RESIZE_HANDLE_SIZE - self.bounds.top());
+        let resize_all = self.config().resize_all_panels_in_dock.contains(&DockPosition::Bottom);
         self.bottom_dock.update(cx, |bottom_dock, cx| {
-            bottom_dock.resize_panel_sizes(Some(size), None, window, cx);
+            bottom_dock.resize_panel_sizes(Some(size), None, resize_all, window, cx);
         });
     }
 

@@ -28,10 +28,10 @@
 use anyhow::Context as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Action, AnyElement, AnyView, App, AppContext, Axis, Context, Entity, EntityId, FocusHandle,
-    Focusable, Hsla, InteractiveElement, IntoElement, KeyContext, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, StatefulInteractiveElement, StyleRefinement,
-    Styled, Subscription, WeakEntity, Window, deferred, div, px,
+    Action, AnyElement, AnyView, App, AppContext, Axis, Context, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyContext, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Render, StatefulInteractiveElement,
+    StyleRefinement, Styled, Subscription, WeakEntity, Window, deferred, div, px,
 };
 use gpui_kit::base::StyledExt;
 use std::sync::Arc;
@@ -41,7 +41,7 @@ use crate::modal_layer::ModalLayer;
 use crate::pane::Pane;
 use crate::panel::{DockPosition, Panel, PanelEvent, PanelSizeState, PanelSlotId};
 use crate::settings::FocusFollowsMouse;
-use crate::workspace::{self, Event, Workspace};
+use crate::workspace::{self, Event as WorkspaceEvent, Workspace};
 
 pub(crate) const RESIZE_HANDLE_SIZE: Pixels = px(6.);
 
@@ -60,6 +60,16 @@ gpui::actions!(
         ToggleRightDock,
     ]
 );
+
+/// Dock events surfaced to the workspace.
+pub enum Event {
+    /// The dock's resize handle was double-clicked; the workspace decides
+    /// whether every panel or only the active one resets (it owns the
+    /// `resize_all_panels_in_dock` config).
+    ResetPanelSizesRequested,
+}
+
+impl EventEmitter<Event> for Dock {}
 
 /// Drag payload for a dock's resize handle; the workspace root listens for
 /// [`gpui::DragMoveEvent<DraggedDock>`] and resizes the matching dock.
@@ -273,7 +283,6 @@ impl From<&dyn PanelHandle> for AnyView {
 pub struct Dock {
     position: DockPosition,
     panel_entries: Vec<PanelEntry>,
-    workspace: WeakEntity<Workspace>,
     is_open: bool,
     active_panel_index: Option<usize>,
     focus_handle: FocusHandle,
@@ -372,15 +381,14 @@ impl Dock {
                             .focus(window, cx)
                     }
                 });
-            let zoom_subscription = cx.subscribe(&workspace, |dock, workspace, e: &Event, cx| {
-                if matches!(e, Event::ZoomChanged) {
+            let zoom_subscription = cx.subscribe(&workspace, |dock, workspace, e: &WorkspaceEvent, cx| {
+                if matches!(e, WorkspaceEvent::ZoomChanged) {
                     let is_zoomed = workspace.read(cx).zoomed.is_some();
                     dock.zoom_layer_open = is_zoomed;
                 }
             });
             Self {
                 position,
-                workspace: workspace.downgrade(),
                 panel_entries: Default::default(),
                 active_panel_index: None,
                 is_open: false,
@@ -976,20 +984,21 @@ impl Dock {
         &mut self,
         size: Option<Pixels>,
         flex: Option<f32>,
+        resize_all: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.should_resize_all_panels(cx) {
+        if resize_all {
             self.resize_all_panels(size, flex, window, cx);
         } else {
             self.resize_active_panel(size, flex, window, cx);
         }
     }
 
-    /// Resets the active panel and, when this dock is included in
-    /// `resize_all_panels_in_dock`, all panels using the same sizing mode.
-    pub fn reset_panel_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.should_resize_all_panels(cx) {
+    /// Resets the active panel, or every panel in the dock when the
+    /// workspace says this dock is in `resize_all_panels_in_dock`.
+    pub fn reset_panel_sizes(&mut self, resize_all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if resize_all {
             self.reset_all_panel_sizes(window, cx);
         } else {
             self.reset_active_panel_size(window, cx);
@@ -1009,19 +1018,6 @@ impl Dock {
             (!panel_uses_flexible_width(self.position, active_entry.panel.as_ref(), window, cx))
                 .then(|| active_entry.panel.default_size(window, cx));
         self.resize_all_panels(size, None, window, cx);
-    }
-
-    fn should_resize_all_panels(&self, cx: &App) -> bool {
-        // Seam for `WorkspaceSettings::get_global(cx).resize_all_panels_in_dock`:
-        // the same value comes from the workspace's plain-value config.
-        self.workspace
-            .read_with(cx, |workspace, _| {
-                workspace
-                    .config()
-                    .resize_all_panels_in_dock
-                    .contains(&self.position)
-            })
-            .unwrap_or(false)
     }
 
     fn resize_all_panels(
@@ -1114,9 +1110,9 @@ impl Render for Dock {
                     )
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(|dock, e: &MouseUpEvent, window, cx| {
+                        cx.listener(|dock, e: &MouseUpEvent, _window, cx| {
                             if e.click_count == 2 {
-                                dock.reset_panel_sizes(window, cx);
+                                cx.emit(Event::ResetPanelSizesRequested);
                                 // Seam: the original serialized the workspace here.
                                 cx.stop_propagation();
                             }
