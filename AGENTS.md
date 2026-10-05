@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## What this is
 
-**Bit7zFM** — a 7-Zip/WinRAR-class archive manager for Windows, built on GPUI (the `gpui-pre` fork of zed's gpui, 0.3.4, plus `gpui-kit`) and the bit7z C++ library via a hand-written FFI bridge. Rust workspace, edition 2024, resolver 3. `README.md` has the full component table, but its UI-stack description is partly stale — see "Refactor in flight" below. Phase history and the pending feature backlog live in `docs/ROADMAP.md`.
+**Bit7zFM** — a 7-Zip/WinRAR-class archive manager for Windows, built on GPUI (the `gpui-pre` fork of zed's gpui, 0.3.7, plus `gpui-kit`) and the bit7z C++ library via a hand-written FFI bridge. Rust workspace, edition 2024, resolver 3. `README.md` has the full component table, but its UI-stack description is partly stale — see "Refactor in flight" below. Phase history and the pending feature backlog live in `docs/ROADMAP.md`.
 
 ## Build, check, test
 
@@ -47,7 +47,22 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # assembles dist/
 
 ## GPUI work
 
-Before writing or debugging GPUI code, load the matching skill in `.agents/skills/`: `gpui-state-management` (where state lives, `cx.notify`/observe/emit), `gpui-async-tasks` (`cx.spawn`, cancellation, background work), `gpui-progress-task` (long-running ops with progress/cancel), `gpui-test` (`gpui::test`, `TestAppContext`). These encode zed's patterns, which this codebase follows.
+Before writing or debugging GPUI code, load the matching skill in `.agents/skills/`: `gpui-state-management` (where state lives, `cx.notify`/observe/emit), `gpui-async-tasks` (`cx.spawn`, cancellation, background work), `gpui-progress-task` (long-running ops with progress/cancel), `gpui-test` (`gpui::test`, `TestAppContext`), `gpui-kit` (component usage, theming, GPUI mechanics reference), `gpui-kit-design-guides` (normative visual design rules). These encode zed's patterns, which this codebase follows.
+
+## UI specification (mandatory)
+
+The gpui-kit corpus vendored under `docs/ui/` (provenance + sync: `docs/ui/README.md`) is **normative — requirements, not optional inspiration** — adopted from upstream with local deviations ruled in `docs/ui/mandate.md` (Chinese; authoritative wherever it conflicts with the copies, and with upstream). Read before UI work: new screens/components → both guides in full (`docs/ui/gpui-kit-docs/coding-guides.md` + `design-guides.md`); localized changes → the relevant sections. Component tests follow `.agents/COMPONENT_TEST_RULES.md` (adapted per mandate D8: assert via readers/behavior, not internals). UI reviews run [docs/agents/ui-review-checklist.md](docs/agents/ui-review-checklist.md).
+
+Ported mechanical rules (full annotated list: mandate §3; deviations D1–D16: mandate §4):
+
+- **Stateless components**: prefer `RenderOnce`; `impl Render` only when the type owns real state (Entity/FocusHandle).
+- **Sizes** via `Sizable` (`xs`/`sm`/`md`/`lg`), not scattered `px(...)` params.
+- **Cursor**: buttons use `default`; `pointer` only for links, sortable column headers, and selectable rows (local exemption D-Q5).
+- **Builder style**: one fluent chain; conditions via `when`/`when_some`/`when_none`/`map`; no mutable temp element followed by reassignment. Local ruling (D9): `let mut` + `if` rebinding is allowed only in unfinished code and must carry a `TODO` that is resolved before finalizing.
+- **Seam types** get no `pub` fields — private fields + builder construction + reader methods; record-like config (`PaneConfig`) and serialized schemas (`crates/task/src/job.rs`) are exempt (D10).
+- **Naming**: spell `Context` out (`XxxContext`, never `XxxCtx`); no `Kind` type-name suffix. Local overlay on top: types implementing `Render` must not be named `*Model`, and `*State` is reserved for pure (non-Render) structs.
+- **Theming**: render code in workspace/app/workspace_core/explorer takes colors only via `cx.theme()` (`ActiveTheme`) and prefers rem-based spacing helpers; `crates/ui`'s own token layer (`styles/`) is exempt (D3/D4). Icons go through `gpui_kit::component::Icon` + `assets::IconName`.
+- **Component sourcing**: new UI prefers `gpui_kit::component`; `crates/ui` holds only archive-domain-specific components (e.g. TableView), built on gpui_kit primitives. Pragmatism clause: self-building is allowed when an upstream component genuinely doesn't fit — after checking `docs/ui/reference/` and noting the reason in the PR.
 
 ## Refactor in flight (as of 2026-09)
 
