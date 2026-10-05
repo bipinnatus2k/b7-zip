@@ -139,14 +139,19 @@ crates/ui：`empty_state` `responsive` `stack` `icon/*` `appshell`；workspace/c
 
 ## 6. 与现有 gpui-* skill 的重叠对比（**待项目所有者判断**）
 
-四篇机制文档（`task` / `test` / `entity` / `global`，另 `context` 泛相关）与现有 skill 重叠。对比明细见下表（由 2026-10-06 全文比对产出）；**权威归属由项目所有者裁决**，裁决后回填"裁决"列并同步更新第 2 节的 `*` 标注。
+四篇机制文档（`task` / `test` / `entity` / `global`，另 `context` 泛相关）与现有 skill 重叠。下表由 2026-10-06 全文比对产出（双方描述同一框架，API 层零冲突，差异在覆盖面与角色）；**权威归属由项目所有者裁决**，裁决后回填"裁决"列并同步更新第 2 节的 `*` 标注。选项含义：(a) skill 权威、上游标注补读；(b) 上游权威、skill 保留增补；(c) 分家（按子主题划分权威）。
 
 | 对 | 上游独有 | skill 独有 | 冲突 | 裁决 |
 |---|---|---|---|---|
-| `task.md` ↔ `gpui-async-tasks` | （待填） | （待填） | （待填） | **待判断** |
-| `test.md` ↔ `gpui-test` | （待填） | （待填） | （待填） | **待判断** |
-| `entity.md` ↔ `gpui-state-management` | （待填） | （待填） | （待填） | **待判断** |
-| `global.md` ↔ `gpui-state-management` | （待填） | （待填） | （待填） | **待判断** |
-| `context.md` ↔ 借用/lease 规则 | （待填） | （待填） | （待填） | **待判断** |
+| `task.md` ↔ `gpui-async-tasks` | executor 线程模型（前台并发不并行、后台 worker 池、非每 Task 一线程）、keep/await/detach 三辨析、强句柄 retention cycle、loading/failed 状态机、request-ID 详解、可运行示例 | 入口点表多 4 行（`window.spawn`/`spawn_when_idle`/`spawn_dedicated`/`ready`）、`block_with_timeout` 模式、5 种 lifetime 模式（two-field throttle 等）、**5 种取消机制决策表**、timer/priority/tokio 纪律、`advance_clock`/`forbid_parking` 测试手法、checklist | 无硬冲突；"不为每 Task 建 OS 线程" vs `spawn_dedicated` 例外需一句调和注 | **待判断**（建议 c：概念/线程模型→上游；入口决策/取消机制/纪律/测试时钟→skill；备选 a） |
+| `test.md` ↔ `gpui-test` | UI 集成测试体系全部：`test-support` 搭建、`TestWindowExt`/`ElementSnapshot` API 表、`render_frame`/`wait_for`/`within` 作用域查询、离屏像素、CI | `#[gpui::test]` 宏参数表、env var 全套（`SEED`/`ITERATIONS`/`PENDING_TRACES`/`DEBUG_SCHEDULER`…）、8 步复现流程、`Parking forbidden` 六成因诊断、retries 纪律 | 宏写法需统一：上游 `#[gpui_kit::test]` vs 本仓现行 `#[gpui::test]`（非语义冲突） | **待判断**（强烈建议 c：UI 集成测试→上游；调度调试/复现→skill；(a)(b) 均损覆盖） |
+| `entity.md` ↔ `gpui-state-management`（entity） | model vs View Entity 之分、组件状态存 render 外、update 闭包返回值模式、`cx.processor` 强句柄陷阱、notify/emit 独立性、`detach` 累积警告、release 时机、view caching | lease 心智模型 + panic 文案、三条逃生通道**优先级排序**、error 三件套（`.log_err()`/`.ok()?`/`let _`）、Effect 枚举与 notify 去重、禁 `RefCell`/`Arc<Mutex>` 原则、checklist | 措辞张力：skill "update 其他 Entity fine" vs 上游 "can work, but 间接触环"（取并集：fine 但勿经观察者回指成环） | **待判断**（建议 c：反应语义/生命周期→上游；lease/逃生/排障→skill；备选 a） |
+| `global.md` ↔ `gpui-state-management`（global） | 完整 Global API 表（`default_global`/`remove_global`…、可变 API 无条件通知、`update_global` 借出规则）、Global/Entity/Window 三维归属推演、Arc 内部可变性不触发 observer 陷阱 | "可变业务态禁入 Global"硬规则、本仓复用清单（`SettingsStore`/`AppDatabase`/`<dyn Fs>`…）、LanguageRegistry/Arc 先例、settings 级联整套（对应 ADR-0001） | 口径差：上游背书裸可变偏好 Global vs skill 红线；调和口径：**用户设置走 SettingsStore，纯只读/服务型才裸 Global** | **待判断**（建议 c；若单选则 a——本仓有真实 settings 体系） |
+| `context.md` ↔ 借用/lease 规则 | 五种 context 作用域表、`window, cx` 签名约定、`cx.listener`、defer 全家族辨析、`observe_in`/`subscribe_in`、common mistakes | lease 实现层解释 + `App` RefCell panic、三条逃生通道排序（含 emit）、error 三件套 | 无（defer 语义两边咬合） | **待判断**（建议 c：context 类型学/defer 家族→上游；lease/逃生→skill；备选 a） |
+
+横向补充（裁决时一并考虑）：
+
+1. 现有 3 个 skill（async-tasks / state-management / progress-task）尾部 Deep dive 指向的 `wiki/*.md` 在本仓**不存在**（先前遗留的死链）——无论裁决如何，这些引用需要处置（补文件或删引用）。
+2. 副本中 `{{gpui_pre_version}}`（33 处）/`{{gpui_kit_version}}`（17 处）是上游网站构建期的模板变量，逐字副本未渲染；快照下分别指 0.3.7 / 0.7.1（见 README）。
 
 判断落定前的**工作默认**：重叠主题以现有 skill 为准（它们编码了 zed 模式 + 本项目约定）。

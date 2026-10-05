@@ -8,6 +8,7 @@
 - 语料快照：commit `8d8cc6715e8f9f0765e8c1a0b005eb70f4c59b52`（2026-10-05，gpui-kit `0.7.1`-dev）
 - 本项目依赖：`gpui-kit = { version = "0.7", features = ["assets", "component"] }`（workspace `Cargo.toml`）
 - 首次导入：2026-10-06
+- 已知副本痕迹：`gpui-kit-docs/` 内 `{{gpui_pre_version}}`（= 0.3.7）/`{{gpui_kit_version}}`（= 0.7.1）是上游网站构建期的模板变量，逐字副本不渲染，按字面占位读。
 
 ## 副本规则（重要）
 
