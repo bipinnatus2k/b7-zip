@@ -23,16 +23,17 @@
 //!   dirty analysis with singleton path equality.
 
 use anyhow::{Result, anyhow};
+use ely_core::buttons::IconButton;
+use ely_core::navigation::{EditorTab, EditorTabs};
+use ely_core::primitives::IconName as ElyIconName;
+use ely_core::theme::{ActiveTheme as ElyActiveTheme, ControlSize};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Action as _, AnyElement, App, AppContext as _, AsyncWindowContext, Context, Entity, EntityId,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    TaskExt, WeakEntity, Window, div, px,
+    PromptLevel, Render, SharedString, Styled, Subscription, Task, TaskExt, WeakEntity, Window,
+    div,
 };
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::tab::{Tab, TabBar};
 use std::cmp;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -161,7 +162,6 @@ pub struct Pane {
     pub in_center_group: bool,
     can_toggle_zoom: bool,
     _subscriptions: Vec<Subscription>,
-    tab_bar_scroll_handle: gpui::ScrollHandle,
     /// Document-window panes hide the strip entirely: one window carries one
     /// archive, so a one-tab strip is only chrome. Main-window panes keep it.
     should_display_tab_bar: bool,
@@ -234,7 +234,6 @@ impl Pane {
             in_center_group: false,
             can_toggle_zoom: true,
             _subscriptions: subscriptions,
-            tab_bar_scroll_handle: gpui::ScrollHandle::new(),
             should_display_tab_bar: true,
             suppress_scroll: false,
             save_modals_spawned: HashSet::default(),
@@ -362,9 +361,6 @@ impl Pane {
         if !self.was_focused {
             self.was_focused = true;
             self.update_history(self.active_item_index);
-            if !self.suppress_scroll && self.items.get(self.active_item_index).is_some() {
-                self.update_active_tab(self.active_item_index);
-            }
             cx.emit(Event::Focus);
             cx.notify();
         }
@@ -849,16 +845,7 @@ impl Pane {
                 focus_changed: focus_item,
             });
 
-            self.update_active_tab(index);
             cx.notify();
-        }
-    }
-
-    fn update_active_tab(&mut self, index: usize) {
-        if !self.is_tab_pinned(index) {
-            self.suppress_scroll = false;
-            self.tab_bar_scroll_handle
-                .scroll_to_item(index - self.pinned_tab_count);
         }
     }
 
@@ -2116,10 +2103,11 @@ impl Render for Pane {
 }
 
 impl Pane {
-    /// The pane's tab strip, drawn with gpui-kit's `TabBar`/`Tab`. Hidden
-    /// entirely for document-window panes; the toolbar is deliberately not
-    /// rendered here — the assembly surfaces the active pane's toolbar at
-    /// window level so the row follows focus across splits.
+    /// The pane's tab strip, drawn with ely's `EditorTabs` (select, close,
+    /// dirty dot, preview italics, drag-to-reorder). Hidden entirely for
+    /// document-window panes; the toolbar is deliberately not rendered here —
+    /// the assembly surfaces the active pane's toolbar at window level so the
+    /// row follows focus across splits. The trailing "+" requests a new tab.
     /// Moves the active tab by `delta` positions, wrapping around both ends.
     fn cycle_active_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.items_len();
@@ -2131,56 +2119,131 @@ impl Pane {
         self.activate_item(next, true, true, window, cx);
     }
 
+    /// The SharedString identity an item carries through ely's tab callbacks.
+    fn tab_id(item_id: EntityId) -> SharedString {
+        SharedString::from(format!("{item_id:?}"))
+    }
+
+    fn index_for_tab_id(&self, id: &SharedString) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| Self::tab_id(item.item_id()) == *id)
+    }
+
+    fn activate_tab_id(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.index_for_tab_id(id) {
+            self.activate_item(index, true, true, window, cx);
+        }
+    }
+
+    fn close_tab_id(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.index_for_tab_id(id) {
+            let item_id = self.items[index].item_id();
+            self.close_item_by_id(item_id, SaveIntent::Close, window, cx)
+                .detach_and_log_err(cx);
+        }
+    }
+
+    /// Repositions a dragged tab, keeping the active slot pointing at the
+    /// same item without re-running the activation fanfare (history and
+    /// toolbar follow activation, not layout).
+    pub fn move_item_within_pane(
+        &mut self,
+        from: usize,
+        to: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if from == to || from >= self.items.len() || to >= self.items.len() {
+            return;
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        let active = self.active_item_index;
+        self.active_item_index = if active == from {
+            to
+        } else if from < active && to >= active {
+            active - 1
+        } else if from > active && to <= active {
+            active + 1
+        } else {
+            active
+        };
+        cx.notify();
+    }
+
     fn render_tab_bar(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.should_display_tab_bar {
             return None;
         }
 
-        let active_index = self.active_item_index;
+        let pane_id = cx.entity().entity_id();
+        let this = cx.entity();
+        let active_id = self
+            .items
+            .get(self.active_item_index)
+            .map(|item| Self::tab_id(item.item_id()));
         let tabs = self
             .items()
             .enumerate()
             .map(|(ix, item)| {
                 let name = item.tab_content_text(ix, cx);
-                let item_id = item.item_id();
-                let is_preview = self.preview_item_id == Some(item_id);
-                let label = if is_preview {
-                    SharedString::from(format!("{name} (preview)"))
-                } else {
-                    name
-                };
-
-                Tab::new()
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.activate_item(ix, true, true, window, cx);
-                    }))
-                    .suffix(
-                        div()
-                            .id(SharedString::from(format!("pane-tab-close-{ix}")))
-                            .child(Icon::new(IconName::Close).size(px(12.)))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.close_item_by_id(item_id, SaveIntent::Close, window, cx)
-                                    .detach_and_log_err(cx);
-                            }))
-                            .into_any_element(),
-                    )
+                EditorTab::new(Self::tab_id(item.item_id()), name)
+                    .dirty(item.is_dirty(cx))
+                    .preview(self.preview_item_id == Some(item.item_id()))
             })
             .collect::<Vec<_>>();
 
+        // ely's strip owns its scroll and follows the selected tab; the
+        // trailing "+" sits beside it on a strip-colored rail.
+        let theme = cx.theme();
         Some(
-            TabBar::new("pane-tab-bar")
-                .track_scroll(&self.tab_bar_scroll_handle)
-                .selected_index(active_index)
-                .children(tabs)
-                .suffix(
-                    Button::new("pane-new-tab")
-                        .ghost()
-                        .icon(Icon::new(IconName::Plus).size(px(14.)))
-                        .on_click(cx.listener(|_this, _event, _window, cx| {
-                            cx.emit(Event::NewTabRequested);
-                        }))
-                        .into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .bg(theme.colors.sunken)
+                .border_b_1()
+                .border_color(theme.colors.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            EditorTabs::new(SharedString::from(format!("pane-tabs-{pane_id}")), tabs)
+                                .when_some(active_id, |strip, id| strip.selected(id))
+                                .on_select({
+                                    let this = this.clone();
+                                    move |id, window, cx| {
+                                        this.update(cx, |pane, cx| {
+                                            pane.activate_tab_id(id, window, cx)
+                                        })
+                                    }
+                                })
+                                .on_close({
+                                    let this = this.clone();
+                                    move |id, window, cx| {
+                                        this.update(cx, |pane, cx| pane.close_tab_id(id, window, cx))
+                                    }
+                                })
+                                .on_reorder({
+                                    let this = this.clone();
+                                    move |from, to, window, cx| {
+                                        this.update(cx, |pane, cx| {
+                                            pane.move_item_within_pane(from, to, window, cx)
+                                        })
+                                    }
+                                }),
+                        ),
+                )
+                .child(
+                    div().flex_none().px_1().child(
+                        IconButton::new(("pane-new-tab", pane_id), ElyIconName::Plus)
+                            .size(ControlSize::Sm)
+                            .on_click(move |_, _, cx| {
+                                this.update(cx, |_, cx| cx.emit(Event::NewTabRequested));
+                            }),
+                    ),
                 )
                 .into_any_element(),
         )

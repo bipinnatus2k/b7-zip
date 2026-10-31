@@ -774,9 +774,12 @@ struct Root {
 impl Root {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // The example never runs `gpui_kit::init` (main builds its own
-        // platform app and tests open headless windows), so guarantee the
-        // component theme global exists before any pane draws.
+        // platform app and tests open headless windows), so guarantee both
+        // libraries' theme globals exist before any pane draws. The full
+        // `ely_core::init` needs an asset source for its fonts, which the
+        // example doesn't assemble — the theme global alone covers draws.
         gpui_kit::component::theme::init(cx);
+        ely_core::theme::Theme::init(cx);
         // Adopt the reusable project-model crate as the `WorkspaceModel` stand-in
         // for `project::Project`; it resolves real absolute paths under the
         // current working directory against core's neutral root/path contract.

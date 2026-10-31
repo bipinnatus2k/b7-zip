@@ -10171,6 +10171,7 @@ dependencies = [
  "ely-core",
  "gpui-kit",
  "gpui-pre",
+ "gpui-pre-util",
  "log",
  "serde",
  "serde_json",
@@ -10187,6 +10188,7 @@ version = "0.1.0"
 dependencies = [
  "any_vec",
  "anyhow",
+ "ely-core",
  "gpui-kit",
  "gpui-pre",
  "log",
@@ -10202,6 +10204,7 @@ name = "workspace_core_example"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ely-core",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
@@ -10250,6 +10253,7 @@ version = "0.1.0"
 dependencies = [
  "any_vec",
  "anyhow",
+ "ely-core",
  "gpui-kit",
  "gpui-pre",
  "regex",

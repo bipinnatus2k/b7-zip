@@ -1282,6 +1282,8 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<Workspace>, &mut gpui::VisualTestContext) {
         cx.update(gpui_kit::component::theme::init);
+        // The pane tab strip draws through ely's EditorTabs.
+        cx.update(ely_core::init_for_tests);
         cx.add_window_view(|window, cx| {
             let model: Box<dyn ModelHandle> = Box::new(cx.new(|_| MockModel));
             Workspace::new(Some(model), PaneConfig::default(), window, cx)
