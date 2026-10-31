@@ -3,6 +3,36 @@
 use anyhow::Context as _;
 use gpui::{App, AssetSource, Result, SharedString};
 use rust_embed::RustEmbed;
+use std::borrow::Cow;
+
+/// Serves `first`'s paths, falling through to `then` for everything else —
+/// the seam that lets several asset libraries share gpui's one asset source.
+/// A miss in `first` (an `Err` or a `None`, i.e. any path outside its embed)
+/// falls through; only `then`'s verdict is returned as-is.
+pub struct Chained<A, B>(A, B);
+
+impl<A: AssetSource, B: AssetSource> Chained<A, B> {
+    pub fn new(first: A, then: B) -> Self {
+        Self(first, then)
+    }
+}
+
+impl<A: AssetSource, B: AssetSource> AssetSource for Chained<A, B> {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match self.0.load(path) {
+            Ok(Some(data)) => Ok(Some(data)),
+            _ => self.1.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut names = self.0.list(path)?;
+        names.extend(self.1.list(path)?);
+        names.sort();
+        names.dedup();
+        Ok(names)
+    }
+}
 
 #[derive(RustEmbed)]
 #[folder = "../../assets"]

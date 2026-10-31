@@ -10,8 +10,10 @@ name = "bit7z-executor"
 path = "src/main.rs"
 
 [dependencies]
+assets.workspace = true
 bit7z-rs.workspace = true
 clap.workspace = true
+ely-core.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
 gpui_platform.workspace = true

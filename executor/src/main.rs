@@ -515,10 +515,17 @@ fn main() {
         None
     };
     let platform = gpui_platform::current_platform(false);
-    let app = gpui::Application::new_inaccessible(platform);
+    let app = gpui::Application::new_inaccessible(platform)
+        .with_assets(ely_core::Assets::before(assets::Chained::new(
+            gpui_kit::assets::Assets,
+            assets::Assets,
+        )));
 
     app.run(move |cx| {
         gpui_kit::init(cx);
+        ely_core::init(cx).expect("ely: assets or fonts failed to initialize");
+        // Match gpui_kit's hardcoded dark mode until a theme setting exists.
+        ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Dark, cx);
         gpui_kit::component::theme::Theme::change(
             gpui_kit::component::theme::ThemeMode::Dark,
             None,

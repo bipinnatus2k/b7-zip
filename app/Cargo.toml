@@ -24,6 +24,7 @@ clap.workspace = true
 collections.workspace = true
 crash-handler.workspace = true
 crashes.workspace = true
+ely-core.workspace = true
 etw_tracing_ui.workspace = true
 futures.workspace = true
 gpui.workspace = true

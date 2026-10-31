@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    Styled, Subscription, Window, div,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window, div,
 };
 use settings::SettingsStore;
 use workspace_core::item::ItemHandle;
@@ -53,6 +53,9 @@ impl WorkspaceModel for ProjectModel {
 /// ([`crate::windowing`]) tracks the handle alongside its shape.
 pub struct AppHost {
     shape: WindowShape,
+    /// The ely [`FocusScope`] root: owns Tab/Shift-Tab for the window and
+    /// recovers focus onto itself when the focused element leaves the tree.
+    root_focus: FocusHandle,
     workspace: Entity<Workspace>,
     title_bar: Entity<AppTitleBar>,
     status_bar: Entity<StatusBar>,
@@ -163,6 +166,7 @@ impl AppHost {
 
         let mut this = Self {
             shape,
+            root_focus: cx.focus_handle(),
             workspace,
             title_bar: AppTitleBar::new_app(cx),
             status_bar,
@@ -188,6 +192,12 @@ impl AppHost {
 
     pub fn shape(&self) -> WindowShape {
         self.shape
+    }
+
+    /// The ely focus-scope root handle; focusing it starts a window-wide
+    /// Tab cycle from the shell's top.
+    pub fn root_focus(&self) -> &FocusHandle {
+        &self.root_focus
     }
 
     pub fn workspace(&self) -> &Entity<Workspace> {
@@ -334,20 +344,28 @@ impl Render for AppHost {
             .toolbar()
             .clone();
 
-        div()
-            .id("root")
-            .relative()
-            .flex()
-            .flex_col()
+        // The ely root scope (elygpui.com "with GPUI Kit" recipe): ely's
+        // Tab cycling spans both libraries' components, and focus falling
+        // out of the tree lands back here instead of vanishing.
+        ely_core::primitives::FocusScope::new(&self.root_focus)
+            .root()
             .size_full()
-            .on_action(cx.listener(Self::toggle_settings_panel))
-            .child(self.title_bar.clone())
-            .child(div().flex_shrink_0().border_b_1().child(toolbar))
-            .child(div().flex_1().min_h_0().child(self.workspace.clone()))
-            .child(div().flex_shrink_0().child(self.status_bar.clone()))
-            .children(
-                self.settings_open
-                    .then(|| settings_panel::settings_modal(cx)),
+            .child(
+                div()
+                    .id("root")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .on_action(cx.listener(Self::toggle_settings_panel))
+                    .child(self.title_bar.clone())
+                    .child(div().flex_shrink_0().border_b_1().child(toolbar))
+                    .child(div().flex_1().min_h_0().child(self.workspace.clone()))
+                    .child(div().flex_shrink_0().child(self.status_bar.clone()))
+                    .children(
+                        self.settings_open
+                            .then(|| settings_panel::settings_modal(cx)),
+                    ),
             )
     }
 }

@@ -257,8 +257,10 @@ fn main() {
     #[cfg(windows)]
     check_for_conpty_dll();
 
-    let app = build_application()
-        .with_assets(gpui_kit::assets::Assets);
+    let app = build_application().with_assets(ely_core::Assets::before(assets::Chained::new(
+        gpui_kit::assets::Assets,
+        assets::Assets,
+    )));
 
     let background_executor = app.background_executor();
 
@@ -364,6 +366,9 @@ fn main() {
 
     app.run(move |cx| {
         gpui_kit::init(cx);
+        ely_core::init(cx).expect("ely: assets or fonts failed to initialize");
+        // Match gpui_kit's hardcoded light mode until a theme setting exists.
+        ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Light, cx);
 
 
         OpenListener::set_global(cx, open_listener.clone());
