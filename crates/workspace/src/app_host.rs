@@ -20,7 +20,8 @@ use workspace_zed::SettingsBridge;
 
 use app_action::ToggleSettings;
 
-use crate::components::app_titlebar::AppTitleBar;
+use crate::components::app_titlebar::{About, AppTitleBar};
+use crate::components::about::about_dialog;
 use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
 use crate::components::settings_panel;
@@ -65,6 +66,8 @@ pub struct AppHost {
     _subscriptions: Vec<Subscription>,
     /// Whether the settings modal (CONTEXT.md 设置) is open.
     settings_open: bool,
+    /// Whether the About dialog (帮助 → 关于 Bit7zFM) is open.
+    about_open: bool,
 }
 
 impl AppHost {
@@ -173,6 +176,7 @@ impl AppHost {
             _files_panel: files_panel,
             _subscriptions,
             settings_open: false,
+            about_open: false,
         };
 
         // Every window starts on the welcome state (CONTEXT.md 空态): the
@@ -358,6 +362,7 @@ impl Render for AppHost {
                     .flex_col()
                     .size_full()
                     .on_action(cx.listener(Self::toggle_settings_panel))
+                    .on_action(cx.listener(Self::show_about))
                     .child(self.title_bar.clone())
                     .child(div().flex_shrink_0().border_b_1().child(toolbar))
                     .child(div().flex_1().min_h_0().child(self.workspace.clone()))
@@ -365,7 +370,19 @@ impl Render for AppHost {
                     .children(
                         self.settings_open
                             .then(|| settings_panel::settings_modal(cx)),
-                    ),
+                    )
+                    .children(self.about_open.then(|| {
+                        // The dialog closes itself on Escape/scrim/✕ through
+                        // ely's contract; the close callback just clears the
+                        // flag on this shell.
+                        let host = cx.entity();
+                        about_dialog(move |_window, cx| {
+                            host.update(cx, |this, cx| {
+                                this.about_open = false;
+                                cx.notify();
+                            });
+                        })
+                    })),
             )
     }
 }
@@ -380,6 +397,12 @@ impl AppHost {
         cx: &mut Context<Self>,
     ) {
         self.settings_open = !self.settings_open;
+        cx.notify();
+    }
+
+    /// Opens the About dialog (帮助 → 关于 Bit7zFM).
+    fn show_about(&mut self, _: &About, _window: &mut Window, cx: &mut Context<Self>) {
+        self.about_open = true;
         cx.notify();
     }
 }

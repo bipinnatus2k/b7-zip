@@ -54,3 +54,20 @@ async fn tab_dispatches_through_the_root_scope(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+async fn about_opens_as_an_ely_dialog(cx: &mut TestAppContext) {
+    let (_host, window_cx) = build_host(cx);
+    draw(window_cx);
+    // 帮助 → 关于 Bit7zFM: the action bubbles to the shell's handler, which
+    // mounts ely's Dialog; the dialog claims focus and draws without panic.
+    window_cx.dispatch_action(workspace::components::app_titlebar::About);
+    window_cx.run_until_parked();
+    window_cx.update(|window, cx| {
+        assert!(
+            window.focused(cx).is_some(),
+            "the About dialog takes focus when it opens"
+        );
+        window.draw(cx).clear(cx);
+    });
+}

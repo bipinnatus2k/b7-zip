@@ -1,13 +1,11 @@
+use ely_core::buttons::{Button, ButtonVariant};
+use ely_core::feedback::EmptyState;
+use ely_core::lists::{List, ListItem};
+use ely_core::primitives::{Icon, IconName};
+use ely_core::typography::Caption;
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task,
-    WeakEntity, Window, div, px,
-};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::empty::{
-    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Render, SharedString, Styled, Task, WeakEntity, Window, div, px,
 };
 use gpui_kit::component::{h_flex, v_flex};
 
@@ -151,66 +149,48 @@ impl SerializableItem for WelcomeScreen {
 /// on the right).
 const RECENTS_SIDE_BY_SIDE_MIN_WIDTH: f32 = 520.0;
 
-/// The actions block of the empty state: 打开 / 新建 wired to their actions.
+/// The actions block of the empty state: ely's EmptyState (icon disc, title,
+/// one-line help) with 打开 / 新建 wired to their actions.
 fn welcome_actions() -> gpui::AnyElement {
-    Empty::new()
-        .header(
-            EmptyHeader::new()
-                .media(
-                    EmptyMedia::new()
-                        .with_variant(EmptyMediaVariant::Icon)
-                        .child(Icon::new(IconName::FolderOpen)),
-                )
-                .title(EmptyTitle::new().child("欢迎"))
-                .description(EmptyDescription::new().child("打开一个压缩包开始使用。")),
+    EmptyState::new("welcome-empty", IconName::FolderOpen, "欢迎")
+        .body("打开一个压缩包开始使用。")
+        .action(
+            Button::new("open-archive", "打开压缩包")
+                .primary()
+                .on_click(|_event, window, cx| {
+                    window.dispatch_action(Box::new(app_action::OpenArchiveDialog), cx);
+                }),
         )
-        .content(
-            EmptyContent::new()
-                .flex_row()
-                .flex_wrap()
-                .justify_center()
-                .gap_2()
-                .child(Button::new("open-archive").label("打开压缩包").on_click(
-                    |_event, window, cx| {
-                        window.dispatch_action(Box::new(app_action::OpenArchiveDialog), cx);
-                    },
-                ))
-                .child(
-                    Button::new("new-archive")
-                        .secondary()
-                        .label("新建压缩包")
-                        .on_click(|_event, window, cx| {
-                            window.dispatch_action(Box::new(app_action::NewArchiveDialog), cx);
-                        }),
-                ),
+        .action(
+            Button::new("new-archive", "新建压缩包")
+                .variant(ButtonVariant::Secondary)
+                .on_click(|_event, window, cx| {
+                    window.dispatch_action(Box::new(app_action::NewArchiveDialog), cx);
+                }),
         )
         .into_any_element()
 }
 
-/// The recents block: real entries from settings, click to open.
+/// The recents block: real entries from settings, ely's List/ListItem rows,
+/// click to open. The section header shows even when the list is empty.
 fn recents_list(cx: &App) -> gpui::AnyElement {
     let recents: Vec<String> = crate::keys::recents::settings().archives.get(cx);
 
     v_flex()
         .w(px(280.0))
         .gap_1()
-        .child(div().px_2().text_size(px(12.)).child("最近打开"))
-        .children(recents.into_iter().map(|entry| {
+        .child(Caption::new("最近打开"))
+        .child(List::new().children(recents.into_iter().map(|entry| {
             let path = entry.clone();
-            div()
-                .id(SharedString::from(format!("recent-{entry}")))
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .hover(|this| this.bg(gpui::hsla(0.0, 0.0, 0.5, 0.12)))
-                .child(entry)
+            ListItem::new(SharedString::from(format!("recent-{entry}")), entry)
+                .leading(Icon::new(IconName::FileArchive))
                 .on_click(move |_event, window, cx| {
                     window.dispatch_action(
                         Box::new(app_action::OpenArchive(path.clone().into())),
                         cx,
                     );
                 })
-        }))
+        })))
         .into_any_element()
 }
 
