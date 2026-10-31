@@ -21,7 +21,7 @@ use workspace_zed::SettingsBridge;
 use app_action::ToggleSettings;
 
 use crate::components::app_titlebar::{About, AppTitleBar};
-use crate::components::about::about_dialog;
+use crate::components::about::AboutDialog;
 use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
 use crate::components::settings_panel;
@@ -376,7 +376,7 @@ impl Render for AppHost {
                         // ely's contract; the close callback just clears the
                         // flag on this shell.
                         let host = cx.entity();
-                        about_dialog(move |_window, cx| {
+                        AboutDialog::new(move |_window, cx| {
                             host.update(cx, |this, cx| {
                                 this.about_open = false;
                                 cx.notify();
