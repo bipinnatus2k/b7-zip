@@ -74,6 +74,8 @@ review 侧检查清单见 [docs/agents/ui-review-checklist.md](../agents/ui-revi
 
 **组件来源** `[项目裁决]`：新 UI 优先复用 `gpui_kit::component` 现成组件；`crates/ui` 只收归档领域特有组件（如 TableView），且搭建时复用 gpui_kit 原语（`h_flex`/`v_flex`/`ActiveTheme`/Icon）。**实用主义条款**：gpui_kit 组件不满足场景需求时，允许个案选择自建——但自建必须先查 `reference/` 确认真的没有现成能力，并在 PR 说明里点明。
 
+**第二组件来源（ely）** `[2026-10-31 接入，细则待所有者复核]`：`ely_core`（elygpui.com，MIT，锁 gpui-pre 0.3.10）接入为与 gpui_kit 并存的第二组件库——组合资产源 `ely Assets::before(Chained(kit, app))`（`crates/assets::Chained`）、app/executor 双 `init`（ely 主题明暗跟随各二进制既有 gpui_kit 模式）、`AppHost` 根 `FocusScope` 接线（`crates/workspace/src/app_host.rs`）。取用规则：默认仍 gpui_kit，ely 在其明显更合用的能力域（表单、弹层、表格变体等）按案取用；**同一控件内不得混拼两家族**；ely 组件读 ely 主题 token，两库明暗模式必须同步切换。
+
 ## 4. 本地偏差登记表
 
 裁决原则（已定案）：**上游为默认，本项目硬规矩优先**；偏差集中在本表登记。状态均为**定案**（2026-10-06 项目所有者逐条裁决）。
@@ -90,7 +92,7 @@ review 侧检查清单见 [docs/agents/ui-review-checklist.md](../agents/ui-revi
 | D8 | 组件测试 | 每组件一个 `test_*_builder`，断言公开字段 | 收编：crates/ui 视作组件库→builder 测试适用，但断言走 **reader 方法/行为契约**（本项目字段私有）；workspace/app 组件→`.agents/skills/gpui-test` 行为测试权威；"纯视觉调整不为加测试"条款照采 | 收编 |
 | D9 | builder 链 | 单链 + `when` 家族，禁 `let mut` 重赋值 | **本地修订**：定稿代码必须单链（第 3 节原则 6）；`mut + if` 仅限未定稿代码且必须标 `TODO` | 本地修订 |
 | D10 | 跨界 pub 字段 | 接缝类型禁 pub 字段 + `#[non_exhaustive]` | UI 接缝类型遵守 builder+reader（原则 7）；record-like 配置（`PaneConfig`）与序列化 schema（`job.rs`）豁免；`#[non_exhaustive]` 不强制 | 部分豁免 |
-| D11 | 单一组件家族 | 同类表面同一处理；先标准组件后自建 | 双设计系统结构豁免（硬规矩 7）**但**一致性义务保留：crates/ui 新组件必须复用 gpui_kit 原语（`ActiveTheme`/`h_flex`/Icon），视觉语言向上游家族靠拢（见第 3 节组件来源条款） | 结构豁免 + 一致性义务 |
+| D11 | 单一组件家族 | 同类表面同一处理；先标准组件后自建 | 双设计系统结构豁免（硬规矩 7）**但**一致性义务保留：crates/ui 新组件必须复用 gpui_kit 原语（`ActiveTheme`/`h_flex`/Icon），视觉语言向上游家族靠拢（见第 3 节组件来源条款）；2026-10-31 增补第二家族 ely_core（第 3 节 ely 条款），一致性义务随之扩展：同一控件内不混拼、两库主题明暗同步 | 结构豁免 + 一致性义务 |
 | D12 | 异步模型 | 重计算走 background executor，实体变更回前台 | 纪律采纳；手段适配——引擎阻塞 FFI 用自有 OS 线程 + channel（硬规矩 8）或 `background_spawn` 包裹均可，实体变更必须回前台 | 手段适配 |
 | D13 | i18n | rust-i18n + 键命名学 | 基础设施不适用（零 i18n 依赖）；**文案规范残留适用**（第 3 节文案条款） | 不适用 + 残留适用 |
 | D14 | 编辑器体系 | InputState/Rope/LSP/Tree-sitter | 不适用——本项目零使用（已验证），出现文本编辑需求时再启用 | 不适用 |
