@@ -250,6 +250,7 @@ dependencies = [
  "anyhow",
  "app_action",
  "app_constants",
+ "app_services",
  "assets",
  "bit7z-rs",
  "clap",
@@ -297,6 +298,15 @@ dependencies = [
 [[package]]
 name = "app_constants"
 version = "0.1.0"
+
+[[package]]
+name = "app_services"
+version = "0.1.0"
+dependencies = [
+ "bit7z-rs",
+ "gpui-pre",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "arbitrary"

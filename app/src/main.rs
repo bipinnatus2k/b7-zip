@@ -391,6 +391,11 @@ fn main() {
         })
         .detach();
 
+        // Application services (CONTEXT.md 应用服务) live for the whole
+        // process; construct them before any window can open. The archive
+        // service starts unavailable until the engine wiring lands.
+        app_services::init(cx);
+
         // Test entry: `--windowing-mode` overrides and persists the mode
         // before the startup snapshot is taken below.
         if let Some(mode) = args.windowing_mode {
