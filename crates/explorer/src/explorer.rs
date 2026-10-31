@@ -15,7 +15,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Action as _, AnyElement, App, AppContext, Context, DragMoveEvent, Entity, EventEmitter,
     ExternalPaths, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement,
+    ParentElement, Render, ScrollEvent, ScrollHandle, StatefulInteractiveElement,
     Styled, WeakEntity, Window, div, hsla, point, px,
 };
 use gpui_kit::component::menu::PopupMenu;
@@ -625,10 +625,10 @@ impl Render for ArchiveExplorer {
             ))
             // Shift + wheel pans the table horizontally (Windows mice have no
             // horizontal wheel).
-            .on_scroll_wheel({
+            .on_scroll({
                 let x_scroll = x_scroll.clone();
                 let weak = weak.clone();
-                move |event: &ScrollWheelEvent, window, cx| {
+                move |event: &ScrollEvent, window, cx| {
                     if !event.modifiers.shift {
                         return;
                     }

@@ -30,8 +30,9 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     Action, AnyElement, AnyView, App, AppContext, Axis, Context, Entity, EntityId, EventEmitter,
     FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyContext, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Render, StatefulInteractiveElement,
-    StyleRefinement, Styled, Subscription, WeakEntity, Window, deferred, div, px,
+    MouseDownEvent, MouseUpEvent, OperatingSystem, ParentElement, Pixels, Render,
+    StatefulInteractiveElement, StyleRefinement, Styled, Subscription, WeakEntity, Window,
+    deferred, div, px,
 };
 use gpui_kit::base::StyledExt;
 use std::sync::Arc;
@@ -1058,8 +1059,8 @@ impl Dock {
         }
     }
 
-    fn dispatch_context() -> KeyContext {
-        let mut dispatch_context = KeyContext::new_with_defaults();
+    fn dispatch_context(os: OperatingSystem) -> KeyContext {
+        let mut dispatch_context = KeyContext::new_with_defaults(os);
         dispatch_context.add("Dock");
 
         dispatch_context
@@ -1092,7 +1093,7 @@ impl Dock {
 
 impl Render for Dock {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dispatch_context = Self::dispatch_context();
+        let dispatch_context = Self::dispatch_context(cx.platform_info().os);
         if let Some(entry) = self.visible_entry() {
             let position = self.position;
             let create_resize_handle = || {

@@ -1120,6 +1120,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_item_find_returns_match_ranges(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (item, window_cx) =
             cx.add_window_view(|_window, cx| BufferSearchItem::new("foo bar foo baz foo", cx));
         let query: Arc<dyn SearchQuery> =
@@ -1131,6 +1132,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_item_update_and_activate_move_the_cursor(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (item, window_cx) =
             cx.add_window_view(|_window, cx| BufferSearchItem::new("foo bar foo baz foo", cx));
         let matches = vec![0..3, 8..11, 16..19];
@@ -1158,6 +1160,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_item_replace_splices_the_replacement(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (item, window_cx) =
             cx.add_window_view(|_window, cx| BufferSearchItem::new("foo bar foo baz foo", cx));
         let query = ZedSearchQuery::text("foo", Some("QUUX".into()), false, true).unwrap();
@@ -1172,6 +1175,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_item_query_suggestion_seeds_from_active_match(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (item, window_cx) =
             cx.add_window_view(|_window, cx| BufferSearchItem::new("foo bar foo baz foo", cx));
         let matches = vec![0..3, 8..11, 16..19];
@@ -1189,6 +1193,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_item_active_match_index_wraps_by_direction(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (item, window_cx) =
             cx.add_window_view(|_window, cx| BufferSearchItem::new("a b c", cx));
         let matches = vec![0..1, 2..3, 4..5];
@@ -1218,6 +1223,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_item_select_matches_records_the_selection(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (item, window_cx) =
             cx.add_window_view(|_window, cx| BufferSearchItem::new("foo foo", cx));
         let selected = vec![4..7];
@@ -1233,6 +1239,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_item_bridges_to_an_erased_searchable_handle(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (item, window_cx) =
             cx.add_window_view(|_window, cx| BufferSearchItem::new("foo bar foo baz foo", cx));
         let handle = window_cx
@@ -1274,6 +1281,7 @@ mod tests {
     fn build_mock_workspace(
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<Workspace>, &mut gpui::VisualTestContext) {
+        cx.update(gpui_kit::component::theme::init);
         cx.add_window_view(|window, cx| {
             let model: Box<dyn ModelHandle> = Box::new(cx.new(|_| MockModel));
             Workspace::new(Some(model), PaneConfig::default(), window, cx)
@@ -1367,6 +1375,7 @@ mod tests {
 
     #[gpui::test]
     async fn buffer_search_bar_finds_steps_and_replaces(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_kit::component::theme::init);
         let (bar, window_cx) = cx.add_window_view(|_window, cx| BufferSearchBar::new(cx));
         let item = window_cx.new(|cx| BufferSearchItem::new("foo bar foo baz foo", cx));
         let handle = window_cx.update(|_window, cx| {
