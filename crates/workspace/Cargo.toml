@@ -12,12 +12,14 @@ doctest = false
 [dependencies]
 anyhow.workspace = true
 app_action.workspace = true
+app_services.workspace = true
 dunce.workspace = true
 ely-core.workspace = true
 gpui.workspace = true
 gpui_util.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
+new_archive_ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 settings_leaf.workspace = true

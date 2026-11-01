@@ -1,4 +1,5 @@
 pub mod app_titlebar;
+pub mod jobs_panel;
 pub mod left_panel;
 pub mod mock_archive;
 pub mod settings_panel;

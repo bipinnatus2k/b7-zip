@@ -4977,7 +4977,13 @@ dependencies = [
 name = "new_archive_ui"
 version = "0.1.0"
 dependencies = [
+ "app_services",
+ "ely-core",
+ "gpui-kit",
  "gpui-pre",
+ "log",
+ "password",
+ "task",
 ]
 
 [[package]]
@@ -10169,12 +10175,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "app_action",
+ "app_services",
  "dunce",
  "ely-core",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-util",
  "log",
+ "new_archive_ui",
  "serde",
  "serde_json",
  "settings",

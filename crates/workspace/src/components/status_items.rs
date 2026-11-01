@@ -10,17 +10,23 @@
 //! all) focused, so the workspace's own handlers never saw those actions.
 
 use gpui::{
-    Context, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, px,
+    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::h_flex;
 use workspace_core::item::ItemHandle;
 
 use workspace_core::panel::DockPosition;
 use workspace_core::status_bar::StatusItemView;
 use workspace_core::workspace::Workspace;
 
+use app_services::{AppServices, Job, JobService, JobServiceEvent};
+use ely_core::motion::ProgressBar;
+
+use crate::components::jobs_panel::{aggregate, open_jobs_panel, progress_bar};
 use crate::components::mock_archive::MockArchiveItem;
 
 /// Toggles the left dock. Lives at the far left of the status bar.
@@ -128,5 +134,116 @@ impl StatusItemView for ActiveItemSummary {
 impl Render for ActiveItemSummary {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().text_size(px(12.)).child(self.label.clone())
+    }
+}
+
+/// Live-job summary (CONTEXT.md 作业服务 presentation): the count and the
+/// byte-aggregate progress of the process-wide jobs, hidden entirely while
+/// nothing runs. A click opens the hosted tasks panel.
+pub struct JobsSegment {
+    jobs: Option<Entity<JobService>>,
+    /// Service events plus one observer per live job — progress churn
+    /// notifies the job entities, not the service. Same watch shape as
+    /// [`JobsPanel`](crate::components::jobs_panel::JobsPanel); not
+    /// extracted because the subscription callbacks must route back into
+    /// their host's methods.
+    _subscriptions: Vec<(TrackedJob, gpui::Subscription)>,
+}
+
+/// What a held subscription observes — the service's events or one job's
+/// churn; `Finished` retires exactly that job's entry.
+enum TrackedJob {
+    Service,
+    Job(Entity<Job>),
+}
+
+impl JobsSegment {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let jobs = cx
+            .try_global::<AppServices>()
+            .map(|services| services.jobs());
+        let mut this = Self {
+            jobs: jobs.clone(),
+            _subscriptions: Vec::new(),
+        };
+        if let Some(jobs) = &jobs {
+            this._subscriptions.push((
+                TrackedJob::Service,
+                cx.subscribe(jobs, Self::on_service_event),
+            ));
+            for job in jobs.read(cx).active().to_vec() {
+                this.observe_job(&job, cx);
+            }
+        }
+        this
+    }
+
+    fn on_service_event(
+        &mut self,
+        _service: Entity<JobService>,
+        event: &JobServiceEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            JobServiceEvent::Started(job) => self.observe_job(job, cx),
+            JobServiceEvent::Finished(job, _) => {
+                self._subscriptions.retain(|(tracked, _)| match tracked {
+                    TrackedJob::Service => true,
+                    TrackedJob::Job(observed) => observed.entity_id() != job.entity_id(),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn observe_job(&mut self, job: &Entity<Job>, cx: &mut Context<Self>) {
+        self._subscriptions.push((
+            TrackedJob::Job(job.clone()),
+            cx.observe(job, |_, _, cx| cx.notify()),
+        ));
+    }
+}
+
+impl StatusItemView for JobsSegment {
+    fn set_active_pane_item(
+        &mut self,
+        _active_pane_item: Option<&dyn ItemHandle>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+}
+
+impl Render for JobsSegment {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snapshots: Vec<(u64, u64)> = self
+            .jobs
+            .as_ref()
+            .map(|jobs| {
+                jobs.read(cx)
+                    .active()
+                    .iter()
+                    .map(|job: &Entity<Job>| {
+                        let progress = job.read(cx).progress();
+                        (progress.processed(), progress.total())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (processed, total) = aggregate(&snapshots);
+
+        div().children((!snapshots.is_empty()).then(move || {
+            h_flex()
+                .id("status-jobs")
+                .gap_2()
+                .items_center()
+                .on_click(|_event, _window, cx| open_jobs_panel(cx))
+                .child(div().text_sm().child(format!("{} 个作业", snapshots.len())))
+                .children((total > 0).then(|| {
+                    div()
+                        .w_24()
+                        .child(progress_bar("status-jobs-bar", processed, total))
+                }))
+        }))
     }
 }

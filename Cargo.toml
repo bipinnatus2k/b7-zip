@@ -109,6 +109,7 @@ http_client = { path = "crates/http_client" }
 http_client_tls = { path = "crates/http_client_tls" }
 multi-workspace-core = { path = "crates/multi-workspace-core" }
 net = { path = "crates/net" }
+new_archive_ui = { path = "crates/dialogs/new_archive_ui" }
 password = { path = "crates/password" }
 path = { path = "crates/thirdparties/zed/path" }
 paths = { path = "crates/paths" }

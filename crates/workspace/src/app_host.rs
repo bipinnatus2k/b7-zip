@@ -4,9 +4,16 @@
 //! main windows keep a welcome tab when the last tab closes (CONTEXT.md 空态),
 //! document windows show the welcome content until their archive loads.
 
+use app_services::{AppServices, JobServiceEvent};
+use ely_core::feedback::{Toast, ToastViewport, Toaster};
+use ely_core::primitives::Severity;
 use ely_core::shell::open_hosted;
-use gpui::{App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled, Subscription, Window, div, px, size};
+use gpui::{
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window, div, px, size,
+};
 use gpui_util::ResultExt;
+use new_archive_ui::NewArchiveDialog;
 use settings::SettingsStore;
 use std::path::{Path, PathBuf};
 use workspace_core::item::ItemHandle;
@@ -19,10 +26,13 @@ use workspace_zed::SettingsBridge;
 use app_action::ToggleSettings;
 
 use crate::components::app_titlebar::{About, AppTitleBar};
+use crate::components::jobs_panel::finish_toast;
 use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
 use crate::components::settings_panel::SettingsPanel;
-use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, SettingsButton};
+use crate::components::status_items::{
+    ActiveItemSummary, JobsSegment, LeftDockToggle, SettingsButton,
+};
 use crate::components::toolbar_items::{ArchiveToolbarItem, WelcomeToolbarItem};
 use crate::components::welcome::WelcomeScreen;
 use crate::windowing::WindowShape;
@@ -60,6 +70,9 @@ pub struct AppHost {
     /// Held so the panel entity outlives any dock re-arrangement; the
     /// status-bar dock buttons read it in the components step.
     _files_panel: Entity<FilesPanel>,
+    /// This window's toast stack: the job service's finish events surface
+    /// here, so a job outliving its window is still announced.
+    toaster: Entity<Toaster>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -106,6 +119,7 @@ impl AppHost {
                 cx,
             );
             bar.add_left_item(cx.new(|_| ActiveItemSummary::new()), window, cx);
+            bar.add_left_item(cx.new(|cx| JobsSegment::new(cx)), window, cx);
             // bar.add_center_item(cx.new(|_| BottomDockToggle::new(...)), window, cx);
             // bar.add_right_item(cx.new(|_| RightDockToggle::new(...)), window, cx);
             bar.add_right_item(cx.new(|_| SettingsButton), window, cx);
@@ -160,6 +174,22 @@ impl AppHost {
             this_pane_toolbar_setup(&pane, window, cx);
         }
 
+        // Job finish events surface as toasts in every live window; the
+        // service is process-wide, the presentation is per window.
+        let toaster = cx.new(|_| Toaster::default());
+        let jobs_toasts = cx
+            .try_global::<AppServices>()
+            .map(|services| services.jobs())
+            .map(|jobs| {
+                let toaster = toaster.clone();
+                cx.subscribe(&jobs, move |_host, _jobs, event: &JobServiceEvent, cx| {
+                    if let JobServiceEvent::Finished(job, outcome) = event {
+                        let toast = finish_toast(job, outcome, cx);
+                        toaster.update(cx, |toaster, cx| toaster.push(toast, cx));
+                    }
+                })
+            });
+
         let mut this = Self {
             shape,
             root_focus: cx.focus_handle(),
@@ -167,7 +197,8 @@ impl AppHost {
             title_bar: AppTitleBar::new_app(cx),
             status_bar,
             _files_panel: files_panel,
-            _subscriptions,
+            toaster,
+            _subscriptions: _subscriptions.into_iter().chain(jobs_toasts).collect(),
         };
 
         // Every window starts on the welcome state (CONTEXT.md 空态): the
@@ -354,24 +385,24 @@ impl Render for AppHost {
                     .size_full()
                     .on_action(cx.listener(Self::show_setting))
                     .on_action(cx.listener(Self::show_about))
+                    .on_action(cx.listener(Self::show_new_archive))
                     .child(self.title_bar.clone())
                     .child(div().flex_shrink_0().border_b_1().child(toolbar))
                     .child(div().flex_1().min_h_0().child(self.workspace.clone()))
                     .child(div().flex_shrink_0().child(self.status_bar.clone()))
-
+                    .child(ToastViewport::new("jobs-toasts", &self.toaster)),
             )
     }
 }
 
 impl AppHost {
-
     /// Opens the About dialog (帮助 → 关于 Bit7zFM).
     fn show_about(&mut self, _: &About, _window: &mut Window, cx: &mut Context<Self>) {
         /// The app tagline, quiet by ely's palette discipline: color carries
         /// meaning, not decoration.
         const TAGLINE: &str = "7-Zip 风格的压缩包管理器,基于 GPUI 与 bit7z 构建。";
 
-        ely_core::shell::AboutDialog::new("Bit7zFM","")
+        ely_core::shell::AboutDialog::new("Bit7zFM", "")
             .description(TAGLINE)
             .link("Website", "https://example.com")
             .copyright("© 2026 Ely")
@@ -380,9 +411,35 @@ impl AppHost {
     }
 
     fn show_setting(&mut self, _: &ToggleSettings, _window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|x| {
-            SettingsPanel::new(x)
-        });
+        let view = cx.new(|x| SettingsPanel::new(x));
         open_hosted("Settings", size(px(800.0), px(600.0)), view, cx).log_err();
+    }
+
+    /// Opens the new-archive dialog after the engine gate (CONTEXT.md 引擎
+    /// 可用性): unavailability is a product state, so it degrades into a
+    /// toast instead of a form that cannot run.
+    fn show_new_archive(
+        &mut self,
+        _: &app_action::NewArchiveDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(services) = cx.try_global::<AppServices>() else {
+            return;
+        };
+        if let Err(reason) = services.archive().read(cx).engine() {
+            let reason = reason.clone();
+            self.toaster.update(cx, |toaster, cx| {
+                toaster.push(
+                    Toast::new("归档引擎不可用")
+                        .body(reason)
+                        .severity(Severity::Warning),
+                    cx,
+                );
+            });
+            return;
+        }
+        let view = cx.new(|cx| NewArchiveDialog::new(window, cx));
+        open_hosted("新建压缩包", size(px(520.0), px(480.0)), view, cx).log_err();
     }
 }
