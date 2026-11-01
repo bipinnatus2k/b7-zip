@@ -1470,9 +1470,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.force_remove_pane(&pane, &focus_on, window, cx);
+        // A single-pane group keeps its pane (the layout refuses to empty
+        // out), so `PaneRemoved` — and the mirror drop inside — only apply
+        // when the pane truly left the layout.
+        if self.force_remove_pane(&pane, &focus_on, window, cx) {
+            cx.emit(Event::PaneRemoved);
+        }
         cx.notify();
-        cx.emit(Event::PaneRemoved);
     }
 
     pub(crate) fn force_remove_pane(
@@ -1481,11 +1485,17 @@ impl Workspace {
         focus_on: &Option<Entity<Pane>>,
         window: &mut Window,
         cx: &mut Context<Workspace>,
-    ) {
+    ) -> bool {
         let removing_active_pane = self.active_pane() == pane;
         // Keep the layout tree and the flat mirror in sync. A single-pane
-        // group collapses to `Ok(false)` and the pane stays.
-        let _ = self.center.remove(pane, cx);
+        // group collapses to `Ok(false)` and the pane stays — it must stay
+        // in the mirror too, or every `panes()` consumer (open dedup,
+        // close-item-everywhere, the welcome empty-state check) goes blind
+        // to a pane that is still rendered.
+        let removed = self.center.remove(pane, cx).unwrap_or(false);
+        if !removed {
+            return false;
+        }
         self.panes.retain(|p| p != pane);
         if let Some(focus_on) = focus_on {
             if removing_active_pane {
@@ -1503,6 +1513,7 @@ impl Workspace {
             self.last_active_center_pane = None;
         }
         cx.notify();
+        true
     }
 
     pub fn split_pane(
