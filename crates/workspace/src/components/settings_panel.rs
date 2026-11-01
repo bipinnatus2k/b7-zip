@@ -8,18 +8,11 @@
 //! generic path API (`value_at` / `set_at` / `reset_at`), so no typed key
 //! handles are needed here.
 
-use gpui::{
-    App, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    Styled as _, div, hsla, px,
-};
+use gpui::{div, hsla, px, App, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, SharedString, Styled as _, Render, Window, Context, Entity, AppContext};
 use gpui_kit::component::setting::{
     SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_kit::component::{button::{Button, ButtonVariants as _}, h_flex, v_flex, ActiveTheme as _, Icon, IconName, TitleBar};
 use serde_json::json;
 use settings::{KvBase, KvValue, RegisteredKey};
 
@@ -76,10 +69,10 @@ fn bool_field(key: &'static RegisteredKey) -> SettingField<bool> {
         move |cx| raw_effective(cx, key).as_bool().unwrap_or(false),
         move |value, cx| write(key.path, KvValue::Bool(value), cx),
     )
-    .on_reset(
-        move |cx| raw_effective(cx, key) != (key.default)(),
-        move |_window, cx| reset(key.path, cx),
-    )
+        .on_reset(
+            move |cx| raw_effective(cx, key) != (key.default)(),
+            move |_window, cx| reset(key.path, cx),
+        )
 }
 
 fn dropdown_field(key: &'static RegisteredKey) -> SettingField<SharedString> {
@@ -100,10 +93,10 @@ fn dropdown_field(key: &'static RegisteredKey) -> SettingField<SharedString> {
         },
         move |value: SharedString, cx| write(key.path, KvValue::String(value.to_string()), cx),
     )
-    .on_reset(
-        move |cx| raw_effective(cx, key) != (key.default)(),
-        move |_window, cx| reset(key.path, cx),
-    )
+        .on_reset(
+            move |cx| raw_effective(cx, key) != (key.default)(),
+            move |_window, cx| reset(key.path, cx),
+        )
 }
 
 fn text_field(key: &'static RegisteredKey, nullable: bool) -> SettingField<SharedString> {
@@ -119,10 +112,10 @@ fn text_field(key: &'static RegisteredKey, nullable: bool) -> SettingField<Share
             write(key.path, stored, cx);
         },
     )
-    .on_reset(
-        move |cx| text_effective(cx, key) != text_of(&(key.default)()),
-        move |_window, cx| reset(key.path, cx),
-    )
+        .on_reset(
+            move |cx| text_effective(cx, key) != text_of(&(key.default)()),
+            move |_window, cx| reset(key.path, cx),
+        )
 }
 
 fn number_field(key: &'static RegisteredKey) -> SettingField<f64> {
@@ -148,10 +141,10 @@ fn number_field(key: &'static RegisteredKey) -> SettingField<f64> {
             write(key.path, stored, cx);
         },
     )
-    .on_reset(
-        move |cx| raw_effective(cx, key).as_f64() != (key.default)().as_f64(),
-        move |_window, cx| reset(key.path, cx),
-    )
+        .on_reset(
+            move |cx| raw_effective(cx, key).as_f64() != (key.default)().as_f64(),
+            move |_window, cx| reset(key.path, cx),
+        )
 }
 
 /// StrList/Json keys have no scalar control yet: rendered read-only with the
@@ -164,7 +157,7 @@ fn read_only_item(key: &'static RegisteredKey) -> SettingItem {
             .text_color(cx.theme().muted_foreground)
             .child(SharedString::from(current))
     })
-    .keywords([key.path])
+        .keywords([key.path])
 }
 
 // ── raw value plumbing ──────────────────────────────────────────────────────
@@ -223,59 +216,34 @@ fn split_doc(description: &'static str, path: &'static str) -> (SharedString, St
 /// backdrop. Rendered as the root window's last child (see `AppHost`); the
 /// backdrop click and the ✕ button both dispatch `ToggleSettings`, which the
 /// root toggles.
-pub fn settings_modal(cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let backdrop: Hsla = hsla(0., 0., 0., 0.4);
-    let border = theme.border;
-    let card_background = theme.background;
-    let muted_foreground = theme.muted_foreground;
+///
 
-    div()
-        .id("settings-modal-backdrop")
-        .absolute()
-        .inset_0()
-        .bg(backdrop)
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-            window.dispatch_action(Box::new(ToggleSettings), cx);
-        })
-        .child(
-            v_flex()
-                .id("settings-modal-card")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .w(px(880.))
-                .h(px(640.))
-                .bg(card_background)
-                .border_1()
-                .border_color(border)
-                .rounded_lg()
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .px_4()
-                        .py_3()
-                        .border_b_1()
-                        .border_color(border)
-                        .child(div().text_sm().text_color(muted_foreground).child("设置"))
-                        .child(
-                            Button::new("close-settings")
-                                .ghost()
-                                .icon(Icon::new(IconName::Close).size(px(14.)))
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(ToggleSettings), cx);
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(Settings::new("app-settings-panel").pages(settings_pages())),
-                ),
-        )
+pub struct SettingsPanel {
+    // titlebar: Entity<TitleBar>
+}
+
+impl SettingsPanel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        SettingsPanel {
+        }
+    }
+}
+impl Render for SettingsPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_row()
+            .flex_col()
+            .size_full()
+            .child(TitleBar::new().child("Settings"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        Settings::new("app-settings-panel")
+                            .pages(settings_pages())
+                    )
+            )
+    }
 }

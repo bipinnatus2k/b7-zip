@@ -15,6 +15,7 @@ app_action.workspace = true
 dunce.workspace = true
 ely-core.workspace = true
 gpui.workspace = true
+gpui_util.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 serde.workspace = true

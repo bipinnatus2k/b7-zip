@@ -7,8 +7,8 @@
 //! now.
 
 use std::path::PathBuf;
-
-use gpui::{AnyEntity, App, AppContext};
+use ely_core::shell::Hosted;
+use gpui::{AnyEntity, App, AppContext, Bounds, IntoElement, Pixels, SharedString, Size, WindowBounds, WindowHandle, WindowOptions};
 
 use crate::keys::general::WindowingMode;
 use crate::keys::recents;

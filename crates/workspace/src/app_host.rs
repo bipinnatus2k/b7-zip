@@ -4,13 +4,11 @@
 //! main windows keep a welcome tab when the last tab closes (CONTEXT.md 空态),
 //! document windows show the welcome content until their archive loads.
 
-use std::path::{Path, PathBuf};
-
-use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, Styled, Subscription, Window, div,
-};
+use ely_core::shell::open_hosted;
+use gpui::{App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled, Subscription, Window, div, px, size};
+use gpui_util::ResultExt;
 use settings::SettingsStore;
+use std::path::{Path, PathBuf};
 use workspace_core::item::ItemHandle;
 use workspace_core::pane::Pane;
 use workspace_core::status_bar::StatusBar;
@@ -21,10 +19,9 @@ use workspace_zed::SettingsBridge;
 use app_action::ToggleSettings;
 
 use crate::components::app_titlebar::{About, AppTitleBar};
-use crate::components::about::AboutDialog;
 use crate::components::left_panel::FilesPanel;
 use crate::components::mock_archive::MockArchiveItem;
-use crate::components::settings_panel;
+use crate::components::settings_panel::SettingsPanel;
 use crate::components::status_items::{ActiveItemSummary, LeftDockToggle, SettingsButton};
 use crate::components::toolbar_items::{ArchiveToolbarItem, WelcomeToolbarItem};
 use crate::components::welcome::WelcomeScreen;
@@ -64,10 +61,6 @@ pub struct AppHost {
     /// status-bar dock buttons read it in the components step.
     _files_panel: Entity<FilesPanel>,
     _subscriptions: Vec<Subscription>,
-    /// Whether the settings modal (CONTEXT.md 设置) is open.
-    settings_open: bool,
-    /// Whether the About dialog (帮助 → 关于 Bit7zFM) is open.
-    about_open: bool,
 }
 
 impl AppHost {
@@ -175,8 +168,6 @@ impl AppHost {
             status_bar,
             _files_panel: files_panel,
             _subscriptions,
-            settings_open: false,
-            about_open: false,
         };
 
         // Every window starts on the welcome state (CONTEXT.md 空态): the
@@ -361,48 +352,37 @@ impl Render for AppHost {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .on_action(cx.listener(Self::toggle_settings_panel))
+                    .on_action(cx.listener(Self::show_setting))
                     .on_action(cx.listener(Self::show_about))
                     .child(self.title_bar.clone())
                     .child(div().flex_shrink_0().border_b_1().child(toolbar))
                     .child(div().flex_1().min_h_0().child(self.workspace.clone()))
                     .child(div().flex_shrink_0().child(self.status_bar.clone()))
-                    .children(
-                        self.settings_open
-                            .then(|| settings_panel::settings_modal(cx)),
-                    )
-                    .children(self.about_open.then(|| {
-                        // The dialog closes itself on Escape/scrim/✕ through
-                        // ely's contract; the close callback just clears the
-                        // flag on this shell.
-                        let host = cx.entity();
-                        AboutDialog::new(move |_window, cx| {
-                            host.update(cx, |this, cx| {
-                                this.about_open = false;
-                                cx.notify();
-                            });
-                        })
-                    })),
+
             )
     }
 }
 
 impl AppHost {
-    /// Toggles the settings modal (menu item, `ctrl-,`, status-bar gear and
-    /// the modal's own close affordances all dispatch `ToggleSettings`).
-    fn toggle_settings_panel(
-        &mut self,
-        _: &ToggleSettings,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.settings_open = !self.settings_open;
-        cx.notify();
-    }
 
     /// Opens the About dialog (帮助 → 关于 Bit7zFM).
     fn show_about(&mut self, _: &About, _window: &mut Window, cx: &mut Context<Self>) {
-        self.about_open = true;
-        cx.notify();
+        /// The app tagline, quiet by ely's palette discipline: color carries
+        /// meaning, not decoration.
+        const TAGLINE: &str = "7-Zip 风格的压缩包管理器,基于 GPUI 与 bit7z 构建。";
+
+        ely_core::shell::AboutDialog::new("Bit7zFM","")
+            .description(TAGLINE)
+            .link("Website", "https://example.com")
+            .copyright("© 2026 Ely")
+            .open(cx)
+            .log_err();
+    }
+
+    fn show_setting(&mut self, _: &ToggleSettings, _window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|x| {
+            SettingsPanel::new(x)
+        });
+        open_hosted("Settings", size(px(800.0), px(600.0)), view, cx).log_err();
     }
 }
