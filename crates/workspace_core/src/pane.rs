@@ -57,6 +57,8 @@ gpui::actions!(
         ActivateNextItem,
         /// Activates the previous tab in the focused pane (wraps around).
         ActivatePrevItem,
+        /// Closes the focused pane's active tab (Ctrl-W).
+        CloseActiveItem,
     ]
 );
 
@@ -2089,6 +2091,7 @@ impl Render for Pane {
             .on_action(cx.listener(|this, _: &ActivatePrevItem, window, cx| {
                 this.cycle_active_item(-1, window, cx);
             }))
+            .on_action(cx.listener(Self::handle_close_active_item))
             .children(tab_bar)
             .child(
                 div()
@@ -2119,8 +2122,21 @@ impl Pane {
         self.activate_item(next, true, true, window, cx);
     }
 
-    /// The SharedString identity an item carries through ely's tab callbacks.
-    fn tab_id(item_id: EntityId) -> SharedString {
+    /// Handles `CloseActiveItem` (Ctrl-W) by running the zed-port close flow
+    /// with the plain close intent.
+    fn handle_close_active_item(
+        &mut self,
+        _: &CloseActiveItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_active_item(Some(SaveIntent::Close), false, window, cx)
+            .detach_and_log_err(cx);
+    }
+
+    /// The SharedString identity an item carries through ely's tab callbacks;
+    /// the format is the contract between the strip and these handlers.
+    pub fn tab_id(item_id: EntityId) -> SharedString {
         SharedString::from(format!("{item_id:?}"))
     }
 
@@ -2136,7 +2152,8 @@ impl Pane {
         }
     }
 
-    fn close_tab_id(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes the item whose rendered tab carries `id` (ely's `on_close`).
+    pub fn close_tab_id(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.index_for_tab_id(id) {
             let item_id = self.items[index].item_id();
             self.close_item_by_id(item_id, SaveIntent::Close, window, cx)
@@ -2338,7 +2355,10 @@ mod tests {
 
     impl Render for TestItem {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
+            // Tracked, like every real item: an untracked focus handle never
+            // lands in the rendered frame, so dispatched actions cannot
+            // anchor on it and bubble to the pane.
+            div().track_focus(&self.focus_handle)
         }
     }
 
@@ -2457,6 +2477,70 @@ mod tests {
             pane.close_item_by_id(b.entity_id(), SaveIntent::Close, window, cx)
         });
         task.await.unwrap();
+        window_cx.run_until_parked();
+
+        assert_eq!(tab_texts(&pane, window_cx), vec![SharedString::from("a")]);
+        assert_eq!(active_text(&pane, window_cx).as_deref(), Some("a"));
+    }
+
+    #[gpui::test]
+    async fn closing_through_the_tab_id_removes_the_item(cx: &mut TestAppContext) {
+        // The ely tab strip's on_close lands here: the strip hands back the
+        // item's id formatted by `tab_id`, and the pane must resolve it back
+        // to the item and run the regular close flow.
+        let (_host, window_cx) = cx.add_window_view(|_window, _cx| WindowHost);
+        let workspace = build_workspace(window_cx);
+        let pane = window_cx.update(|_window, cx| workspace.read(cx).active_pane().clone());
+
+        let a = add_item(window_cx, &pane, "a");
+        add_item(window_cx, &pane, "b");
+
+        let tab_id = Pane::tab_id(a.entity_id());
+        assert_eq!(
+            pane.read_with(window_cx, |pane, _| pane.index_for_tab_id(&tab_id)),
+            Some(0),
+            "the rendered tab id resolves back to its item"
+        );
+
+        pane.update_in(window_cx, |pane, window, cx| {
+            pane.close_tab_id(&tab_id, window, cx)
+        });
+        window_cx.run_until_parked();
+
+        assert_eq!(tab_texts(&pane, window_cx), vec![SharedString::from("b")]);
+        assert_eq!(active_text(&pane, window_cx).as_deref(), Some("b"));
+    }
+
+    #[gpui::test]
+    async fn close_active_item_action_closes_the_focused_tab(cx: &mut TestAppContext) {
+        // Ctrl-W binds to CloseActiveItem; the focused item bubbles the
+        // action to the pane, which closes the active tab. Dispatch walks
+        // the rendered frame, so the workspace must mount and draw once —
+        // and the chrome plus the strip draw through both libraries, whose
+        // theme globals must exist.
+        cx.update(gpui_kit::component::theme::init);
+        cx.update(ely_core::init_for_tests);
+        let (workspace, window_cx) = cx.add_window_view(|window, cx| {
+            Workspace::new(None, PaneConfig::default(), window, cx)
+        });
+        let pane = window_cx.update(|_window, cx| workspace.read(cx).active_pane().clone());
+
+        add_item(window_cx, &pane, "a");
+        add_item(window_cx, &pane, "b");
+
+        window_cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.focused(cx).is_some(),
+                "the active item holds focus after add"
+            );
+            let pane_focus = pane.read(cx).focus_handle(cx);
+            assert!(
+                pane_focus.contains_focused(window, cx),
+                "focus sits inside the pane subtree"
+            );
+        });
+        window_cx.dispatch_action(CloseActiveItem);
         window_cx.run_until_parked();
 
         assert_eq!(tab_texts(&pane, window_cx), vec![SharedString::from("a")]);

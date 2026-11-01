@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement, Render, SharedString, Styled, Task, Window, div,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, Task, Window, div,
 };
 use gpui_kit::component::v_flex;
 use workspace_core::item::{Item, ItemEvent, SaveOptions};
@@ -123,6 +123,10 @@ impl Render for MockArchiveItem {
             .collect();
 
         v_flex()
+            // Track the item's focus handle: without it the handle never
+            // lands in the rendered frame, so action dispatch (Ctrl-W's tab
+            // close) cannot anchor on the focused item and bubble to the pane.
+            .track_focus(&self.focus_handle)
             .size_full()
             .p_4()
             .gap_2()

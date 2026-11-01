@@ -4,8 +4,8 @@ use ely_core::lists::{List, ListItem};
 use ely_core::primitives::{Icon, IconName};
 use ely_core::typography::Caption;
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement, Render, SharedString, Styled, Task, WeakEntity, Window, div, px,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, Task, WeakEntity, Window, div, px,
 };
 use gpui_kit::component::{h_flex, v_flex};
 
@@ -225,6 +225,11 @@ pub(crate) fn welcome_empty_state() -> impl IntoElement {
 
 impl Render for WelcomeScreen {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex_1().child(welcome_empty_state())
+        // Track the item's focus handle so the welcome tab participates in
+        // focus dispatch (Ctrl-W's tab close) like any other item.
+        div()
+            .flex_1()
+            .track_focus(&self.focus_handle)
+            .child(welcome_empty_state())
     }
 }

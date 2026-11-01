@@ -18,7 +18,7 @@ use app_action::{
     SelectAllEntries, ShowProperties, TestActiveArchive,
 };
 use gpui::{App, KeyBinding};
-use gpui_kit::component::dock::{ClosePanel, ToggleZoom};
+use gpui_kit::component::dock::ToggleZoom;
 
 /// Key context stamped on the archive document and the Files sidebar;
 /// scopes every document command in this table.
@@ -35,7 +35,9 @@ fn bindings() -> Vec<KeyBinding> {
     vec![
         // Window level: dialogs, panels, layout.
         KeyBinding::new("shift-escape", ToggleZoom, None),
-        KeyBinding::new("ctrl-w", ClosePanel, None),
+        // Close the focused pane's active tab; handled on the pane itself, so
+        // focus outside a pane (a dock) leaves this key alone.
+        KeyBinding::new("ctrl-w", workspace_core::pane::CloseActiveItem, None),
         KeyBinding::new("ctrl-o", OpenArchiveDialog, None),
         KeyBinding::new("ctrl-n", NewArchiveDialog, None),
         KeyBinding::new("ctrl-shift-n", NewWorkspaceDialog, None),

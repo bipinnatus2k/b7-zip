@@ -71,3 +71,46 @@ async fn about_opens_as_an_ely_dialog(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
 }
+
+#[gpui::test]
+async fn closing_an_opened_archive_removes_its_tab(cx: &mut TestAppContext) {
+    use workspace_core::pane::Pane;
+
+    let (host, window_cx) = build_host(cx);
+    // 打开文件: the shell opens the archive as a tab next to the welcome.
+    window_cx.update(|window, cx| {
+        host.update(cx, |host, cx| {
+            host.open_archive_document(std::path::PathBuf::from("demo.7z"), window, cx)
+        })
+    });
+    let (archive_id, tab_id) = window_cx.update(|_window, cx| {
+        let pane = host.read(cx).workspace().read(cx).active_pane().clone();
+        let item = pane
+            .read(cx)
+            .items()
+            .find(|item| item.tab_content_text(0, cx).contains("demo.7z"))
+            .expect("the opened archive became a tab");
+        (
+            item.item_id(),
+            Pane::tab_id(item.item_id()),
+        )
+    });
+
+    // 关闭文件 through the tab strip's on_close glue: the pane must resolve
+    // the tab id back and remove the item, leaving the welcome tab.
+    window_cx.update(|window, cx| {
+        let pane = host.read(cx).workspace().read(cx).active_pane().clone();
+        pane.update(cx, |pane, cx| pane.close_tab_id(&tab_id, window, cx));
+    });
+    window_cx.run_until_parked();
+    window_cx.update(|_window, cx| {
+        let pane = host.read(cx).workspace().read(cx).active_pane().clone();
+        assert!(
+            pane.read(cx)
+                .items()
+                .all(|item| !item.tab_content_text(0, cx).contains("demo.7z")),
+            "the closed archive's tab is gone from the strip"
+        );
+    });
+    draw(window_cx);
+}
