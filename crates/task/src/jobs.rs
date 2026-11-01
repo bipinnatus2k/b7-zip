@@ -324,13 +324,13 @@ impl Default for CompressOptions {
 
 impl CompressOptions {
     /// Path stem of this form's last-used keys in the settings tree
-    /// (`new-archive.*`, declared when the dialog lands).
-    pub const SETTINGS_KEY: &'static str = "new-archive";
+    /// (`new_archive.*`, declared by the dialog crate).
+    pub const SETTINGS_KEY: &'static str = "new_archive";
 }
 
 impl ExtractOptions {
     /// Path stem of this form's last-used keys in the settings tree
-    /// (`extract.*`, declared when the dialog lands).
+    /// (`extract.*`, declared by the dialog crate).
     pub const SETTINGS_KEY: &'static str = "extract";
 }
 

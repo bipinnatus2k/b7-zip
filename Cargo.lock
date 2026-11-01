@@ -4983,6 +4983,7 @@ dependencies = [
  "gpui-pre",
  "log",
  "password",
+ "settings",
  "task",
 ]
 
@@ -10187,6 +10188,7 @@ dependencies = [
  "serde_json",
  "settings",
  "settings_leaf",
+ "task",
  "ui",
  "workspace_core",
  "workspace_zed",

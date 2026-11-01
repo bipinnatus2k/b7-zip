@@ -6,6 +6,7 @@
 //! fallback responder then).
 
 use app_services::{AppServices, Job, JobOutcome, JobPhase, JobService, JobServiceEvent};
+use task::TaskErrorKind;
 use ely_core::buttons::Button;
 use ely_core::feedback::{EmptyState, Toast};
 use ely_core::motion::ProgressBar;
@@ -21,6 +22,27 @@ use gpui::{
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 
+/// The user-facing copy for a failed job: the typed error class carries the
+/// phrase, the engine's own message rides along as detail. Classes without
+/// a phrase (engine/other) show the raw message alone.
+fn failure_text(outcome: &JobOutcome) -> SharedString {
+    let JobOutcome::Failed(kind, message) = outcome else {
+        return "".into();
+    };
+    let class = match kind {
+        TaskErrorKind::WrongPassword => "密码不正确",
+        TaskErrorKind::OpenFailed => "无法打开归档",
+        TaskErrorKind::Corrupted => "归档已损坏",
+        TaskErrorKind::Io => "文件读写失败",
+        // Cancellation is its own outcome, never a failure; engine/other
+        // errors have no class phrase — the message is all there is.
+        TaskErrorKind::Cancelled | TaskErrorKind::Engine | TaskErrorKind::Other => {
+            return message.clone()
+        }
+    };
+    format!("{class}：{message}").into()
+}
+
 /// The toast for a finished job. Cancelled carries the half-written-target
 /// caveat (ADR-0003 决定 9); the presenter annotates, the service cleans up
 /// nothing.
@@ -31,8 +53,8 @@ pub(crate) fn finish_toast(job: &Entity<Job>, outcome: &JobOutcome, cx: &App) ->
         JobOutcome::Cancelled => Toast::new(format!("已取消：{title}"))
             .body("目标文件可能不完整。")
             .severity(Severity::Warning),
-        JobOutcome::Failed(_, message) => Toast::new(format!("失败：{title}"))
-            .body(message.clone())
+        JobOutcome::Failed(..) => Toast::new(format!("失败：{title}"))
+            .body(failure_text(outcome))
             .severity(Severity::Danger),
     }
 }
@@ -217,7 +239,7 @@ fn recent_row(job: &Entity<Job>, cx: &App) -> impl IntoElement {
     let text: SharedString = match &outcome {
         JobOutcome::Succeeded => "完成".into(),
         JobOutcome::Cancelled => "已取消".into(),
-        JobOutcome::Failed(_, message) => format!("失败：{message}").into(),
+        JobOutcome::Failed(..) => format!("失败：{}", failure_text(&outcome)).into(),
     };
     h_flex()
         .justify_between()
@@ -239,11 +261,33 @@ pub(crate) fn open_jobs_panel(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::aggregate;
+    use super::{SharedString, aggregate, failure_text};
+    use app_services::JobOutcome;
+    use task::TaskErrorKind;
 
     #[test]
     fn aggregate_sums_snapshots() {
         assert_eq!(aggregate(&[]), (0, 0));
         assert_eq!(aggregate(&[(2, 10), (3, 0)]), (5, 10));
+    }
+
+    #[test]
+    fn failure_text_maps_error_classes() {
+        let text = |outcome: &JobOutcome| failure_text(outcome).to_string();
+        assert_eq!(
+            text(&JobOutcome::Failed(TaskErrorKind::WrongPassword, "wrong password".into())),
+            "密码不正确：wrong password"
+        );
+        assert_eq!(
+            text(&JobOutcome::Failed(TaskErrorKind::Io, "disk full".into())),
+            "文件读写失败：disk full"
+        );
+        // Engine/other errors carry no class phrase — the message alone.
+        assert_eq!(
+            text(&JobOutcome::Failed(TaskErrorKind::Engine, "boom".into())),
+            "boom"
+        );
+        // Non-failures have no failure text.
+        assert_eq!(failure_text(&JobOutcome::Succeeded).is_empty(), true);
     }
 }

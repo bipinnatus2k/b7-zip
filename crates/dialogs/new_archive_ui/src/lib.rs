@@ -7,6 +7,8 @@
 //! The password travels only as the submit call's out-of-band parameter
 //! (ADR-0003): it never enters the spec or any persisted form.
 
+mod keys;
+
 use std::fmt;
 use std::path::Path;
 
@@ -17,10 +19,11 @@ use ely_core::theme::ActiveTheme;
 use ely_core::typography::Caption;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window, div, px,
+    ParentElement, Render, SharedString, Styled, Window, div,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use password::Password;
+use settings::Json;
 use task::{CompressJob, FormatSpec, JobSpec, LevelSpec};
 
 /// Why the form refuses to commit. The dialog vetoes with these; the
@@ -173,9 +176,12 @@ impl NewArchiveDialog {
             target,
             password,
             confirm,
-            format: FormatSpec::SevenZip,
-            level: LevelSpec::Normal,
-            encrypt_headers: false,
+            // Last-used seeding (ADR-0003 决定 5): the form opens on the
+            // previous run's choices; an absent entry falls back to the
+            // factory default.
+            format: keys::settings().format.get(cx).0,
+            level: keys::settings().level.get(cx).0,
+            encrypt_headers: keys::settings().encrypt_headers.get(cx),
             error: None,
             focus: cx.focus_handle(),
         }
@@ -187,6 +193,13 @@ impl NewArchiveDialog {
     /// write-back lands here, on OK, regardless of the submission result.
     fn commit(&mut self, _event: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
+        // Last-used write-back (ADR-0003 决定 5, M3): on OK, whatever the
+        // submission's outcome — the choices are the user's. The password
+        // fields never reach this.
+        keys::settings().format.set(Json(self.format), cx);
+        keys::settings().level.set(Json(self.level), cx);
+        keys::settings().encrypt_headers.set(self.encrypt_headers, cx);
+
         let source = self.source.read(cx).text().to_string();
         let target = self.target.read(cx).text().to_string();
         let password_text = self.password.read(cx).text().to_string();
