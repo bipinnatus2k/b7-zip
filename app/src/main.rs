@@ -397,8 +397,9 @@ fn main() {
         .detach();
 
         // Application services (CONTEXT.md 应用服务) live for the whole
-        // process; construct them before any window can open. The archive
-        // service starts unavailable until the engine wiring lands.
+        // process; construct them before any window can open. init probes
+        // the bit7z runtime once — the archive service reports the outcome
+        // and the job service refuses submissions when it failed.
         app_services::init(cx);
 
         // Test entry: `--windowing-mode` overrides and persists the mode
