@@ -2,12 +2,20 @@ use gpui::{
     Action, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, Pixels, Render, Styled, Window, div, px,
 };
-use gpui_kit::assets::IconName;
-use gpui_kit::component::h_flex;
-use gpui_kit::component::sidebar::{
-    Sidebar, SidebarCollapsible, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
-};
+use ely_core::lists::FileTree;
 use workspace_core::panel::{DockPosition, Panel, PanelEvent};
+
+/// Demo entries the placeholder tree shows until the archive VFS wiring
+/// lands; `/` separates folders, and every folder carries at least one file
+/// so ely's `Folder::of` materializes it.
+const DEMO_PATHS: &[&str] = &[
+    "src/main.rs",
+    "src/components/pane.rs",
+    "src/utils/helpers.rs",
+    "tests/pane.rs",
+    "Cargo.toml",
+    "README.md",
+];
 
 pub struct FilesPanel {
     focus_handle: FocusHandle,
@@ -33,28 +41,14 @@ impl EventEmitter<PanelEvent> for FilesPanel {}
 
 impl Render for FilesPanel {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex_1().p_2().child(
-            Sidebar::new("file_sidebar")
-                .collapsible(SidebarCollapsible::None)
-                .child(
-                    SidebarGroup::new("Folders").child(
-                        SidebarMenu::new()
-                            .child(
-                                SidebarMenuItem::new("src")
-                                    .icon(IconName::FolderOpen)
-                                    .active(true)
-                                    .children([
-                                        SidebarMenuItem::new("components").icon(IconName::Folder),
-                                        SidebarMenuItem::new("utils").icon(IconName::Folder),
-                                        SidebarMenuItem::new("main.rs")
-                                            .icon(IconName::FileCode)
-                                            .active(true),
-                                    ]),
-                            )
-                            .child(SidebarMenuItem::new("tests").icon(IconName::Folder))
-                            .child(SidebarMenuItem::new("Cargo.toml").icon(IconName::FileText)),
-                    ),
-                ),
+        div().flex_1().min_h_0().p_2().child(
+            FileTree::new("files-tree", DEMO_PATHS.iter().copied())
+                // Opening a demo entry has nothing to open yet; the archive
+                // VFS source replaces this panel's data wholesale.
+                .on_open(|path, _window, _cx| {
+                    log::info!("files panel: open requested for {path:?}");
+                })
+                .h_full(),
         )
     }
 }
