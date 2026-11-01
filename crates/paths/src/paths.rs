@@ -1,6 +1,5 @@
 //! Paths to locations used by Zed.
 
-use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 
