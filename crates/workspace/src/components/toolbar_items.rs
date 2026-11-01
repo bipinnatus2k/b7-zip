@@ -8,6 +8,7 @@
 //! render disabled for now.
 
 use gpui::{Context, EventEmitter, IntoElement, ParentElement, Render, Styled, Window};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use workspace_core::item::ItemHandle;
@@ -87,29 +88,33 @@ impl ToolbarItemView for ArchiveToolbarItem {
 
 impl Render for ArchiveToolbarItem {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        gpui_kit::component::h_flex()
+        gpui_kit::component::toolbar::Toolbar::new("archive-toolbar")
             .gap_1()
             .child(
                 Button::new("toolbar-add-files")
                     .ghost()
+                    .icon(IconName::Plus)
                     .label("添加")
                     .disabled(true),
             )
             .child(
                 Button::new("toolbar-extract")
                     .ghost()
+                    .icon(IconName::PackageOpen)
                     .label("解压")
                     .disabled(true),
             )
             .child(
                 Button::new("toolbar-test")
                     .ghost()
+                    .icon(IconName::PackageCheck)
                     .label("测试")
                     .disabled(true),
             )
             .child(
                 Button::new("toolbar-properties")
                     .ghost()
+                    .icon(IconName::Info)
                     .label("信息")
                     .disabled(true),
             )
