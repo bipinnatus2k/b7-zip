@@ -483,7 +483,14 @@ fn main() {
             .detach();
         });
         cx.on_action(|action: &OpenArchive, cx| {
-            workspace::open_archives(std::slice::from_ref(&action.0), cx);
+            let path = action.clone().0;
+            cx.spawn(async move |cx| {
+                cx.update(|cx| {
+                    workspace::open_archives(&[path], cx);
+                });
+            }).detach();
+
+
         });
         cx.on_action(|_: &NewWindow, cx| {
             if let Err(error) = workspace::open_main_window(cx) {
