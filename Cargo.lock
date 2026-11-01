@@ -306,6 +306,8 @@ version = "0.1.0"
 dependencies = [
  "bit7z-rs",
  "gpui-pre",
+ "password",
+ "task",
  "thiserror 2.0.21",
 ]
 
