@@ -34,12 +34,8 @@ pub enum UpdateStatus {
 /// (toast, badge). Status is the source of truth — events are the broadcast.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateEvent {
-    UpdateAvailable {
-        version: SharedString,
-    },
-    UpdateReadyToInstall {
-        version: SharedString,
-    },
+    UpdateAvailable { version: SharedString },
+    UpdateReadyToInstall { version: SharedString },
     UpToDate,
 }
 

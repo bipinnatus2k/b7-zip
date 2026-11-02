@@ -15,9 +15,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::Mutex;
 
 use bit7z_rs::{
     ArchiveEngine, ArchiveEntry, ArchiveEntryBuilder, ArchiveError, CompressOptions,
@@ -26,8 +26,8 @@ use bit7z_rs::{
 use gpui::{App, AppContext as _, Entity, TestAppContext};
 use password::Password;
 use task::{
-    AddItem, CompressItemsJob, CompressJob, DeleteJob, ExtractJob, JobHandle, RenameJob, TaskErrorKind,
-    TaskEvent, TestJob,
+    AddItem, CompressItemsJob, CompressJob, DeleteJob, ExtractJob, JobHandle, RenameJob,
+    TaskErrorKind, TaskEvent, TestJob,
 };
 
 use crate::{
@@ -88,7 +88,10 @@ fn unavailable_archive_service_surfaces_reason() {
         service.availability(),
         ArchiveAvailability::Unavailable(_)
     ));
-    let reason = service.engine().err().expect("engine should be unavailable");
+    let reason = service
+        .engine()
+        .err()
+        .expect("engine should be unavailable");
     assert_eq!(reason.as_ref(), "engine dll missing");
 }
 
@@ -284,9 +287,7 @@ fn cancel_answers_pending_conflict_as_skip(cx: &mut TestAppContext) {
 #[gpui::test]
 fn service_submits_mock_job_to_completion(cx: &mut TestAppContext) {
     let engine = Arc::new(MockEngine::new(MockMode::Instant));
-    let service = cx.update(|cx| {
-        cx.new(|_| JobService::new(Some(engine.clone())))
-    });
+    let service = cx.update(|cx| cx.new(|_| JobService::new(Some(engine.clone()))));
 
     let events: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let events_for_handler = events.clone();
@@ -343,9 +344,7 @@ fn service_cancelled_mock_job_reports_cancelled(cx: &mut TestAppContext) {
     let engine = Arc::new(MockEngine::new(MockMode::SpinUntilCancel {
         saw_cancel: saw_cancel.clone(),
     }));
-    let service = cx.update(|cx| {
-        cx.new(|_| JobService::new(Some(engine.clone())))
-    });
+    let service = cx.update(|cx| cx.new(|_| JobService::new(Some(engine.clone()))));
 
     let job = cx.update(|cx| {
         service
@@ -380,9 +379,7 @@ fn overwrite_conflict_is_answered_through_the_service(cx: &mut TestAppContext) {
     let engine = Arc::new(MockEngine::new(MockMode::ConflictOnExtract {
         answers: answers.clone(),
     }));
-    let service = cx.update(|cx| {
-        cx.new(|_| JobService::new(Some(engine.clone())))
-    });
+    let service = cx.update(|cx| cx.new(|_| JobService::new(Some(engine.clone()))));
 
     let job = cx.update(|cx| {
         service
@@ -541,11 +538,7 @@ impl ArchiveEngine for MockEngine {
         Err(ArchiveError::UnsupportedOperation("mock".into()))
     }
 
-    fn test(
-        &self,
-        _path: &Path,
-        _password: Option<&Password>,
-    ) -> Result<TestResult, ArchiveError> {
+    fn test(&self, _path: &Path, _password: Option<&Password>) -> Result<TestResult, ArchiveError> {
         Err(ArchiveError::UnsupportedOperation("mock".into()))
     }
 

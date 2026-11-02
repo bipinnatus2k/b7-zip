@@ -68,7 +68,9 @@ pub enum JobPhase {
     /// it stays here until someone answers through [`Job::answer_conflict`]
     /// (the tasks panel is the fallback responder) or cancels — cancel
     /// answers with "skip".
-    AwaitingConflict { path: SharedString },
+    AwaitingConflict {
+        path: SharedString,
+    },
     Finished(JobOutcome),
 }
 
@@ -324,12 +326,7 @@ impl JobService {
         &self.recent
     }
 
-    fn on_job_event(
-        &mut self,
-        job: Entity<Job>,
-        event: &JobEvent,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_job_event(&mut self, job: Entity<Job>, event: &JobEvent, cx: &mut Context<Self>) {
         let outcome = match event {
             JobEvent::Finished(outcome) => outcome,
         };
