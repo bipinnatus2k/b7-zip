@@ -4,15 +4,18 @@
 //! main windows keep a welcome tab when the last tab closes (CONTEXT.md 空态),
 //! document windows show the welcome content until their archive loads.
 
+use about_ui::AboutDialog;
 use app_services::{AppServices, JobServiceEvent};
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::primitives::Severity;
 use ely_core::shell::open_hosted;
 use extract_ui::ExtractDialog;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, Styled, Subscription, Window, div, px, size,
+    App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, Styled, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowKind, WindowOptions, div, px, size,
 };
+use gpui_kit::component::Root;
 use gpui_util::ResultExt;
 use new_archive_ui::NewArchiveDialog;
 use password::Password;
@@ -400,21 +403,30 @@ impl Render for AppHost {
 impl AppHost {
     /// Opens the About dialog (帮助 → 关于 Bit7zFM).
     fn show_about(&mut self, _: &About, _window: &mut Window, cx: &mut Context<Self>) {
-        /// The app tagline, quiet by ely's palette discipline: color carries
-        /// meaning, not decoration.
-        const TAGLINE: &str = "7-Zip 风格的压缩包管理器,基于 GPUI 与 bit7z 构建。";
-
-        ely_core::shell::AboutDialog::new("Bit7zFM", "")
-            .description(TAGLINE)
-            .link("Website", "https://example.com")
-            .copyright("© 2026 Ely")
-            .open(cx)
-            .log_err();
+        AboutDialog::show(cx)
     }
 
     fn show_setting(&mut self, _: &ToggleSettings, _window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|x| SettingsPanel::new(x));
-        open_hosted("Settings", size(px(800.0), px(600.0)), view, cx).log_err();
+        let size = size(px(800.0), px(600.0));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+            titlebar: Option::from(TitlebarOptions {
+                title: Some(SharedString::from("Settings")),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            kind: WindowKind::Dialog,
+            is_resizable: true,
+            is_minimizable: true,
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            let view = SettingsPanel::view(cx);
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            cx.new(|cx| Root::new(view, window, cx))
+        })
+        .log_err();
     }
 
     /// Opens the new-archive dialog after the engine gate (CONTEXT.md 引擎

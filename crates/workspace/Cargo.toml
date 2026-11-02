@@ -20,6 +20,7 @@ gpui.workspace = true
 gpui_util.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
+about_ui.workspace = true
 new_archive_ui.workspace = true
 password.workspace = true
 serde.workspace = true

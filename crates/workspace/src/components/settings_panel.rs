@@ -227,6 +227,12 @@ impl SettingsPanel {
         SettingsPanel {
         }
     }
+
+    /// The standalone-window entity: settings opens in its own window
+    /// (mirroring the About dialog) instead of a modal overlay.
+    pub fn view(cx: &mut App) -> Entity<Self> {
+        cx.new(Self::new)
+    }
 }
 impl Render for SettingsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

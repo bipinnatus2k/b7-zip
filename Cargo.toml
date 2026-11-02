@@ -18,6 +18,7 @@ members = [
     "crates/db",
     "crates/sqlez",
     "crates/sqlez_macros",
+    "crates/dialogs/about_ui",
     "crates/dialogs/checksum_ui",
     "crates/dialogs/extract_ui",
     "crates/dialogs/new_archive_ui",
@@ -64,7 +65,8 @@ members = [
     #    "crates/zlog_settings",
     #    "crates/ztracing",
     #    "crates/ztracing_macro",
-    "executor", "crates/workspace_ui",
+    "executor",
+    "crates/workspace_ui",
 ]
 
 exclude = ["crates/thirdparties/gpui-router", "crates/thirdparties/guise"]
@@ -112,6 +114,7 @@ http_client = { path = "crates/http_client" }
 http_client_tls = { path = "crates/http_client_tls" }
 multi-workspace-core = { path = "crates/multi-workspace-core" }
 net = { path = "crates/net" }
+about_ui = { path = "crates/dialogs/about_ui" }
 extract_ui = { path = "crates/dialogs/extract_ui" }
 new_archive_ui = { path = "crates/dialogs/new_archive_ui" }
 password = { path = "crates/password" }

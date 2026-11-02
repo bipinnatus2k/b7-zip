@@ -1,0 +1,25 @@
+[package]
+name = "about_ui"
+publish = false
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+authors.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+categories.workspace = true
+repository.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-kit.workspace = true
+ely-core.workspace = true
+gpui_util.workspace = true
+
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
