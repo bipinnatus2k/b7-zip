@@ -19,5 +19,8 @@ password.workspace = true
 task.workspace = true
 thiserror.workspace = true
 
+[features]
+test-support = []
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

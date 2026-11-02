@@ -1,0 +1,32 @@
+[package]
+name = "archive_document"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+bit7z-rs.workspace = true
+ely-core.workspace = true
+explorer.workspace = true
+gpui.workspace = true
+gpui-kit.workspace = true
+gpui_util.workspace = true
+log.workspace = true
+password.workspace = true
+session.workspace = true
+workspace_core.workspace = true
+
+[features]
+test-support = []
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

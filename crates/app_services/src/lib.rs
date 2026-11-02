@@ -75,5 +75,16 @@ fn install(cx: &mut App, availability: ArchiveAvailability) {
     let update = cx.new(|_| UpdateService::new());
     let archive = cx.new(|_| ArchiveService::new(availability));
     let jobs = cx.new(|_| JobService::new(engine));
-    cx.set_global(AppServices { update, archive, jobs });
+    cx.set_global(AppServices {
+        update,
+        archive,
+        jobs,
+    });
+}
+
+/// Test-support install: the aggregate with a caller-supplied availability
+/// (the real init probes a DLL, which would make tests machine-dependent).
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_for_test(cx: &mut App, availability: ArchiveAvailability) {
+    install(cx, availability);
 }

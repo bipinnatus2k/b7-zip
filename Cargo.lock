@@ -336,6 +336,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "archive_document"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bit7z-explorer",
+ "bit7z-rs",
+ "ely-core",
+ "gpui-kit",
+ "gpui-pre",
+ "gpui-pre-util",
+ "log",
+ "password",
+ "session",
+ "workspace_core",
+]
+
+[[package]]
 name = "archive_vfs"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,775 @@
+//! The archive document (CONTEXT.md 压缩文档): one opened archive as a
+//! workspace tab. This crate composes the session (editing model) and the
+//! explorer (file table) behind the `workspace_core::Item` seam — the shell
+//! sees identity, a tab title, and a summary; the session lifecycle,
+//! watcher driving, and password retry live here.
+//!
+//! Division of labor (the standing criteria): synchronous fast edits go
+//! through session methods, long-running engine work goes through the jobs
+//! seam (ADR-0003), one-shot queries go straight to the engine port.
+
+mod password_dialog;
+mod toolbar;
+
+pub use toolbar::DocumentToolbarItem;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use ely_core::buttons::Button;
+use ely_core::feedback::EmptyState;
+use ely_core::motion::ProgressBar;
+use ely_core::primitives::IconName;
+use ely_core::typography::Caption;
+use explorer::explorer::{ArchiveExplorer, ExplorerEvent};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ParentElement, Render, SharedString, Styled, Task, Window, div,
+};
+use gpui_kit::component::v_flex;
+use password::Password;
+use session::ArchiveSession;
+use workspace_core::item::{Item, ItemEvent, SaveOptions};
+
+/// How often the watcher pump drains session events. Watcher traffic is
+/// low-frequency; the bar renders at 4 Hz.
+const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The archive's display name: the file name, or the whole path when it
+/// has none.
+pub(crate) fn display_name(path: &Path) -> SharedString {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned().into())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned().into())
+}
+
+/// What the document announces. The pane maps it onto tab and breadcrumb
+/// refreshes; there is nothing else to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentEvent {
+    StateChanged,
+}
+
+/// Why an archive could not be opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OpenFailure {
+    /// Header-encrypted and no (or a wrong) password. Retryable through the
+    /// password dialog (ADR-0004 决定 2, Q5).
+    NeedsPassword,
+    /// Anything else, with the reader-facing reason.
+    Other(SharedString),
+}
+
+impl OpenFailure {
+    fn classify(error: &session::SessionError) -> Self {
+        use bit7z_rs::ArchiveError;
+        match error {
+            // WrongPassword is the engine's password signal; a generic
+            // OpenFailed may be a broken file, where a password cannot help.
+            session::SessionError::Archive(ArchiveError::WrongPassword) => Self::NeedsPassword,
+            other => Self::Other(other.to_string().into()),
+        }
+    }
+
+    /// The reader-facing line for the failed state.
+    pub fn text(&self) -> SharedString {
+        match self {
+            Self::NeedsPassword => "该归档的文件名已加密，需要密码才能打开。".into(),
+            Self::Other(reason) => format!("无法打开归档：{reason}").into(),
+        }
+    }
+
+    /// Whether the password dialog applies.
+    pub(crate) fn is_password_retryable(&self) -> bool {
+        matches!(self, Self::NeedsPassword)
+    }
+}
+
+enum DocumentState {
+    Loading,
+    Failed {
+        failure: OpenFailure,
+    },
+    Ready {
+        session: Arc<Mutex<ArchiveSession>>,
+        explorer: Entity<ArchiveExplorer>,
+    },
+}
+
+/// One opened archive as a tab. Render entity: the state machine, the
+/// session handle and the explorer live here.
+pub struct ArchiveDocument {
+    path: PathBuf,
+    engine: Arc<dyn bit7z_rs::ArchiveEngine>,
+    state: DocumentState,
+    dirty_seen: bool,
+    focus: FocusHandle,
+    /// The in-flight open; held so dropping the entity cancels it.
+    _open_task: Option<Task<()>>,
+    /// The watcher pump; only spawned outside tests (an endless timer loop
+    /// would hang `run_until_parked`), like session's own watcher driver.
+    _poll: Option<Task<()>>,
+    _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl EventEmitter<DocumentEvent> for ArchiveDocument {}
+
+impl ArchiveDocument {
+    /// Opens `path` as a document tab. The engine comes from the caller
+    /// (the shell gates on availability first); the tab starts as Loading
+    /// and transitions on a background thread.
+    pub fn open(
+        path: PathBuf,
+        engine: Arc<dyn bit7z_rs::ArchiveEngine>,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.new(|cx| {
+            let mut document = Self {
+                path: path.clone(),
+                engine,
+                state: DocumentState::Loading,
+                dirty_seen: false,
+                focus: cx.focus_handle(),
+                _open_task: None,
+                _poll: None,
+                _subscriptions: Vec::new(),
+            };
+            document.start_open(None, cx);
+            document
+        })
+    }
+
+    /// The archive path — the document's identity (CONTEXT.md 压缩文档:
+    /// at most one tab per archive, matching is by path).
+    pub fn archive_path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The explorer entity while the document is open and browsable.
+    pub fn explorer(&self) -> Option<&Entity<ArchiveExplorer>> {
+        match &self.state {
+            DocumentState::Ready { explorer, .. } => Some(explorer),
+            _ => None,
+        }
+    }
+
+    /// One-line status-bar summary.
+    pub fn status_summary(&self, _cx: &App) -> SharedString {
+        match &self.state {
+            DocumentState::Loading => "正在打开…".into(),
+            DocumentState::Failed { failure } => failure.text(),
+            DocumentState::Ready { session, .. } => {
+                let count = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .overlay()
+                    .working()
+                    .nodes()
+                    .len();
+                format!("{count} 个条目").into()
+            }
+        }
+    }
+
+    /// Retries opening with a password (the password dialog's callback).
+    pub(crate) fn retry_with_password(&mut self, password: Password, cx: &mut Context<Self>) {
+        self.start_open(Some(password), cx);
+    }
+
+    fn start_open(&mut self, password: Option<Password>, cx: &mut Context<Self>) {
+        // A retry abandons the previous attempt's explorer and its dead
+        // subscriptions; dirty tracking restarts with the new session.
+        self._subscriptions.clear();
+        self.dirty_seen = false;
+        self.state = DocumentState::Loading;
+        self.transitioned(cx);
+        let engine = self.engine.clone();
+        let path = self.path.clone();
+        let opened = cx.background_spawn(async move {
+            ArchiveSession::open(session::next_archive_id(), engine, &path, password.as_ref())
+        });
+        self._open_task = Some(cx.spawn(async move |this, cx| {
+            let result = opened.await;
+            this.update(cx, |document, cx| document.on_opened(result, cx))
+                .ok();
+        }));
+    }
+
+    fn on_opened(
+        &mut self,
+        result: Result<ArchiveSession, session::SessionError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(session) => {
+                let session = Arc::new(Mutex::new(session));
+                let explorer = cx.new(|cx| {
+                    let mut explorer = ArchiveExplorer::new(cx);
+                    explorer.set_session(session.clone(), cx);
+                    explorer
+                });
+                self._subscriptions
+                    .push(cx.subscribe(&explorer, Self::on_explorer_event));
+                self.state = DocumentState::Ready {
+                    session,
+                    explorer: explorer.clone(),
+                };
+                self.spawn_watcher(cx);
+            }
+            Err(error) => {
+                let failure = OpenFailure::classify(&error);
+                self.state = DocumentState::Failed { failure };
+                // Q5: the password retry is its own hosted dialog. Model
+                // entities have no window to host it from, so the failed
+                // state's "输入密码…" button (which renders with a window)
+                // is the single entry point.
+            }
+        }
+        self.transitioned(cx);
+    }
+
+    /// Drives the session's watcher; a dirty-flag change repaints the
+    /// table through the explorer's refresh.
+    fn poll_session(&mut self, cx: &mut Context<Self>) {
+        let DocumentState::Ready { session, explorer } = &self.state else {
+            return;
+        };
+        let changed = {
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.poll_events();
+            let dirty = session.has_changes();
+            let changed = dirty != self.dirty_seen;
+            self.dirty_seen = dirty;
+            changed
+        };
+        if changed {
+            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
+        }
+    }
+
+    fn spawn_watcher(&mut self, cx: &mut Context<Self>) {
+        if cfg!(any(test, feature = "test-support")) {
+            // An endless timer loop cannot coexist with `run_until_parked`
+            // (ADR-0003 测试策略); watcher driving is exercised by the
+            // session crate's own tests.
+            return;
+        }
+        self._poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_INTERVAL).await;
+                if this
+                    .update(cx, |document, cx| document.poll_session(cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }));
+    }
+
+    fn on_explorer_event(
+        &mut self,
+        _explorer: Entity<ArchiveExplorer>,
+        event: &ExplorerEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            // The breadcrumb segment re-renders off the document's notify.
+            ExplorerEvent::Navigated(_) => self.transitioned(cx),
+            ExplorerEvent::Activated(index) => {
+                let DocumentState::Ready { explorer, .. } = &self.state else {
+                    return;
+                };
+                let row = explorer.read(cx).rows(cx).get(*index).cloned();
+                if let Some(row) = row
+                    && row.is_directory
+                {
+                    explorer.update(cx, |explorer, cx| explorer.navigate(&row.path, cx));
+                }
+                // File activation previews land with DL4.
+            }
+            // Selection feeds the DL2 extract surface; Delete/Rename commands
+            // become session edits in DL3.
+            ExplorerEvent::SelectionChanged(_) => {}
+            ExplorerEvent::Command(command) => {
+                log::info!("archive document: command {command:?} lands with DL3");
+            }
+        }
+    }
+
+    /// Announces a state change to the pane (tab text, breadcrumbs) and
+    /// repaints.
+    fn transitioned(&mut self, cx: &mut Context<Self>) {
+        cx.emit(DocumentEvent::StateChanged);
+        cx.notify();
+    }
+
+    fn render_ready(&mut self, explorer: &Entity<ArchiveExplorer>) -> impl IntoElement {
+        div().size_full().min_h_0().child(explorer.clone())
+    }
+
+    fn render_failed(&mut self, failure: &OpenFailure, cx: &mut Context<Self>) -> impl IntoElement {
+        let retry = {
+            let this = cx.weak_entity();
+            Button::new("document-password-retry", "输入密码…").on_click(move |_, window, cx| {
+                if let Some(document) = this.upgrade() {
+                    password_dialog::open(document.downgrade(), window, cx);
+                }
+            })
+        };
+        let retry_again = {
+            let this = cx.weak_entity();
+            Button::new("document-retry", "重试").on_click(move |_, _, cx| {
+                this.update(cx, |document, cx| document.start_open(None, cx))
+                    .ok();
+            })
+        };
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                EmptyState::new("document-failed", IconName::CircleX, "无法打开")
+                    .body(failure.text()),
+            )
+            .children(failure.is_password_retryable().then(|| retry))
+            .children((!failure.is_password_retryable()).then(|| retry_again))
+    }
+
+    fn render_loading(&self) -> impl IntoElement {
+        let name = display_name(&self.path);
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(Caption::new(format!("正在打开 {name}…")))
+            .child(
+                div()
+                    .w_48()
+                    .child(ProgressBar::indeterminate("document-loading")),
+            )
+    }
+}
+
+impl Focusable for ArchiveDocument {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Item for ArchiveDocument {
+    type Event = DocumentEvent;
+
+    fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
+        display_name(&self.path)
+    }
+
+    fn to_item_events(event: &Self::Event, f: &mut dyn FnMut(ItemEvent)) {
+        match event {
+            DocumentEvent::StateChanged => {
+                f(ItemEvent::UpdateTab);
+                f(ItemEvent::UpdateBreadcrumbs);
+            }
+        }
+    }
+
+    fn workspace_path(&self, _cx: &App) -> Option<workspace_core::WorkspacePath> {
+        None
+    }
+
+    fn is_dirty(&self, _cx: &App) -> bool {
+        match &self.state {
+            DocumentState::Ready { session, .. } => session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .has_changes(),
+            _ => false,
+        }
+    }
+
+    fn can_save(&self, cx: &App) -> bool {
+        self.is_dirty(cx)
+    }
+
+    // Committing goes through the jobs seam with DL3's JobSpec::Update; a
+    // clean document has nothing to save.
+    fn save(
+        &mut self,
+        _model: Box<dyn workspace_core::ModelHandle>,
+        _options: SaveOptions,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        Task::ready(Err(anyhow::anyhow!("提交走作业缝，随 DL3 落地")))
+    }
+
+    fn save_as(
+        &mut self,
+        _model: Box<dyn workspace_core::ModelHandle>,
+        _path: workspace_core::WorkspacePath,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        Task::ready(Err(anyhow::anyhow!("提交走作业缝，随 DL3 落地")))
+    }
+
+    fn can_split(&self) -> bool {
+        true
+    }
+
+    /// A split shows the same archive through a fresh explorer — the session
+    /// is shared, edits stay single-source.
+    fn clone_on_split(
+        &self,
+        _workspace_id: Option<workspace_core::WorkspaceId>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<Entity<Self>>> {
+        let engine = self.engine.clone();
+        let path = self.path.clone();
+        let document = cx.new(|cx| {
+            let mut clone = Self {
+                path: path.clone(),
+                engine,
+                state: match &self.state {
+                    DocumentState::Ready { session, .. } => DocumentState::Ready {
+                        session: session.clone(),
+                        explorer: cx.new(|cx| {
+                            let mut explorer = ArchiveExplorer::new(cx);
+                            explorer.set_session(session.clone(), cx);
+                            explorer
+                        }),
+                    },
+                    DocumentState::Loading | DocumentState::Failed { .. } => DocumentState::Loading,
+                },
+                dirty_seen: self.dirty_seen,
+                focus: cx.focus_handle(),
+                _open_task: None,
+                _poll: None,
+                _subscriptions: Vec::new(),
+            };
+            if let Some(explorer) = clone.explorer() {
+                clone
+                    ._subscriptions
+                    .push(cx.subscribe(explorer, Self::on_explorer_event));
+                // The clone drives its own pump — a shared session still
+                // needs every view polling it (ADR-0004 决定 3).
+                clone.spawn_watcher(cx);
+            } else {
+                clone.start_open(None, cx);
+            }
+            clone
+        });
+        Task::ready(Some(document))
+    }
+}
+
+impl Render for ArchiveDocument {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.state {
+            DocumentState::Ready { explorer, .. } => {
+                let explorer = explorer.clone();
+                self.render_ready(&explorer).into_any_element()
+            }
+            DocumentState::Failed { failure } => {
+                let failure = failure.clone();
+                self.render_failed(&failure, cx).into_any_element()
+            }
+            DocumentState::Loading => self.render_loading().into_any_element(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bit7z_rs::{
+        ArchiveEngine, ArchiveEntry, ArchiveEntryBuilder, ArchiveError, CompressOptions, EngineOp,
+        ExtractOptions, TestResult,
+    };
+    use std::path::Path as StdPath;
+
+    enum Mode {
+        /// Lists two entries, no password involved.
+        Instant,
+        /// Lists only with the right password; WrongPassword otherwise.
+        NeedsPassword,
+        /// Never opens.
+        Broken,
+    }
+
+    struct MockEngine {
+        mode: Mode,
+    }
+
+    fn entries() -> Vec<ArchiveEntry> {
+        vec![
+            ArchiveEntryBuilder::new(0, "a.txt", "a.txt").build(),
+            ArchiveEntryBuilder::new(1, "b.txt", "b.txt").build(),
+        ]
+    }
+
+    impl ArchiveEngine for MockEngine {
+        fn list(
+            &self,
+            _path: &StdPath,
+            password: Option<&Password>,
+        ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+            match self.mode {
+                Mode::Instant => Ok(entries()),
+                Mode::NeedsPassword => {
+                    if password.is_some_and(|password| password.as_str() == "pw") {
+                        Ok(entries())
+                    } else {
+                        Err(ArchiveError::WrongPassword)
+                    }
+                }
+                Mode::Broken => Err(ArchiveError::OpenFailed("boom".into())),
+            }
+        }
+
+        fn archive_comment(
+            &self,
+            _: &StdPath,
+            _: Option<&Password>,
+        ) -> Result<Option<String>, ArchiveError> {
+            Ok(None)
+        }
+
+        fn extract(
+            &self,
+            _: &StdPath,
+            _: &[u32],
+            _: &StdPath,
+            _: Option<&Password>,
+            _: &ExtractOptions,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn extract_to_buffer(
+            &self,
+            _: &StdPath,
+            _: u32,
+            _: Option<&Password>,
+        ) -> Result<Vec<u8>, ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn test(&self, _: &StdPath, _: Option<&Password>) -> Result<TestResult, ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn compress(
+            &self,
+            _: &[PathBuf],
+            _: &StdPath,
+            _: &CompressOptions,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn update(
+            &self,
+            _: &StdPath,
+            _: &[EngineOp],
+            _: Option<&Password>,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn is_encrypted(&self, _: &StdPath) -> Result<bool, ArchiveError> {
+            Ok(false)
+        }
+
+        fn is_header_encrypted(&self, _: &StdPath) -> Result<bool, ArchiveError> {
+            Ok(false)
+        }
+    }
+
+    /// The open path carries no timers, so `run_until_parked` alone usually
+    /// settles it; the round-over keeps real worker threads honest.
+    fn advance_until(cx: &mut gpui::TestAppContext, done: impl Fn(&mut App) -> bool) {
+        for _ in 0..10_000 {
+            cx.run_until_parked();
+            if cx.update(|cx| done(cx)) {
+                return;
+            }
+            cx.executor().advance_clock(POLL_INTERVAL);
+        }
+        panic!("the document never reached its expected state");
+    }
+
+    fn settled_document(
+        cx: &mut gpui::TestAppContext,
+        path: &str,
+        mode: Mode,
+    ) -> Entity<ArchiveDocument> {
+        let document = cx.update(|cx| {
+            ArchiveDocument::open(PathBuf::from(path), Arc::new(MockEngine { mode }), cx)
+        });
+        advance_until(cx, |cx| {
+            let document = document.read(cx);
+            !document.status_summary(cx).contains("正在打开")
+        });
+        document
+    }
+
+    #[gpui::test]
+    fn open_reaches_ready(cx: &mut gpui::TestAppContext) {
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            let document = document.read(cx);
+            assert_eq!(document.archive_path(), Path::new("C:/a.7z"));
+            assert!(document.status_summary(cx).contains("个条目"));
+            assert!(document.explorer().is_some());
+            // Nothing edited yet — a clean document cannot save.
+            assert!(!document.is_dirty(cx));
+            assert!(!document.can_save(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn wrong_password_lands_failed_then_retry_reaches_ready(cx: &mut gpui::TestAppContext) {
+        let document = settled_document(cx, "C:/enc.7z", Mode::NeedsPassword);
+        cx.update(|cx| {
+            assert!(document.read(cx).status_summary(cx).contains("需要密码"));
+            assert!(document.read(cx).explorer().is_none());
+        });
+
+        // A wrong password lands back in Failed.
+        cx.update(|cx| {
+            document.update(cx, |document, cx| {
+                document.retry_with_password(Password::new("wrong"), cx);
+            });
+        });
+        advance_until(cx, |cx| {
+            document.read(cx).status_summary(cx).contains("需要密码")
+        });
+
+        // The right one opens.
+        cx.update(|cx| {
+            document.update(cx, |document, cx| {
+                document.retry_with_password(Password::new("pw"), cx);
+            });
+        });
+        advance_until(cx, |cx| document.read(cx).explorer().is_some());
+    }
+
+    #[gpui::test]
+    fn broken_archive_surfaces_the_reason(cx: &mut gpui::TestAppContext) {
+        let document = settled_document(cx, "C:/bad.7z", Mode::Broken);
+        cx.update(|cx| {
+            assert!(
+                document
+                    .read(cx)
+                    .status_summary(cx)
+                    .contains("无法打开归档")
+            );
+            assert!(document.read(cx).explorer().is_none());
+        });
+    }
+
+    #[test]
+    fn state_changed_maps_to_tab_and_breadcrumb_refreshes() {
+        let mut events = Vec::new();
+        ArchiveDocument::to_item_events(&DocumentEvent::StateChanged, &mut |event| {
+            events.push(event);
+        });
+        assert_eq!(
+            events,
+            vec![ItemEvent::UpdateTab, ItemEvent::UpdateBreadcrumbs]
+        );
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    //! A listing-only engine for shell tests: every archive "opens" with
+    //! two flat entries regardless of path or password.
+
+    use bit7z_rs::{
+        ArchiveEngine, ArchiveEntry, ArchiveEntryBuilder, ArchiveError, CompressOptions, EngineOp,
+        ExtractOptions, TestResult,
+    };
+    use password::Password;
+    use std::path::{Path, PathBuf};
+
+    #[derive(Default)]
+    pub struct MockArchiveEngine;
+
+    impl ArchiveEngine for MockArchiveEngine {
+        fn list(
+            &self,
+            _path: &Path,
+            _password: Option<&Password>,
+        ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+            Ok(vec![
+                ArchiveEntryBuilder::new(0, "a.txt", "a.txt").build(),
+                ArchiveEntryBuilder::new(1, "b.txt", "b.txt").build(),
+            ])
+        }
+
+        fn archive_comment(
+            &self,
+            _: &Path,
+            _: Option<&Password>,
+        ) -> Result<Option<String>, ArchiveError> {
+            Ok(None)
+        }
+
+        fn extract(
+            &self,
+            _: &Path,
+            _: &[u32],
+            _: &Path,
+            _: Option<&Password>,
+            _: &ExtractOptions,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn extract_to_buffer(
+            &self,
+            _: &Path,
+            _: u32,
+            _: Option<&Password>,
+        ) -> Result<Vec<u8>, ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn test(&self, _: &Path, _: Option<&Password>) -> Result<TestResult, ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn compress(
+            &self,
+            _: &[PathBuf],
+            _: &Path,
+            _: &CompressOptions,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn update(
+            &self,
+            _: &Path,
+            _: &[EngineOp],
+            _: Option<&Password>,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn is_encrypted(&self, _: &Path) -> Result<bool, ArchiveError> {
+            Ok(false)
+        }
+
+        fn is_header_encrypted(&self, _: &Path) -> Result<bool, ArchiveError> {
+            Ok(false)
+        }
+    }
+}

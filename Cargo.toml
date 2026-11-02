@@ -7,6 +7,7 @@ members = [
     "crates/app_action",
     "crates/app_constants",
     "crates/app_services",
+    "crates/archive_document",
     "crates/archive_vfs",
     "crates/assets",
     "crates/bit7z",
@@ -85,6 +86,7 @@ repository = ""
 app_action = { path = "crates/app_action" }
 app_constants = { path = "crates/app_constants" }
 app_services = { path = "crates/app_services" }
+archive_document = { path = "crates/archive_document" }
 archive_vfs = { path = "crates/archive_vfs" }
 assets = { path = "crates/assets" }
 bit7z-explorer = { path = "crates/explorer" }

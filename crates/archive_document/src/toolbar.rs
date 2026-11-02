@@ -1,0 +1,121 @@
+//! The document toolbar segment: navigate-up plus the archive path
+//! breadcrumb. It views the active tab and shows itself only while an
+//! archive document is front-and-center.
+
+use crate::{ArchiveDocument, display_name};
+use ely_core::buttons::IconButton;
+use ely_core::navigation::{Breadcrumb, Crumb};
+use ely_core::primitives::IconName;
+use gpui::{
+    Context, EventEmitter, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity,
+    Window, div,
+};
+use gpui_kit::component::h_flex;
+use workspace_core::item::ItemHandle;
+use workspace_core::toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
+
+/// The breadcrumb and navigate-up control for the active archive document.
+pub struct DocumentToolbarItem {
+    document: Option<WeakEntity<ArchiveDocument>>,
+    /// Live updates ride the document's notify (state changes and
+    /// navigations both announce through it).
+    _observer: Option<gpui::Subscription>,
+}
+
+impl DocumentToolbarItem {
+    pub fn new() -> Self {
+        Self {
+            document: None,
+            _observer: None,
+        }
+    }
+}
+
+impl Default for DocumentToolbarItem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EventEmitter<ToolbarItemEvent> for DocumentToolbarItem {}
+
+impl ToolbarItemView for DocumentToolbarItem {
+    fn set_active_pane_item(
+        &mut self,
+        active_pane_item: Option<&dyn ItemHandle>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ToolbarItemLocation {
+        let document =
+            active_pane_item.and_then(|item| item.to_any().downcast::<ArchiveDocument>().ok());
+        let active_id = document.as_ref().map(|d| d.entity_id());
+        if active_id != self.document.as_ref().map(|w| w.entity_id()) {
+            self._observer = document
+                .as_ref()
+                .map(|d| cx.observe(d, |_, _, cx| cx.notify()));
+            self.document = document.map(|d| d.downgrade());
+        }
+        if self.document.is_some() {
+            ToolbarItemLocation::PrimaryLeft
+        } else {
+            ToolbarItemLocation::Hidden
+        }
+    }
+}
+
+impl Render for DocumentToolbarItem {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(document) = self.document.as_ref().and_then(|weak| weak.upgrade()) else {
+            return div().into_any_element();
+        };
+        let Some(explorer) = document.read(cx).explorer().cloned() else {
+            // Loading/Failed documents carry no path to show yet.
+            return div().into_any_element();
+        };
+        let document_read = document.read(cx);
+        let root_label: SharedString = document_read
+            .archive_path()
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned().into())
+            .unwrap_or_else(|| {
+                document_read
+                    .archive_path()
+                    .to_string_lossy()
+                    .into_owned()
+                    .into()
+            });
+        let current = explorer.read(cx).current_path().to_string();
+
+        let mut crumbs = vec![Crumb::new("", root_label)];
+        let mut walked = String::new();
+        for segment in current.split('/').filter(|segment| !segment.is_empty()) {
+            walked = if walked.is_empty() {
+                segment.to_string()
+            } else {
+                format!("{walked}/{segment}")
+            };
+            crumbs.push(Crumb::new(walked.clone(), segment));
+        }
+
+        let navigate_up = {
+            let explorer = explorer.clone();
+            IconButton::new("document-navigate-up", IconName::ArrowUp)
+                .tooltip("上一级")
+                .on_click(move |_, _, cx| {
+                    explorer.update(cx, |explorer, cx| explorer.navigate_up(cx));
+                })
+        };
+        let select = explorer.clone();
+
+        h_flex()
+            .gap_1()
+            .items_center()
+            .child(navigate_up)
+            .child(Breadcrumb::new("document-breadcrumb", crumbs).on_select(
+                move |_level, value: &SharedString, _, cx| {
+                    select.update(cx, |explorer, cx| explorer.navigate(value, cx));
+                },
+            ))
+            .into_any_element()
+    }
+}
