@@ -18,7 +18,11 @@ gpui.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 password.workspace = true
+settings.workspace = true
 task.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
