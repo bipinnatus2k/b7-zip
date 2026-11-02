@@ -16,6 +16,8 @@ pub use toolbar::DocumentToolbarItem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use app_action::{ExtractSelected, TestActiveArchive};
+use app_services::AppServices;
 use ely_core::buttons::Button;
 use ely_core::feedback::EmptyState;
 use ely_core::motion::ProgressBar;
@@ -23,8 +25,9 @@ use ely_core::primitives::IconName;
 use ely_core::typography::Caption;
 use explorer::explorer::{ArchiveExplorer, ExplorerEvent};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement, Render, SharedString, Styled, Task, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Task, Window,
+    div,
 };
 use gpui_kit::component::v_flex;
 use password::Password;
@@ -103,6 +106,9 @@ pub struct ArchiveDocument {
     engine: Arc<dyn bit7z_rs::ArchiveEngine>,
     state: DocumentState,
     dirty_seen: bool,
+    /// The selected entries' archive indices; empty means nothing selected
+    /// (extract then covers the whole archive).
+    selection: Vec<u32>,
     focus: FocusHandle,
     /// The in-flight open; held so dropping the entity cancels it.
     _open_task: Option<Task<()>>,
@@ -129,6 +135,7 @@ impl ArchiveDocument {
                 engine,
                 state: DocumentState::Loading,
                 dirty_seen: false,
+                selection: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
                 _poll: None,
@@ -249,6 +256,67 @@ impl ArchiveDocument {
         }
     }
 
+    /// Maps selected row positions onto archive entry indices; synthetic
+    /// directory rows carry none and drop out (DL2).
+    fn track_selection(rows: &[explorer::model::EntryRow], selected: &[usize]) -> Vec<u32> {
+        selected
+            .iter()
+            .filter_map(|index| rows.get(*index).and_then(|row| row.index))
+            .collect()
+    }
+
+    /// The shell's test verb for this document (alt-t / toolbar): submits an
+    /// integrity test with the session's password.
+    pub(crate) fn submit_test(&mut self, cx: &mut Context<Self>) {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            return;
+        };
+        let password = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .password()
+            .cloned();
+        let spec = task::TestJob::new(self.path.clone()).into_spec();
+        match AppServices::global(cx)
+            .jobs()
+            .update(cx, |jobs, cx| jobs.submit(spec, password.as_ref(), cx))
+        {
+            Ok(_) => log::info!("test job submitted for {}", self.path.display()),
+            // The gate covered the open; the engine dying since is a race
+            // the tasks surfaces report through the job's own failure.
+            Err(app_services::SubmitError::EngineUnavailable) => {
+                log::warn!("test refused: engine unavailable")
+            }
+        }
+    }
+
+    /// The shell's extract verb for this document (f5 / toolbar): opens the
+    /// extract dialog pre-filled with the selection, or the whole archive.
+    pub(crate) fn open_extract(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.state, DocumentState::Ready { .. }) {
+            return;
+        }
+        extract_ui::open_for(self.path.clone(), self.selection.clone(), window, cx);
+    }
+
+    fn on_test_action(
+        &mut self,
+        _: &TestActiveArchive,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_test(cx);
+    }
+
+    fn on_extract_action(
+        &mut self,
+        _: &ExtractSelected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_extract(window, cx);
+    }
+
     fn spawn_watcher(&mut self, cx: &mut Context<Self>) {
         if cfg!(any(test, feature = "test-support")) {
             // An endless timer loop cannot coexist with `run_until_parked`
@@ -271,7 +339,7 @@ impl ArchiveDocument {
 
     fn on_explorer_event(
         &mut self,
-        _explorer: Entity<ArchiveExplorer>,
+        explorer: Entity<ArchiveExplorer>,
         event: &ExplorerEvent,
         cx: &mut Context<Self>,
     ) {
@@ -290,9 +358,12 @@ impl ArchiveDocument {
                 }
                 // File activation previews land with DL4.
             }
-            // Selection feeds the DL2 extract surface; Delete/Rename commands
-            // become session edits in DL3.
-            ExplorerEvent::SelectionChanged(_) => {}
+            ExplorerEvent::SelectionChanged(selected) => {
+                self.selection = {
+                    let rows = explorer.read(cx).rows(cx);
+                    Self::track_selection(rows, selected)
+                };
+            }
             ExplorerEvent::Command(command) => {
                 log::info!("archive document: command {command:?} lands with DL3");
             }
@@ -447,6 +518,7 @@ impl Item for ArchiveDocument {
                     DocumentState::Loading | DocumentState::Failed { .. } => DocumentState::Loading,
                 },
                 dirty_seen: self.dirty_seen,
+                selection: self.selection.clone(),
                 focus: cx.focus_handle(),
                 _open_task: None,
                 _poll: None,
@@ -470,7 +542,7 @@ impl Item for ArchiveDocument {
 
 impl Render for ArchiveDocument {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.state {
+        let content = match &self.state {
             DocumentState::Ready { explorer, .. } => {
                 let explorer = explorer.clone();
                 self.render_ready(&explorer).into_any_element()
@@ -480,13 +552,23 @@ impl Render for ArchiveDocument {
                 self.render_failed(&failure, cx).into_any_element()
             }
             DocumentState::Loading => self.render_loading().into_any_element(),
-        }
+        };
+        // The document commands' key context (keymap.rs binds f5/alt-t under
+        // "Workspace", stamped here) and their dispatch path: the focused
+        // explorer sits inside this subtree.
+        div()
+            .key_context(app_action::WORKSPACE_KEY_CONTEXT)
+            .size_full()
+            .on_action(cx.listener(Self::on_test_action))
+            .on_action(cx.listener(Self::on_extract_action))
+            .child(content)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_services::{ArchiveAvailability, JobOutcome, JobPhase};
     use bit7z_rs::{
         ArchiveEngine, ArchiveEntry, ArchiveEntryBuilder, ArchiveError, CompressOptions, EngineOp,
         ExtractOptions, TestResult,
@@ -561,7 +643,12 @@ mod tests {
         }
 
         fn test(&self, _: &StdPath, _: Option<&Password>) -> Result<TestResult, ArchiveError> {
-            Err(ArchiveError::UnsupportedOperation("mock".into()))
+            Ok(TestResult {
+                all_ok: true,
+                total: 2,
+                failed_count: 0,
+                errors: Vec::new(),
+            })
         }
 
         fn compress(
@@ -671,6 +758,101 @@ mod tests {
                     .contains("无法打开归档")
             );
             assert!(document.read(cx).explorer().is_none());
+        });
+    }
+
+    #[test]
+    fn selection_maps_rows_onto_entry_indices() {
+        use explorer::model::EntryRow;
+
+        let row = |index: Option<u32>| EntryRow {
+            id: vfs::next_node_id(),
+            index,
+            name: "n".into(),
+            path: "n".into(),
+            is_directory: false,
+            is_encrypted: false,
+            is_symlink: false,
+            size: 0,
+            packed: 0,
+            modified: String::new(),
+            attributes: 0,
+            crc: None,
+            method: String::new(),
+            created: String::new(),
+            accessed: String::new(),
+            host_os: String::new(),
+            user: String::new(),
+            group: String::new(),
+            posix_mode: String::new(),
+            hardlink: String::new(),
+            comment: String::new(),
+            type_key: String::new(),
+        };
+        let rows = vec![row(Some(3)), row(None), row(Some(9))];
+        // Synthetic directory rows carry no archive index and drop out.
+        assert_eq!(
+            ArchiveDocument::track_selection(&rows, &[0, 1, 2]),
+            vec![3, 9]
+        );
+        assert!(ArchiveDocument::track_selection(&rows, &[]).is_empty());
+        assert!(ArchiveDocument::track_selection(&rows, &[99]).is_empty());
+    }
+
+    #[gpui::test]
+    fn submit_test_runs_through_the_jobs_seam(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            app_services::install_for_test(
+                cx,
+                ArchiveAvailability::Ready(std::sync::Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                })),
+            );
+        });
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            document.update(cx, |document, cx| document.submit_test(cx));
+        });
+        advance_until(cx, |cx| {
+            app_services::AppServices::global(cx)
+                .jobs()
+                .read(cx)
+                .active()
+                .is_empty()
+        });
+
+        cx.update(|cx| {
+            let jobs = app_services::AppServices::global(cx).jobs();
+            let jobs = jobs.read(cx);
+            assert!(jobs.active().is_empty(), "the mock test finished quickly");
+            assert_eq!(jobs.recent().len(), 1);
+            let finished = jobs.recent().back().expect("one finished job");
+            assert_eq!(
+                finished.read(cx).phase(),
+                &JobPhase::Finished(JobOutcome::Succeeded)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn selection_event_stores_entry_indices(cx: &mut gpui::TestAppContext) {
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            document.update(cx, |document, cx| {
+                let explorer = document.explorer().expect("ready").clone();
+                document.on_explorer_event(
+                    explorer,
+                    &ExplorerEvent::SelectionChanged(vec![0, 1]),
+                    cx,
+                );
+                assert_eq!(document.selection, vec![0, 1]);
+                document.on_explorer_event(
+                    document.explorer().expect("ready").clone(),
+                    &ExplorerEvent::SelectionChanged(vec![]),
+                    cx,
+                );
+                assert!(document.selection.is_empty());
+            });
         });
     }
 

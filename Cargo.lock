@@ -350,15 +350,20 @@ name = "archive_document"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "app_action",
+ "app_services",
  "bit7z-explorer",
  "bit7z-rs",
  "ely-core",
+ "extract_ui",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-util",
  "log",
  "password",
  "session",
+ "task",
+ "vfs",
  "workspace_core",
 ]
 
@@ -2286,6 +2291,7 @@ dependencies = [
  "ely-core",
  "gpui-kit",
  "gpui-pre",
+ "gpui-pre-util",
  "log",
  "password",
  "settings",

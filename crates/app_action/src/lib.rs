@@ -13,6 +13,11 @@ use std::path::PathBuf;
 // registrations entirely; calling `init` from main keeps them alive.
 pub fn init() {}
 
+/// The key context the document commands are bound under; stamped on the
+/// archive document's render subtree and shared by keymap and document so
+/// the two can never drift.
+pub const WORKSPACE_KEY_CONTEXT: &str = "Workspace";
+
 /// Opens an archive in a new workspace tab.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Action)]
 #[action(namespace = bit7zfm, no_json)]

@@ -3,7 +3,7 @@
 //! archive document is front-and-center.
 
 use crate::{ArchiveDocument, display_name};
-use ely_core::buttons::IconButton;
+use ely_core::buttons::{Button, IconButton};
 use ely_core::navigation::{Breadcrumb, Crumb};
 use ely_core::primitives::IconName;
 use gpui::{
@@ -64,7 +64,7 @@ impl ToolbarItemView for DocumentToolbarItem {
 }
 
 impl Render for DocumentToolbarItem {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(document) = self.document.as_ref().and_then(|weak| weak.upgrade()) else {
             return div().into_any_element();
         };
@@ -107,15 +107,29 @@ impl Render for DocumentToolbarItem {
         };
         let select = explorer.clone();
 
+        let actions = {
+            let document = document.clone();
+            Button::new("toolbar-extract", "解压…").on_click(move |_, window, cx| {
+                document.update(cx, |document, cx| document.open_extract(window, cx));
+            })
+        };
+        let test = {
+            let document = document.clone();
+            Button::new("toolbar-test", "测试").on_click(move |_, _, cx| {
+                document.update(cx, |document, cx| document.submit_test(cx));
+            })
+        };
+
         h_flex()
-            .gap_1()
-            .items_center()
-            .child(navigate_up)
-            .child(Breadcrumb::new("document-breadcrumb", crumbs).on_select(
-                move |_level, value: &SharedString, _, cx| {
-                    select.update(cx, |explorer, cx| explorer.navigate(value, cx));
-                },
+            .justify_between()
+            .child(h_flex().gap_1().items_center().child(navigate_up).child(
+                Breadcrumb::new("document-breadcrumb", crumbs).on_select(
+                    move |_level, value: &SharedString, _, cx| {
+                        select.update(cx, |explorer, cx| explorer.navigate(value, cx));
+                    },
+                ),
             ))
+            .child(h_flex().gap_1().items_center().child(actions).child(test))
             .into_any_element()
     }
 }

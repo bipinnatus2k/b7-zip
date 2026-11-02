@@ -14,6 +14,9 @@ doctest = false
 
 [dependencies]
 anyhow.workspace = true
+app_action.workspace = true
+app_services.workspace = true
+extract_ui.workspace = true
 bit7z-rs.workspace = true
 ely-core.workspace = true
 explorer.workspace = true
@@ -23,10 +26,13 @@ gpui_util.workspace = true
 log.workspace = true
 password.workspace = true
 session.workspace = true
+task.workspace = true
 workspace_core.workspace = true
 
 [features]
 test-support = []
 
 [dev-dependencies]
+app_services = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+vfs.workspace = true

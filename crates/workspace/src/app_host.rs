@@ -10,7 +10,6 @@ use archive_document::ArchiveDocument;
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::primitives::Severity;
 use ely_core::shell::open_hosted;
-use extract_ui::ExtractDialog;
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, TitlebarOptions, Window,
@@ -498,8 +497,7 @@ impl AppHost {
         if !self.gate_archive_action(cx) {
             return;
         }
-        let view = cx.new(|cx| ExtractDialog::new(archive, window, cx));
-        open_hosted("解压", size(px(520.0), px(400.0)), view, cx).log_err();
+        extract_ui::open_for(archive, Vec::new(), window, cx);
     }
 
     /// The shell's test verb: an integrity test submitted straight as a job —

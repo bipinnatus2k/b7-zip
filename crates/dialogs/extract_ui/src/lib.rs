@@ -19,13 +19,15 @@ use std::path::PathBuf;
 use app_services::{AppServices, SubmitError};
 use ely_core::buttons::Button;
 use ely_core::forms::{Choice, PasswordInput, PathInput, Select, TextInput};
+use ely_core::shell::open_hosted;
 use ely_core::theme::ActiveTheme;
 use ely_core::typography::Caption;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window, div,
+    ParentElement, Render, SharedString, Styled, Window, div, px, size,
 };
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_util::ResultExt;
 use password::Password;
 use settings::Json;
 use task::{ExtractJob, JobSpec, OverwriteSpec};
@@ -50,6 +52,7 @@ fn compose_spec(
     archive: &PathBuf,
     destination: &str,
     overwrite: OverwriteSpec,
+    items: Vec<u32>,
 ) -> Result<JobSpec, FormError> {
     if destination.is_empty() {
         return Err(FormError::MissingDestination);
@@ -57,6 +60,7 @@ fn compose_spec(
     Ok(ExtractJob::new(archive.clone())
         .to(destination)
         .overwrite(overwrite)
+        .items(items)
         .into_spec()
         .expect("destination checked above"))
 }
@@ -95,10 +99,19 @@ fn field(label: &str, control: impl IntoElement) -> impl IntoElement {
     v_flex().gap_1().child(Caption::new(label)).child(control)
 }
 
+/// Opens the hosted dialog over `archive`, restricted to `items` when the
+/// caller carries a selection (empty means the whole archive).
+pub fn open_for(archive: PathBuf, items: Vec<u32>, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| ExtractDialog::new(archive, items, window, cx));
+    open_hosted("解压", size(px(520.0), px(400.0)), view, cx).log_err();
+}
+
 /// The extract form. Render entity: it owns the destination, password text
 /// inputs and the controlled policy value.
 pub struct ExtractDialog {
     archive: PathBuf,
+    /// The selected entry indices, or empty for the whole archive.
+    items: Vec<u32>,
     destination: Entity<TextInput>,
     password: Entity<TextInput>,
     overwrite: OverwriteSpec,
@@ -107,11 +120,17 @@ pub struct ExtractDialog {
 }
 
 impl ExtractDialog {
-    pub fn new(archive: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        archive: PathBuf,
+        items: Vec<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let destination = cx.new(|cx| TextInput::new(window, cx).placeholder("例如 D:\\extracted"));
         let password = cx.new(|cx| TextInput::new(window, cx).masked());
         Self {
             archive,
+            items,
             destination,
             password,
             // Policy seeding (ADR-0003 决定 5): the previous run's choice;
@@ -134,7 +153,12 @@ impl ExtractDialog {
         // submission's outcome.
         keys::settings().overwrite.set(Json(self.overwrite), cx);
 
-        let spec = match compose_spec(&self.archive, &destination, self.overwrite) {
+        let spec = match compose_spec(
+            &self.archive,
+            &destination,
+            self.overwrite,
+            self.items.clone(),
+        ) {
             Ok(spec) => spec,
             Err(error) => return self.veto(error, cx),
         };
@@ -230,8 +254,13 @@ mod tests {
 
     #[test]
     fn compose_spec_builds_an_extract_job() {
-        let spec = compose_spec(&PathBuf::from("C:/a.7z"), "C:/out", OverwriteSpec::Skip)
-            .expect("form is complete");
+        let spec = compose_spec(
+            &PathBuf::from("C:/a.7z"),
+            "C:/out",
+            OverwriteSpec::Skip,
+            Vec::new(),
+        )
+        .expect("form is complete");
         match spec {
             JobSpec::Extract {
                 archive,
@@ -253,9 +282,41 @@ mod tests {
     #[test]
     fn compose_spec_vetoes_an_empty_destination() {
         assert_eq!(
-            compose_spec(&PathBuf::from("C:/a.7z"), "", OverwriteSpec::Ask),
+            compose_spec(
+                &PathBuf::from("C:/a.7z"),
+                "",
+                OverwriteSpec::Ask,
+                Vec::new()
+            ),
             Err(FormError::MissingDestination)
         );
+    }
+
+    #[test]
+    fn compose_spec_carries_the_selection() {
+        let spec = compose_spec(
+            &PathBuf::from("C:/a.7z"),
+            "C:/out",
+            OverwriteSpec::Overwrite,
+            vec![3, 7],
+        )
+        .expect("form is complete");
+        match spec {
+            JobSpec::Extract { items, .. } => assert_eq!(items, vec![3, 7]),
+            other => panic!("wrong spec: {other:?}"),
+        }
+        // Empty selection = whole archive.
+        let whole = compose_spec(
+            &PathBuf::from("C:/a.7z"),
+            "C:/out",
+            OverwriteSpec::Ask,
+            Vec::new(),
+        )
+        .expect("form is complete");
+        match whole {
+            JobSpec::Extract { items, .. } => assert!(items.is_empty()),
+            other => panic!("wrong spec: {other:?}"),
+        }
     }
 
     #[test]

@@ -21,8 +21,9 @@ use gpui::{App, KeyBinding};
 use gpui_kit::component::dock::ToggleZoom;
 
 /// Key context stamped on the archive document and the Files sidebar;
-/// scopes every document command in this table.
-pub(crate) const WORKSPACE_CONTEXT: &str = "Workspace";
+/// scopes every document command in this table. The constant lives in
+/// `app_action` so the document's stamp and this table cannot drift.
+pub(crate) const WORKSPACE_CONTEXT: &str = app_action::WORKSPACE_KEY_CONTEXT;
 
 /// Number of [`BINDINGS`] [`bindings()`] returns; the test keeps the table and
 /// its documentation honest when rows are added or removed.

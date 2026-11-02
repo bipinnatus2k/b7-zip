@@ -16,6 +16,7 @@ app_services.workspace = true
 ely-core.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
+gpui_util.workspace = true
 log.workspace = true
 password.workspace = true
 settings.workspace = true
