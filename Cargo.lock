@@ -2252,6 +2252,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "extract_ui"
+version = "0.1.0"
+dependencies = [
+ "app_services",
+ "ely-core",
+ "gpui-kit",
+ "gpui-pre",
+ "log",
+ "password",
+ "settings",
+ "task",
+]
+
+[[package]]
 name = "failspot"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10179,11 +10193,13 @@ dependencies = [
  "app_services",
  "dunce",
  "ely-core",
+ "extract_ui",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-util",
  "log",
  "new_archive_ui",
+ "password",
  "serde",
  "serde_json",
  "settings",

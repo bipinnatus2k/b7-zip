@@ -28,7 +28,10 @@ use clap::Parser;
 use collections::HashMap;
 use crashes::InitCrashHandler;
 use futures::StreamExt;
-use gpui::{block_on, px, size, App, AppContext, Application, AsyncApp, Bounds, PromptButton, QuitMode, SharedString, TaskExt, TitlebarOptions, WindowBounds, WindowKind, WindowOptions, UpdateGlobal};
+use gpui::{
+    App, AppContext, Application, AsyncApp, Bounds, PromptButton, QuitMode, SharedString, TaskExt,
+    TitlebarOptions, UpdateGlobal, WindowBounds, WindowKind, WindowOptions, block_on, px, size,
+};
 use gpui_kit::component::TitleBar;
 use gpui_platform;
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
@@ -264,12 +267,9 @@ fn main() {
 
     let background_executor = app.background_executor();
 
-
     let (open_listener, mut open_rx) = OpenListener::new();
 
-
-    let failed_single_instance_check = if *release_channel::RELEASE_CHANNEL == ReleaseChannel::Dev
-    {
+    let failed_single_instance_check = if *release_channel::RELEASE_CHANNEL == ReleaseChannel::Dev {
         false
     } else {
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -363,16 +363,13 @@ fn main() {
         .detach();
     });
 
-
     app.run(move |cx| {
         gpui_kit::init(cx);
         ely_core::init(cx).expect("ely: assets or fonts failed to initialize");
         // Match gpui_kit's hardcoded light mode until a theme setting exists.
         ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Light, cx);
 
-
         OpenListener::set_global(cx, open_listener.clone());
-
 
         #[cfg(target_os = "windows")]
         tray::init(
@@ -452,7 +449,6 @@ fn main() {
                 }
             }
         }
-        
 
         gpui_router::init(cx);
 
@@ -461,9 +457,7 @@ fn main() {
         // re-reads the setting (CONTEXT.md 窗口模式).
         workspace::WindowingPolicy::set_global(
             workspace::WindowingPolicy {
-                windowing_mode: workspace::keys::general::settings()
-                    .windowing_mode
-                    .get(cx),
+                windowing_mode: workspace::keys::general::settings().windowing_mode.get(cx),
                 build_window_options,
             },
             cx,
@@ -489,9 +483,8 @@ fn main() {
                 cx.update(|cx| {
                     workspace::open_archives(&[path], cx);
                 });
-            }).detach();
-
-
+            })
+            .detach();
         });
         cx.on_action(|_: &NewWindow, cx| {
             if let Err(error) = workspace::open_main_window(cx) {
@@ -543,9 +536,34 @@ fn build_window_options(_cx: &mut App) -> WindowOptions {
     }
 }
 
+/// Runs `run` against the main window's host. Verbs carry no window of
+/// their own; the main shell owns their dialogs until the document layer
+/// lands (jobs themselves are process-global, so the choice of window is
+/// presentation only).
+fn with_main_host(
+    cx: &mut App,
+    what: &str,
+    run: impl FnOnce(&mut workspace::AppHost, &mut gpui::Window, &mut gpui::Context<workspace::AppHost>),
+) {
+    if let Err(error) = workspace::open_main_window(cx) {
+        log::error!("{what}: main window unavailable: {error:#}");
+        return;
+    }
+    let Some(registered) = cx.global::<workspace::WindowRegistry>().main_window() else {
+        return;
+    };
+    let Ok(host) = registered.host.downcast::<workspace::AppHost>() else {
+        log::error!("{what}: main window host is not an AppHost");
+        return;
+    };
+    let _ = registered.window.update(cx, |_, window, cx| {
+        host.update(cx, |host, cx| run(host, window, cx));
+    });
+}
+
 /// Routes one open request onto the open flow. The archive-document layer
-/// will take over the non-open behaviors (decompress/compress/test/
-/// properties verbs from the shell menus).
+/// will take over the remaining behaviors (compress/properties verbs from
+/// the shell menus); decompress and test already run through the jobs seam.
 fn pump_open_request(request: RawOpenRequest, cx: &mut App) {
     let paths: Vec<PathBuf> = request.urls.iter().map(PathBuf::from).collect();
     match request.open_behavior.unwrap_or(OpenBehavior::Open) {
@@ -554,6 +572,26 @@ fn pump_open_request(request: RawOpenRequest, cx: &mut App) {
                 return;
             }
             workspace::open_archives(&paths, cx);
+        }
+        OpenBehavior::Decompress => {
+            let Some(archive) = paths.first() else {
+                return;
+            };
+            for extra in &paths[1..] {
+                log::info!("decompress verb: extra archive {extra:?} waits for the document layer");
+            }
+            let archive = archive.clone();
+            with_main_host(cx, "decompress verb", |host, window, cx| {
+                host.open_extract_dialog(archive, window, cx);
+            });
+        }
+        OpenBehavior::Test => {
+            for path in paths {
+                let password = request.password.clone();
+                with_main_host(cx, "test verb", |host, window, cx| {
+                    host.test_archive(path, password, window, cx);
+                });
+            }
         }
         behavior => {
             log::info!("open behavior {behavior:?} is not handled yet (paths: {paths:?})");

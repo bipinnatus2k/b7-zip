@@ -6,8 +6,7 @@
 //! fallback responder then).
 
 use app_services::{AppServices, Job, JobOutcome, JobPhase, JobService, JobServiceEvent};
-use task::TaskErrorKind;
-use ely_core::buttons::Button;
+use ely_core::buttons::{Button, ButtonVariant};
 use ely_core::feedback::{EmptyState, Toast};
 use ely_core::motion::ProgressBar;
 use ely_core::primitives::{IconName, Severity};
@@ -16,11 +15,12 @@ use ely_core::theme::ActiveTheme;
 use ely_core::typography::Caption;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Subscription, Window, div, px, size,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
+    SharedString, Styled, Subscription, Window, div, px, size,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
+use task::TaskErrorKind;
 
 /// The user-facing copy for a failed job: the typed error class carries the
 /// phrase, the engine's own message rides along as detail. Classes without
@@ -37,7 +37,7 @@ fn failure_text(outcome: &JobOutcome) -> SharedString {
         // Cancellation is its own outcome, never a failure; engine/other
         // errors have no class phrase — the message is all there is.
         TaskErrorKind::Cancelled | TaskErrorKind::Engine | TaskErrorKind::Other => {
-            return message.clone()
+            return message.clone();
         }
     };
     format!("{class}：{message}").into()
@@ -203,27 +203,64 @@ fn active_row(job: &Entity<Job>, cx: &App) -> impl IntoElement {
         })
     };
 
+    // While the engine is parked on an overwrite question, the row swaps
+    // its progress lane for the answer surface (ADR-0003 决定 11: the panel
+    // is the fallback responder until a dialog owns it).
+    let controls: AnyElement = match &conflict {
+        Some(path) => {
+            let overwrite = {
+                let job = job.clone();
+                Button::new(("job-overwrite", row_id), "覆盖")
+                    .variant(ButtonVariant::Danger)
+                    .on_click(move |_, _, cx| {
+                        job.update(cx, |job, cx| {
+                            job.answer_conflict(true, cx);
+                        });
+                    })
+            };
+            let skip = {
+                let job = job.clone();
+                Button::new(("job-skip", row_id), "跳过").on_click(move |_, _, cx| {
+                    job.update(cx, |job, cx| {
+                        job.answer_conflict(false, cx);
+                    });
+                })
+            };
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .child(Caption::new(format!("等待确认：{path}"))),
+                )
+                .child(overwrite)
+                .child(skip)
+                .child(cancel)
+                .into_any_element()
+        }
+        None => h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .child(progress_bar(("job-progress", row_id), processed, total)),
+            )
+            .children((total > 0).then(|| Caption::new(format!("{}%", (ratio * 100.0) as u64))))
+            .child(pause)
+            .child(cancel)
+            .into_any_element(),
+    };
+
     v_flex()
         .gap_1()
         .child(
             h_flex()
                 .justify_between()
-                .child(div().text_sm().child(title))
-                .children(conflict.map(|path| Caption::new(format!("等待确认：{path}")))),
+                .child(div().text_sm().child(title)),
         )
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(div().flex_1().child(progress_bar(
-                    ("job-progress", row_id),
-                    processed,
-                    total,
-                )))
-                .children((total > 0).then(|| Caption::new(format!("{}%", (ratio * 100.0) as u64))))
-                .child(pause)
-                .child(cancel),
-        )
+        .child(controls)
 }
 
 /// One finished job: title plus its outcome, quiet by palette discipline.
@@ -275,7 +312,10 @@ mod tests {
     fn failure_text_maps_error_classes() {
         let text = |outcome: &JobOutcome| failure_text(outcome).to_string();
         assert_eq!(
-            text(&JobOutcome::Failed(TaskErrorKind::WrongPassword, "wrong password".into())),
+            text(&JobOutcome::Failed(
+                TaskErrorKind::WrongPassword,
+                "wrong password".into()
+            )),
             "密码不正确：wrong password"
         );
         assert_eq!(

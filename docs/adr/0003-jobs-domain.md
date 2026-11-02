@@ -60,7 +60,7 @@
    - **M1（已实施）**：引擎接线 + JobService/Job + 测试，纯 app_services。
    - **M2**：压缩最小闭环——入口闸门 + 对话框（源/目标/格式 7z/zip/等级/密码+确认/加密文件名；solid 与分卷缓做，builder 留默认）+ 提交 + 状态栏段 + hosted 任务面板（进度/暂停/取消）+ 完成 toast。
    - **M3**：last-used 持久化（`new-archive.*` keys! 声明、`base(CompressOptions)` 播种、**对话框 OK 即回写**——无论提交成败，表单值是用户选的；密码字段永不回写）+ `TaskErrorKind` 分类文案。
-   - **M4**：铺开 Extract（覆盖冲突对话框为 `AwaitingConflict` 第一消费者）→ TestJob → 文档层另行设计。
+   - **M4（已实施）**：铺开 Extract + TestJob。入口走 shell verb——`pump_open_request` 的 Decompress/Test 经主窗口宿主路由（verb 无自带窗口；作业是进程级能力，窗口归属只是呈现），文档 Tab 是第二入口（随文档层）。解压对话框：目标目录默认归档所在目录、**不持久化**（每归档各自推导——有意偏离 `ExtractOptions` 的持久化形状，回写只含覆盖策略 `extract.overwrite`）；范围 v1 固定整个归档（选择随文档层落地）。冲突应答按决定 11 落在任务面板行内（覆盖=Danger / 跳过），engine 停车期间该行以应答面替换进度条。
    - **对话框落点**：`crates/dialogs/new_archive_ui`（复用既有脚手架，workspace 壳保持薄）。
 
 ### 运行边界（grill Q4/Q13/Q14/Q6）

@@ -8,12 +8,14 @@ use app_services::{AppServices, JobServiceEvent};
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::primitives::Severity;
 use ely_core::shell::open_hosted;
+use extract_ui::ExtractDialog;
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Render, Styled, Subscription, Window, div, px, size,
 };
 use gpui_util::ResultExt;
 use new_archive_ui::NewArchiveDialog;
+use password::Password;
 use settings::SettingsStore;
 use std::path::{Path, PathBuf};
 use workspace_core::item::ItemHandle;
@@ -418,14 +420,12 @@ impl AppHost {
     /// Opens the new-archive dialog after the engine gate (CONTEXT.md 引擎
     /// 可用性): unavailability is a product state, so it degrades into a
     /// toast instead of a form that cannot run.
-    fn show_new_archive(
-        &mut self,
-        _: &app_action::NewArchiveDialog,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The engine gate shared by the verb surfaces (CONTEXT.md 引擎可用性):
+    /// unavailability toasts with its reason and refuses; readiness falls
+    /// through.
+    fn gate_archive_action(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(services) = cx.try_global::<AppServices>() else {
-            return;
+            return false;
         };
         if let Err(reason) = services.archive().read(cx).engine() {
             let reason = reason.clone();
@@ -437,9 +437,61 @@ impl AppHost {
                     cx,
                 );
             });
+            return false;
+        }
+        true
+    }
+
+    fn show_new_archive(
+        &mut self,
+        _: &app_action::NewArchiveDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.gate_archive_action(cx) {
             return;
         }
         let view = cx.new(|cx| NewArchiveDialog::new(window, cx));
         open_hosted("新建压缩包", size(px(520.0), px(480.0)), view, cx).log_err();
+    }
+
+    /// The shell's decompress verb: the extract dialog behind the engine
+    /// gate. (The document tab becomes the second entry point when the
+    /// document layer lands.)
+    pub fn open_extract_dialog(
+        &mut self,
+        archive: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.gate_archive_action(cx) {
+            return;
+        }
+        let view = cx.new(|cx| ExtractDialog::new(archive, window, cx));
+        open_hosted("解压", size(px(520.0), px(400.0)), view, cx).log_err();
+    }
+
+    /// The shell's test verb: an integrity test submitted straight as a job —
+    /// nothing to configure; progress and outcome live in the tasks surfaces.
+    pub fn test_archive(
+        &mut self,
+        archive: PathBuf,
+        password: Option<Password>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.gate_archive_action(cx) {
+            return;
+        }
+        let spec = task::TestJob::new(archive).into_spec();
+        if AppServices::global(cx)
+            .jobs()
+            .update(cx, |jobs, cx| jobs.submit(spec, password.as_ref(), cx))
+            .is_err()
+        {
+            self.toaster.update(cx, |toaster, cx| {
+                toaster.push(Toast::new("归档引擎不可用").severity(Severity::Warning), cx);
+            });
+        }
     }
 }

@@ -1,0 +1,28 @@
+[package]
+name = "extract_ui"
+publish = ["rsproxy-sparse"]
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+authors.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+categories.workspace = true
+repository.workspace = true
+
+[dependencies]
+app_services.workspace = true
+ely-core.workspace = true
+gpui.workspace = true
+gpui-kit.workspace = true
+log.workspace = true
+password.workspace = true
+settings.workspace = true
+task.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
