@@ -24,10 +24,9 @@ use workspace_core::status_bar::StatusItemView;
 use workspace_core::workspace::Workspace;
 
 use app_services::{AppServices, Job, JobService, JobServiceEvent};
-use ely_core::motion::ProgressBar;
+use archive_document::ArchiveDocument;
 
 use crate::components::jobs_panel::{aggregate, open_jobs_panel, progress_bar};
-use crate::components::mock_archive::MockArchiveItem;
 
 /// Toggles the left dock. Lives at the far left of the status bar.
 pub struct LeftDockToggle {
@@ -101,12 +100,18 @@ impl Render for SettingsButton {
 /// count; everything else shows the idle hint.
 pub struct ActiveItemSummary {
     label: SharedString,
+    /// The summary follows the active document's state changes (opening →
+    /// ready) live, via a per-document observer.
+    observed: Option<gpui::EntityId>,
+    _observer: Option<gpui::Subscription>,
 }
 
 impl ActiveItemSummary {
     pub fn new() -> Self {
         Self {
             label: "就绪".into(),
+            observed: None,
+            _observer: None,
         }
     }
 }
@@ -124,10 +129,22 @@ impl StatusItemView for ActiveItemSummary {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.label = active_pane_item
-            .and_then(|item| item.to_any().downcast::<MockArchiveItem>().ok())
-            .map(|archive| archive.read(cx).entry_summary())
-            .unwrap_or_else(|| "就绪".into());
+        let document =
+            active_pane_item.and_then(|item| item.to_any().downcast::<ArchiveDocument>().ok());
+        match document {
+            Some(document) => {
+                if self.observed != Some(document.entity_id()) {
+                    self.observed = Some(document.entity_id());
+                    self._observer = Some(cx.observe(&document, |_, _, cx| cx.notify()));
+                }
+                self.label = document.read(cx).status_summary(cx);
+            }
+            None => {
+                self.observed = None;
+                self._observer = None;
+                self.label = "就绪".into();
+            }
+        }
     }
 }
 

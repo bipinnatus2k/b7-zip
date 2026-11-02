@@ -16,6 +16,15 @@ fn build_host(cx: &mut TestAppContext) -> (gpui::Entity<AppHost>, &mut VisualTes
             std::sync::Arc::new(settings::MemBackend::new(std::collections::BTreeMap::new())),
             cx,
         );
+        // Opening an archive runs the engine gate; headless tests install
+        // the aggregate with the listing-only mock engine so the gate
+        // passes and the document opens without a real DLL.
+        app_services::install_for_test(
+            cx,
+            app_services::ArchiveAvailability::Ready(std::sync::Arc::new(
+                archive_document::test_support::MockArchiveEngine,
+            )),
+        );
         gpui_kit::init(cx);
         // Headless tests have no asset source, so `ely_core::init` (which
         // registers the embedded fonts) is replaced by its setup-only form.

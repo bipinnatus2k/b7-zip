@@ -6,6 +6,7 @@
 
 use about_ui::AboutDialog;
 use app_services::{AppServices, JobServiceEvent};
+use archive_document::ArchiveDocument;
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::primitives::Severity;
 use ely_core::shell::open_hosted;
@@ -21,6 +22,7 @@ use new_archive_ui::NewArchiveDialog;
 use password::Password;
 use settings::SettingsStore;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use workspace_core::item::ItemHandle;
 use workspace_core::pane::Pane;
 use workspace_core::status_bar::StatusBar;
@@ -33,12 +35,11 @@ use app_action::ToggleSettings;
 use crate::components::app_titlebar::{About, AppTitleBar};
 use crate::components::jobs_panel::finish_toast;
 use crate::components::left_panel::FilesPanel;
-use crate::components::mock_archive::MockArchiveItem;
 use crate::components::settings_panel::SettingsPanel;
 use crate::components::status_items::{
     ActiveItemSummary, JobsSegment, LeftDockToggle, SettingsButton,
 };
-use crate::components::toolbar_items::{ArchiveToolbarItem, WelcomeToolbarItem};
+use crate::components::toolbar_items::WelcomeToolbarItem;
 use crate::components::welcome::WelcomeScreen;
 use crate::windowing::WindowShape;
 
@@ -253,6 +254,9 @@ impl AppHost {
             });
             return;
         }
+        if !self.gate_archive_action(cx) {
+            return;
+        }
 
         let welcome_item_id = self.active_welcome_item_id(cx);
         self.add_archive_item(path, window, cx);
@@ -299,7 +303,7 @@ impl AppHost {
     }
 
     fn add_archive_item(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let item = cx.new(|cx| MockArchiveItem::new(path, cx));
+        let item = ArchiveDocument::open(path, self.engine_for_new_documents(cx), cx);
         self.add_item(Box::new(item), window, cx);
     }
 
@@ -340,8 +344,8 @@ impl AppHost {
     fn find_archive_item(&self, path: &Path, cx: &App) -> Option<(Entity<Pane>, usize)> {
         for pane in self.workspace.read(cx).panes() {
             for (index, item) in pane.read(cx).items().enumerate() {
-                if let Ok(archive) = item.to_any().downcast::<MockArchiveItem>()
-                    && archive.read(cx).path() == path
+                if let Ok(archive) = item.to_any().downcast::<ArchiveDocument>()
+                    && archive.read(cx).archive_path() == path
                 {
                     return Some((pane.clone(), index));
                 }
@@ -358,7 +362,11 @@ fn this_pane_toolbar_setup(pane: &Entity<Pane>, window: &mut Window, cx: &mut Ap
     pane.update(cx, |pane, cx| {
         pane.toolbar().update(cx, |toolbar, cx| {
             toolbar.add_item(cx.new(|_| WelcomeToolbarItem), window, cx);
-            toolbar.add_item(cx.new(|_| ArchiveToolbarItem), window, cx);
+            toolbar.add_item(
+                cx.new(|_| archive_document::DocumentToolbarItem::new()),
+                window,
+                cx,
+            );
         });
     });
 }
@@ -452,6 +460,17 @@ impl AppHost {
             return false;
         }
         true
+    }
+
+    /// The engine handle for a document about to open; the gate has passed
+    /// just before, so the engine is there.
+    fn engine_for_new_documents(&self, cx: &App) -> Arc<dyn bit7z_rs::ArchiveEngine> {
+        AppServices::global(cx)
+            .archive()
+            .read(cx)
+            .engine()
+            .expect("gate passed")
+            .clone()
     }
 
     fn show_new_archive(

@@ -11,8 +11,10 @@ doctest = false
 
 [dependencies]
 anyhow.workspace = true
+bit7z-rs.workspace = true
 app_action.workspace = true
 app_services.workspace = true
+archive_document.workspace = true
 extract_ui.workspace = true
 dunce.workspace = true
 ely-core.workspace = true
@@ -36,5 +38,7 @@ workspace_zed.workspace = true
 workspace = true
 
 [dev-dependencies]
+app_services = { workspace = true, features = ["test-support"] }
+archive_document = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 ely-core = { workspace = true, features = ["test-support"] }
