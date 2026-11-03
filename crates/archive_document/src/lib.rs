@@ -11,6 +11,7 @@
 mod change_list;
 mod input_dialogs;
 mod password_dialog;
+mod preview;
 mod toolbar;
 
 pub use toolbar::DocumentToolbarItem;
@@ -144,6 +145,14 @@ pub struct ArchiveDocument {
     /// The session id registered in `sessions` while a session lives here;
     /// cleared when the session is replaced by a retry or the document dies.
     registered_session: Option<session::SessionId>,
+    /// The preview strip's current body (ADR-0004 DL4); `None` hides it.
+    preview: Option<preview::Preview>,
+    /// Finished previews, newest first; a repeated selection re-shows one
+    /// instead of re-extracting.
+    preview_cache: preview::PreviewCache,
+    /// Increments per preview load; the landing callback only applies to
+    /// the newest generation (stale loads land into the cache only).
+    preview_generation: u64,
     /// Commits in flight: each records its changeset and the pane save
     /// task's reply; the subscription retires itself with the job.
     pending_commits: Vec<PendingCommit>,
@@ -197,6 +206,9 @@ impl ArchiveDocument {
                 selection: Vec::new(),
                 sessions: sessions_registry(cx),
                 registered_session: None,
+                preview: None,
+                preview_cache: preview::PreviewCache::default(),
+                preview_generation: 0,
                 pending_commits: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
@@ -793,18 +805,28 @@ impl ArchiveDocument {
                     return;
                 };
                 let row = explorer.read(cx).rows(cx).get(*index).cloned();
-                if let Some(row) = row
-                    && row.is_directory
-                {
+                let row_is_directory = row.as_ref().is_some_and(|row| row.is_directory);
+                if row_is_directory {
+                    let row = row.expect("directory checked");
                     explorer.update(cx, |explorer, cx| explorer.navigate(&row.path, cx));
+                } else if let Some(row) = row {
+                    self.show_preview(row, cx);
                 }
-                // File activation previews land with DL4.
             }
             ExplorerEvent::SelectionChanged(selected) => {
-                self.selection = {
-                    let rows = explorer.read(cx).rows(cx);
-                    Self::track_selection(rows, selected)
-                };
+                let rows = explorer.read(cx).rows(cx);
+                self.selection = Self::track_selection(rows, selected);
+                // The preview follows the selection's first file row when
+                // there is one (DL4); directory-only selections leave the
+                // strip alone.
+                if let Some(index) = selected
+                    .iter()
+                    .copied()
+                    .find(|index| rows.get(*index).is_some_and(|row| !row.is_directory))
+                    && let Some(row) = rows.get(index).cloned()
+                {
+                    self.show_preview(row, cx);
+                }
             }
             ExplorerEvent::Command(command) => match command {
                 // The delete command is dialog-less: do it directly — the
@@ -819,6 +841,109 @@ impl ArchiveDocument {
         }
     }
 
+    // -----------------------------------------------------------------
+    // Preview strip (ADR-0004 DL4): selection/activation shows the file's
+    // picture or text extracted to memory through the engine port.
+    // -----------------------------------------------------------------
+
+    /// Shows the row's preview. A repeat request over the same entry is a
+    /// no-op; a known entry comes from the LRU; a new one loads in the
+    /// background (the newest load wins the strip).
+    pub(crate) fn show_preview(&mut self, row: explorer::model::EntryRow, cx: &mut Context<Self>) {
+        if row.is_directory || row.path.is_empty() {
+            return;
+        }
+        if let Some(cur) = &self.preview
+            && cur.path == row.path
+            && !matches!(cur.step, preview::PreviewStep::Loading)
+        {
+            return;
+        }
+        if let Some(hit) = self.preview_cache.hit(&row.path) {
+            self.preview = Some(hit);
+            cx.notify();
+            return;
+        }
+        // Oversized entries do not load at all (spec: pictures 5 MB).
+        if row.size > 5 * 1024 * 1024 {
+            self.preview = Some(preview::Preview {
+                path: row.path.clone(),
+                step: preview::PreviewStep::Message("文件超过 5 MB，不进行预览。".into()),
+            });
+            cx.notify();
+            return;
+        }
+        self.preview = Some(preview::Preview {
+            path: row.path.clone(),
+            step: preview::PreviewStep::Loading,
+        });
+        self.preview_generation += 1;
+        let generation = self.preview_generation;
+        let engine = self.engine.clone();
+        let archive = self.path.clone();
+        let index = row.index;
+        let target = row.path.clone();
+        let Some(session) = self.session().cloned() else {
+            return;
+        };
+        let password;
+        {
+            let guarded = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            password = guarded.password().cloned();
+        }
+        let raw = cx.background_spawn(async move {
+            let loaded = match index {
+                Some(index) => engine
+                    .extract_to_buffer(&archive, index, password.as_ref())
+                    .map_err(|error| error.to_string()),
+                // An entry that has no archive index yet (added, uncommitted)
+                // reads straight out of the working directory.
+                None => session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .read_uncommitted(&target)
+                    .map_err(|error| error.to_string()),
+            };
+            preview::Preview {
+                path: target,
+                step: preview::classify(loaded),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let loaded = raw.await;
+            this.update(cx, |document, cx| {
+                document.on_preview_loaded(generation, loaded, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Lands a preview load: the newest generation repaints the strip,
+    /// every finished landing goes into the LRU.
+    pub(crate) fn on_preview_loaded(
+        &mut self,
+        generation: u64,
+        loaded: preview::Preview,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(loaded.step, preview::PreviewStep::Loading) {
+            return;
+        }
+        self.preview_cache.put(loaded.clone());
+        if generation != self.preview_generation {
+            return;
+        }
+        if let Some(cur) = &self.preview
+            && cur.path == loaded.path
+        {
+            self.preview = Some(loaded);
+        }
+        cx.notify();
+    }
+
     /// Announces a state change to the pane (tab text, breadcrumbs) and
     /// repaints.
     fn transitioned(&mut self, cx: &mut Context<Self>) {
@@ -826,8 +951,21 @@ impl ArchiveDocument {
         cx.notify();
     }
 
-    fn render_ready(&mut self, explorer: &Entity<ArchiveExplorer>) -> impl IntoElement {
-        div().size_full().min_h_0().child(explorer.clone())
+    fn render_ready(
+        &mut self,
+        explorer: &Entity<ArchiveExplorer>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self
+            .preview
+            .as_ref()
+            .map(|cur| (cur.clone(), cx.weak_entity()));
+        gpui_kit::component::v_flex()
+            .size_full()
+            .min_h_0()
+            .flex_1()
+            .child(div().flex_1().min_h_0().child(explorer.clone()))
+            .children(active.map(|(cur, this)| preview::strip(&cur, this)))
     }
 
     fn render_failed(&mut self, failure: &OpenFailure, cx: &mut Context<Self>) -> impl IntoElement {
@@ -982,6 +1120,9 @@ impl Item for ArchiveDocument {
                 // The clone shares the session and rides on the same
                 // registry entry; both drops removing it is idempotent.
                 registered_session: self.registered_session,
+                preview: self.preview.clone(),
+                preview_cache: preview::PreviewCache::default(),
+                preview_generation: 0,
                 pending_commits: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
@@ -1009,8 +1150,7 @@ impl Render for ArchiveDocument {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.state {
             DocumentState::Ready { explorer, .. } => {
-                let explorer = explorer.clone();
-                self.render_ready(&explorer).into_any_element()
+                self.render_ready(&explorer.clone(), cx).into_any_element()
             }
             DocumentState::Failed { failure } => {
                 let failure = failure.clone();
@@ -1055,6 +1195,11 @@ mod tests {
 
     struct MockEngine {
         mode: Mode,
+    }
+
+    fn png_bytes() -> &'static [u8] {
+        // The eight-byte PNG signature is all `image::guess_format` needs.
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\n"
     }
 
     fn entries() -> Vec<ArchiveEntry> {
@@ -1105,10 +1250,13 @@ mod tests {
         fn extract_to_buffer(
             &self,
             _: &StdPath,
-            _: u32,
+            index: u32,
             _: Option<&Password>,
         ) -> Result<Vec<u8>, ArchiveError> {
-            Err(ArchiveError::UnsupportedOperation("mock".into()))
+            match self.mode {
+                Mode::Instant => Ok(format!("prebatim of entry {index}").into_bytes()),
+                _ => Err(ArchiveError::UnsupportedOperation("mock".into())),
+            }
         }
 
         fn test(&self, _: &StdPath, _: Option<&Password>) -> Result<TestResult, ArchiveError> {
@@ -1300,6 +1448,184 @@ mod tests {
                 finished.read(cx).phase(),
                 &JobPhase::Finished(JobOutcome::Succeeded)
             );
+        });
+    }
+
+    #[test]
+    fn classify_picks_a_body_shape_from_the_bytes() {
+        use preview::{PreviewBody, PreviewStep, classify};
+        let step = classify(Ok(png_bytes().to_vec()));
+        match step {
+            PreviewStep::Body(PreviewBody::Image { format, .. }) => {
+                assert_eq!(format, gpui::ImageFormat::Png)
+            }
+            other => panic!("png should classify as image, got {other:?}"),
+        }
+        match classify(Ok(b"\xff\xd8\xff some jpeg".to_vec())) {
+            PreviewStep::Body(PreviewBody::Image { format, .. }) => {
+                assert_eq!(format, gpui::ImageFormat::Jpeg)
+            }
+            other => panic!("jpeg should classify as image, got {other:?}"),
+        }
+        match classify(Ok("归档里的文本\n".as_bytes().to_vec())) {
+            PreviewStep::Body(PreviewBody::Text { text }) => {
+                assert!(text.contains("归档里的文本"))
+            }
+            other => panic!("utf-8 text should be text, got {other:?}"),
+        }
+        match classify(Ok(b"\x00\x01\x02\xff\xfe binary".to_vec())) {
+            PreviewStep::Message(message) => assert!(message.contains("暂不支持预览")),
+            other => panic!("binary should refuse, got {other:?}"),
+        }
+        match classify(Err("disk error".into())) {
+            PreviewStep::Message(message) => assert!(message.contains("无法读取内容")),
+            other => panic!("errors should message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn preview_cache_round_robin_orders_most_recent_first() {
+        use preview::{Preview, PreviewBody, PreviewCache, PreviewStep};
+        let body = |path: &str| Preview {
+            path: path.into(),
+            step: PreviewStep::Body(PreviewBody::Text { text: path.into() }),
+        };
+        let mut cache = PreviewCache::default();
+        assert!(cache.is_empty());
+        cache.put(body("a.txt"));
+        cache.put(body("b.txt"));
+        // A hit re-ranks to the front.
+        assert!(cache.hit("a.txt").is_some());
+        cache.put(body("c.txt"));
+        assert_eq!(cache.len(), 3);
+        // Filling past the cap evicts precisely the least recent.
+        for name in [
+            "d.txt", "e.txt", "f.txt", "g.txt", "h.txt", "i.txt", "j.txt", "k.txt",
+        ] {
+            cache.put(body(name));
+        }
+        assert_eq!(cache.len(), 10);
+        assert!(cache.hit("k.txt").is_some());
+        assert!(cache.hit("b.txt").is_none(), "least recent dropped");
+    }
+
+    #[gpui::test]
+    fn selection_previews_the_first_file_row(cx: &mut gpui::TestAppContext) {
+        use preview::PreviewStep;
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            document.update(cx, |document, cx| {
+                let explorer = document.explorer().expect("ready").clone();
+                document.on_explorer_event(explorer, &ExplorerEvent::SelectionChanged(vec![0]), cx);
+                let cur = document.preview.as_ref().expect("strip up");
+                assert_eq!(cur.path, "a.txt");
+                assert!(matches!(cur.step, PreviewStep::Loading));
+            });
+        });
+        advance_until(cx, |cx| {
+            document
+                .read(cx)
+                .preview
+                .as_ref()
+                .is_some_and(|cur| matches!(&cur.step, PreviewStep::Body(_)))
+        });
+        cx.update(|cx| {
+            let body = document.read(cx).preview.clone().expect("done");
+            match body.step {
+                PreviewStep::Body(preview::PreviewBody::Text { text }) => {
+                    assert!(text.contains("prebatim of entry 0"), "{text}")
+                }
+                other => panic!("expected a text body, got {other:?}"),
+            }
+            // A repeat selection does not reload: the same preview stands.
+            let generation = document.read(cx).preview_generation;
+            document.update(cx, |document, cx| {
+                let explorer = document.explorer().expect("ready").clone();
+                document.on_explorer_event(explorer, &ExplorerEvent::SelectionChanged(vec![0]), cx);
+            });
+            assert_eq!(document.read(cx).preview_generation, generation);
+        });
+    }
+
+    #[gpui::test]
+    fn preview_cache_serves_a_repeat_selection_without_loading(cx: &mut gpui::TestAppContext) {
+        use preview::PreviewStep;
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        let select = |cx: &mut gpui::TestAppContext, index: usize| {
+            cx.update(|cx| {
+                document.update(cx, |document, cx| {
+                    let explorer = document.explorer().expect("ready").clone();
+                    document.on_explorer_event(
+                        explorer,
+                        &ExplorerEvent::SelectionChanged(vec![index]),
+                        cx,
+                    );
+                });
+            });
+        };
+        select(cx, 0);
+        advance_until(cx, |cx| {
+            document
+                .read(cx)
+                .preview
+                .as_ref()
+                .is_some_and(|cur| matches!(cur.step, PreviewStep::Body(_)))
+        });
+        select(cx, 1);
+        advance_until(cx, |cx| document.read(cx).preview_cache.len() == 2);
+        select(cx, 0);
+        cx.update(|cx| {
+            // The hit lands immediately, never through a loading step.
+            let cur = document.read(cx).preview.as_ref().expect("strip up");
+            assert_eq!(cur.path, "a.txt");
+            assert!(matches!(cur.step, PreviewStep::Body(_)));
+        });
+    }
+
+    #[gpui::test]
+    fn oversized_rows_refuse_without_a_load(cx: &mut gpui::TestAppContext) {
+        use explorer::model::EntryRow;
+        use preview::PreviewStep;
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        let mut row = EntryRow {
+            id: vfs::next_node_id(),
+            index: Some(9),
+            name: "huge.bin".into(),
+            path: "huge.bin".into(),
+            is_directory: false,
+            is_encrypted: false,
+            is_symlink: false,
+            size: 6 * 1024 * 1024,
+            packed: 0,
+            modified: String::new(),
+            attributes: 0,
+            crc: None,
+            method: String::new(),
+            created: String::new(),
+            accessed: String::new(),
+            host_os: String::new(),
+            user: String::new(),
+            group: String::new(),
+            posix_mode: String::new(),
+            hardlink: String::new(),
+            comment: String::new(),
+            type_key: String::new(),
+        };
+        cx.update(move |cx| {
+            document.update(cx, |document, cx| {
+                document.show_preview(row.clone(), cx);
+                let cur = document.preview.as_ref().expect("strip up");
+                assert_eq!(cur.path, "huge.bin");
+                assert!(matches!(cur.step, PreviewStep::Message(_)));
+            });
+            // Directory rows leave the strip alone entirely.
+            row.path = "dir/".into();
+            row.is_directory = true;
+            document.update(cx, |document, cx| {
+                document.show_preview(row.clone(), cx);
+                let cur = document.preview.as_ref().expect("strip stays");
+                assert_eq!(cur.path, "huge.bin");
+            });
         });
     }
 

@@ -362,6 +362,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-util",
+ "image",
  "log",
  "password",
  "session",

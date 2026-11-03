@@ -22,6 +22,7 @@ ely-core.workspace = true
 explorer.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
+image.workspace = true
 gpui_util.workspace = true
 log.workspace = true
 password.workspace = true

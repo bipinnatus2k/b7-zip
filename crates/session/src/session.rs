@@ -447,6 +447,16 @@ impl ArchiveSession {
         Ok(target)
     }
 
+    /// Reads an uncommitted entry's working-directory copy (the preview
+    /// surface for added-but-not-yet-committed files, the counterpart of
+    /// `ingest_file`'s sanitize rules).
+    pub fn read_uncommitted(&self, rel_path: &str) -> std::io::Result<Vec<u8>> {
+        std::fs::read(
+            self.work_dir
+                .join(temp::sanitize_relative(Path::new(rel_path))),
+        )
+    }
+
     /// Creates an empty folder inside the work dir as a pending addition
     /// (the F7 flow): the directory node enters the working tree marked
     /// dirty, lands in the change list, and is written into the archive on
