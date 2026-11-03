@@ -120,6 +120,38 @@ fn install_installs_app_services(cx: &mut App) {
     assert_eq!(services.update().read(cx).status(), &UpdateStatus::Idle);
     assert!(!services.archive().read(cx).is_ready());
     assert!(services.jobs().read(cx).active().is_empty());
+    // The session registry comes up empty; sessions register later.
+    assert!(services.sessions().read(cx).store().all().is_empty());
+}
+
+#[gpui::test]
+fn toast_hub_delivers_and_stays_quiet(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::ToastHub::install);
+    let toaster = cx.update(|cx| cx.new(|_| ely_core::feedback::Toaster::default()));
+    cx.update(|cx| {
+        crate::ToastHub::global(cx).register(991, toaster.downgrade());
+        crate::push_toast_everywhere(
+            cx,
+            ely_core::feedback::Toast::new("提交被拒")
+                .severity(ely_core::primitives::Severity::Warning),
+        );
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let shown = toaster.read(cx).shown();
+        assert_eq!(shown.len(), 1, "the toast landed: {shown:?}");
+        assert_eq!(shown[0].0, "提交被拒");
+    });
+
+    // A push after the destination entity is dropped stays quiet.
+    cx.update(move |cx| {
+        drop(toaster);
+        crate::push_toast_everywhere(
+            cx,
+            ely_core::feedback::Toast::new("second"),
+        );
+    });
+    cx.run_until_parked();
 }
 
 #[gpui::test]

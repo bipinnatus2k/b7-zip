@@ -14,8 +14,11 @@ doctest = false
 
 [dependencies]
 bit7z-rs.workspace = true
+ely-core.workspace = true
 gpui.workspace = true
+log.workspace = true
 password.workspace = true
+session.workspace = true
 task.workspace = true
 thiserror.workspace = true
 

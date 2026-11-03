@@ -285,6 +285,19 @@ fn session_store_roundtrip() {
     let _ = handle;
     store.remove(501).expect("remove");
     assert!(!store.contains(501));
+
+    // register_shared: the document layer's path — the caller already owns
+    // the shared `Arc`. Registering twice on the same id is refused loudly.
+    let other = ArchiveSession::open(502, engine.clone(), &archive, None).expect("open");
+    let shared = Arc::new(Mutex::new(other));
+    assert_eq!(
+        store.register_shared(&shared).expect("register_shared"),
+        502
+    );
+    assert!(store.contains(502));
+    assert!(store.register_shared(&shared).is_err(), "id collision refused");
+    store.remove(502);
+    assert!(!store.contains(502));
 }
 
 #[test]

@@ -8,12 +8,16 @@ mod archive;
 mod jobs;
 #[cfg(test)]
 mod tests;
+mod sessions;
+mod toast_hub;
 mod update;
 
 pub use archive::{ArchiveAvailability, ArchiveService};
 pub use jobs::{
     Job, JobEvent, JobOutcome, JobPhase, JobProgress, JobService, JobServiceEvent, SubmitError,
 };
+pub use sessions::SessionService;
+pub use toast_hub::{ToastHub, push_toast_everywhere};
 pub use update::{UpdateEvent, UpdateService, UpdateServiceError, UpdateStatus};
 
 use gpui::{App, AppContext as _, Entity, Global};
@@ -25,6 +29,7 @@ pub struct AppServices {
     update: Entity<UpdateService>,
     archive: Entity<ArchiveService>,
     jobs: Entity<JobService>,
+    sessions: Entity<SessionService>,
 }
 
 impl Global for AppServices {}
@@ -40,6 +45,10 @@ impl AppServices {
 
     pub fn jobs(&self) -> Entity<JobService> {
         self.jobs.clone()
+    }
+
+    pub fn sessions(&self) -> Entity<SessionService> {
+        self.sessions.clone()
     }
 
     /// The instance [`init`] installed. Available unconditionally from the
@@ -75,10 +84,15 @@ fn install(cx: &mut App, availability: ArchiveAvailability) {
     let update = cx.new(|_| UpdateService::new());
     let archive = cx.new(|_| ArchiveService::new(availability));
     let jobs = cx.new(|_| JobService::new(engine));
+    let sessions = cx.new(|_| SessionService::new());
+    // The toast hub rides the aggregate's install point so anything that
+    // could push a toast finds it installed.
+    ToastHub::install(cx);
     cx.set_global(AppServices {
         update,
         archive,
         jobs,
+        sessions,
     });
 }
 

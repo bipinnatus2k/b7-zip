@@ -21,11 +21,11 @@ use std::sync::{Arc, Mutex};
 use app_action::{
     AddFiles, DeleteSelected, ExtractSelected, NewFolder, RenameEntry, TestActiveArchive,
 };
-use app_services::{AppServices, Job, JobEvent, JobOutcome};
+use app_services::{AppServices, Job, JobEvent, JobOutcome, ToastHub, push_toast_everywhere};
 use ely_core::buttons::Button;
-use ely_core::feedback::EmptyState;
+use ely_core::feedback::{EmptyState, Toast};
 use ely_core::motion::ProgressBar;
-use ely_core::primitives::IconName;
+use ely_core::primitives::{IconName, Severity};
 use ely_core::typography::Caption;
 use explorer::explorer::{ArchiveExplorer, ExplorerEvent};
 use gpui::{
@@ -137,6 +137,13 @@ pub struct ArchiveDocument {
     /// The selected entries' archive indices; empty means nothing selected
     /// (extract then covers the whole archive).
     selection: Vec<u32>,
+    /// The process-level session registry's handle (ADR-0004 DL4). Tracks
+    /// this document's registered session; a registry-less environment (most
+    /// tests) gets an empty local store instead.
+    sessions: session::SessionStore,
+    /// The session id registered in `sessions` while a session lives here;
+    /// cleared when the session is replaced by a retry or the document dies.
+    registered_session: Option<session::SessionId>,
     /// Commits in flight: each records its changeset and the pane save
     /// task's reply; the subscription retires itself with the job.
     pending_commits: Vec<PendingCommit>,
@@ -152,7 +159,25 @@ pub struct ArchiveDocument {
     _subscriptions: Vec<gpui::Subscription>,
 }
 
+/// The process-level session registry's handle: the service's store when it
+/// is installed, an empty local store otherwise (registration then tracks
+/// nothing and drops its entries on close, which is what tests want).
+fn sessions_registry(cx: &App) -> session::SessionStore {
+    cx.try_global::<AppServices>()
+        .map(|services| services.sessions().read(cx).store().clone())
+        .unwrap_or_default()
+}
+
 impl EventEmitter<DocumentEvent> for ArchiveDocument {}
+
+impl Drop for ArchiveDocument {
+    fn drop(&mut self) {
+        // The registry entry leaves with the document (ADR-0004 DL4). The
+        // session lives in its own `Drop` then: it deletes the working
+        // directory once the last reference to it is gone.
+        self.deregister_session();
+    }
+}
 
 impl ArchiveDocument {
     /// Opens `path` as a document tab. The engine comes from the caller
@@ -170,6 +195,8 @@ impl ArchiveDocument {
                 state: DocumentState::Loading,
                 dirty_seen: false,
                 selection: Vec::new(),
+                sessions: sessions_registry(cx),
+                registered_session: None,
                 pending_commits: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
@@ -194,6 +221,15 @@ impl ArchiveDocument {
         match &self.state {
             DocumentState::Ready { session, .. } => Some(session),
             _ => None,
+        }
+    }
+
+    /// Drops this session's registry entry (idempotent — a split clone
+    /// carries the same id, and `SessionStore::remove` answers the second
+    /// call with `None`).
+    fn deregister_session(&mut self) {
+        if let Some(id) = self.registered_session.take() {
+            self.sessions.remove(id);
         }
     }
 
@@ -253,6 +289,9 @@ impl ArchiveDocument {
         // subscriptions; dirty tracking restarts with the new session.
         self._subscriptions.clear();
         self.dirty_seen = false;
+        // The retry's session is a new one: whatever the old attempt
+        // registered leaves the registry with it.
+        self.deregister_session();
         self.state = DocumentState::Loading;
         self.transitioned(cx);
         let engine = self.engine.clone();
@@ -275,6 +314,10 @@ impl ArchiveDocument {
         match result {
             Ok(session) => {
                 let session = Arc::new(Mutex::new(session));
+                match self.sessions.register_shared(&session) {
+                    Ok(id) => self.registered_session = Some(id),
+                    Err(error) => log::warn!("session registry refused {error}"),
+                }
                 let explorer = cx.new(|cx| {
                     let mut explorer = ArchiveExplorer::new(cx);
                     explorer.set_session(session.clone(), cx);
@@ -367,7 +410,8 @@ impl ArchiveDocument {
     /// Begins a commit: maps the changeset to engine ops without touching
     /// the engine, submits one `Update` job carrying the whole batch, and
     /// watches it. `Ok(None)` — nothing dirty; `Ok(Some(answer))` — the
-    /// reply the pane's save task awaits.
+    /// reply the pane's save task awaits. A refusal is announced over the
+    /// toast hub as well as returned.
     fn begin_commit(
         &mut self,
         cx: &mut Context<Self>,
@@ -381,7 +425,14 @@ impl ArchiveDocument {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             session
                 .prepare_commit()
-                .map_err(|error| anyhow::anyhow!("提交准备失败：{error}"))?
+                .map_err(|error| anyhow::anyhow!("提交准备失败：{error}"))
+        };
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.refuse_commit_toast(&error, cx);
+                return Err(error);
+            }
         };
         let Some((changeset, ops)) = prepared else {
             return Ok(None);
@@ -392,10 +443,17 @@ impl ArchiveDocument {
             .password()
             .cloned();
         let spec = task::UpdateJob::new(self.path.clone(), ops).into_spec();
-        let job = AppServices::global(cx)
+        let job = match AppServices::global(cx)
             .jobs()
             .update(cx, |jobs, cx| jobs.submit(spec, password.as_ref(), cx))
-            .map_err(|_| anyhow::anyhow!("归档引擎不可用，无法提交"))?;
+        {
+            Ok(job) => job,
+            Err(_) => {
+                let error = anyhow::anyhow!("归档引擎不可用，无法提交");
+                self.refuse_commit_toast(&error, cx);
+                return Err(error);
+            }
+        };
         let (reply, answer) = channel::bounded(1);
         self._commit_subscriptions.push((
             job.entity_id(),
@@ -409,13 +467,27 @@ impl ArchiveDocument {
         Ok(Some(answer))
     }
 
+    /// The user-facing note when a commit is refused outright (ADR-0004
+    /// DL4): the job pipeline reports its own job's failures, but a refusal
+    /// never reaches one. In-flight refusals (a commit is already running)
+    /// self-heal with the pending job's finish, so they stay quiet.
+    fn refuse_commit_toast(&mut self, error: &anyhow::Error, cx: &mut Context<Self>) {
+        let toast = Toast::new("提交被拒")
+            .body(error.to_string())
+            .severity(Severity::Warning);
+        if cx.has_global::<ToastHub>() {
+            push_toast_everywhere(cx, toast);
+        } else {
+            log::warn!("commit refused without a toast hub: {error}");
+        }
+    }
+
     /// Fires a commit without watching it (the toolbar's 提交 button; the
     /// job pipeline reports the outcome on its own).
     pub(crate) fn submit_commit(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = self.begin_commit(cx) {
             // The busy case self-heals (the in-flight job finishes); the
-            // engine-dead case fails through the job pipeline's own finish
-            // reporting when it can — logged here as the last resort.
+            // engine-dead case toasts (DL4) as the last resort.
             log::warn!("commit refused: {error}");
         }
         cx.notify();
@@ -844,7 +916,8 @@ impl Item for ArchiveDocument {
     }
 
     // The pane's save turns into one Update job; the answer travels back
-    // through the commit's reply channel.
+    // through the commit's reply channel. A refusal toasts in this window
+    // (the keybinding path reaches a model without UI of its own).
     fn save(
         &mut self,
         _model: Box<dyn workspace_core::ModelHandle>,
@@ -905,6 +978,10 @@ impl Item for ArchiveDocument {
                 },
                 dirty_seen: self.dirty_seen,
                 selection: self.selection.clone(),
+                sessions: self.sessions.clone(),
+                // The clone shares the session and rides on the same
+                // registry entry; both drops removing it is idempotent.
+                registered_session: self.registered_session,
                 pending_commits: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
@@ -1246,6 +1323,65 @@ mod tests {
                 assert!(document.selection.is_empty());
             });
         });
+    }
+
+    #[gpui::test]
+    fn session_registers_and_commit_refusal_toasts(cx: &mut gpui::TestAppContext) {
+        // A jobs engine that is without: the open keeps working (the
+        // document holds its own engine), the commit submission refuses.
+        cx.update(|cx| {
+            app_services::install_for_test(cx, ArchiveAvailability::unavailable("engine away"));
+        });
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            let session_id = document
+                .read(cx)
+                .session()
+                .expect("ready")
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .id();
+            let ids = AppServices::global(cx).sessions().read(cx).store().all();
+            assert_eq!(ids, vec![session_id], "the open session is registered");
+        });
+
+        // Make the session dirty so a commit is actually attempted; the
+        // refusal rides the toast hub into the window's toaster.
+        let src = std::env::temp_dir().join(format!(
+            "b7zfm-dl4-refusal-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(&src, b"content").expect("write");
+        cx.update(|cx| {
+            // The guard leaves before the commit attempt: begin_commit
+            // locks the same session again.
+            let dirty = {
+                let session = document.read(cx).session().expect("ready").clone();
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session.ingest_file(&src, "new.txt").is_ok()
+            };
+            assert!(dirty);
+        });
+        cx.update(|cx| {
+            let toaster = cx.new(|_| ely_core::feedback::Toaster::default());
+            cx.global::<app_services::ToastHub>()
+                .register(991, toaster.downgrade());
+            document.update(cx, |document, cx| document.submit_commit(cx));
+            let shown = toaster.read(cx).shown();
+            assert_eq!(shown.len(), 1, "the refusal toast landed: {shown:?}");
+            assert_eq!(shown[0].0, "提交被拒");
+            // Nothing was ever submitted: no job either active or recent.
+            let jobs = AppServices::global(cx).jobs().read(cx);
+            assert!(jobs.active().is_empty());
+            assert!(jobs.recent().is_empty());
+        });
+
+        let _ = std::fs::remove_file(&src);
     }
 
     #[gpui::test]

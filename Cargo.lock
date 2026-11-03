@@ -315,8 +315,11 @@ name = "app_services"
 version = "0.1.0"
 dependencies = [
  "bit7z-rs",
+ "ely-core",
  "gpui-pre",
+ "log",
  "password",
+ "session",
  "task",
  "thiserror 2.0.21",
 ]

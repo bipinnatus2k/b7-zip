@@ -202,9 +202,16 @@ impl AppHost {
             title_bar: AppTitleBar::new_app(cx),
             status_bar,
             _files_panel: files_panel,
-            toaster,
+            toaster: toaster.clone(),
             _subscriptions: _subscriptions.into_iter().chain(jobs_toasts).collect(),
         };
+
+        // Model layers with no window of their own (the archive document's
+        // commit refusals) reach this window's toast stack through the hub.
+        app_services::ToastHub::global(cx).register(
+            window.window_handle().window_id().as_u64(),
+            toaster.downgrade(),
+        );
 
         // Every window starts on the welcome state (CONTEXT.md 空态): the
         // main window shows it as a tab, the document window as its content

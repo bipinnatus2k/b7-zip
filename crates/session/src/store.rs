@@ -56,6 +56,26 @@ impl SessionStore {
         Ok(arc)
     }
 
+    /// Registers a session that was already wrapped in its shared `Arc` (the
+    /// document layer owns the handle and hands out clones to split panes).
+    /// Fails on an id collision — two live sessions with one id is a registry
+    /// bug, so it reports loudly instead of silently overwriting.
+    pub fn register_shared(
+        &self,
+        session: &Arc<Mutex<ArchiveSession>>,
+    ) -> Result<SessionId, crate::SessionError> {
+        let id = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .id();
+        let mut map = lock(&self.sessions);
+        if map.contains_key(&id) {
+            return Err(crate::SessionError::SessionExists(id));
+        }
+        map.insert(id, session.clone());
+        Ok(id)
+    }
+
     /// Get a session by id.
     pub fn get(&self, id: SessionId) -> Option<Arc<Mutex<ArchiveSession>>> {
         lock(&self.sessions).get(&id).cloned()
