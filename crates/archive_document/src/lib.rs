@@ -9,6 +9,7 @@
 //! seam (ADR-0003), one-shot queries go straight to the engine port.
 
 mod change_list;
+mod input_dialogs;
 mod password_dialog;
 mod toolbar;
 
@@ -17,7 +18,9 @@ pub use toolbar::DocumentToolbarItem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use app_action::{ExtractSelected, TestActiveArchive};
+use app_action::{
+    AddFiles, DeleteSelected, ExtractSelected, NewFolder, RenameEntry, TestActiveArchive,
+};
 use app_services::{AppServices, Job, JobEvent, JobOutcome};
 use ely_core::buttons::Button;
 use ely_core::feedback::EmptyState;
@@ -418,6 +421,154 @@ impl ArchiveDocument {
         cx.notify();
     }
 
+    /// Deletes every selected row through the session's changeset path and
+    /// repains the explorer. Idempotent: a second run over the same rows
+    /// finds nothing left to delete.
+    pub(crate) fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let DocumentState::Ready {
+            session, explorer, ..
+        } = &self.state
+        else {
+            return;
+        };
+        let rows = explorer.read(cx).selected_rows(cx);
+        let paths: Vec<String> = rows.iter().map(|row| row.path.clone()).collect();
+        if paths.is_empty() {
+            return;
+        }
+        let changed = {
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            paths
+                .iter()
+                .filter(|path| session.delete_entry(path))
+                .count()
+        };
+        if changed > 0 {
+            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
+            cx.notify();
+        }
+    }
+
+    /// Renames the first selected row (the rename dialog seeds from it and
+    /// takes a flagging new path).
+    pub(crate) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let DocumentState::Ready { explorer, .. } = &self.state else {
+            return;
+        };
+        let target = explorer
+            .read(cx)
+            .selected_rows(cx)
+            .into_iter()
+            .find(|row| !row.is_directory)
+            .map(|row| row.path);
+        let Some(old_path) = target else {
+            return;
+        };
+        input_dialogs::open_rename(cx.weak_entity(), old_path, window, cx);
+    }
+
+    /// Opens the folder dialog under the document's current path.
+    pub(crate) fn open_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let DocumentState::Ready { explorer, .. } = &self.state else {
+            return;
+        };
+        let current = explorer.read(cx).current_path().to_string();
+        input_dialogs::open_new_folder(cx.weak_entity(), current, window, cx);
+    }
+
+    /// Picks files and ingests each under the current path (the AddFiles
+    /// action; external drops already land through the explorer's own wire).
+    pub(crate) fn ingest_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let DocumentState::Ready {
+            session, explorer, ..
+        } = &self.state
+        else {
+            return;
+        };
+        let current = explorer.read(cx).current_path().to_string();
+        let session = session.clone();
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        window
+            .spawn(cx, async move |cx| {
+                let Ok(Ok(Some(paths))) = chosen.await else {
+                    return;
+                };
+                let added = cx
+                    .background_spawn(async move {
+                        let mut session = session
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut added = 0usize;
+                        for path in paths {
+                            let Some(name) = path.file_name() else {
+                                continue;
+                            };
+                            let rel = if current.is_empty() {
+                                name.to_string_lossy().to_string()
+                            } else {
+                                format!("{current}/{}", name.to_string_lossy())
+                            };
+                            if session.ingest_file(&path, &rel).is_ok() {
+                                added += 1;
+                            }
+                        }
+                        added
+                    })
+                    .await;
+                let _ = cx.update(|_, _| {
+                    let _ = added;
+                });
+            })
+            .detach();
+    }
+
+    /// The session-side effects of one rename/folder commit entry, shared by
+    /// the dialogs: the session edits and the explorer repaints.
+    pub(crate) fn rename_entry(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let DocumentState::Ready {
+            session, explorer, ..
+        } = &self.state
+        else {
+            return;
+        };
+        let done = {
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.rename_entry(from, to).is_ok()
+        };
+        if done {
+            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn create_folder(&mut self, rel_path: &str, cx: &mut Context<Self>) {
+        let DocumentState::Ready {
+            session, explorer, ..
+        } = &self.state
+        else {
+            return;
+        };
+        let done = {
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.create_folder(rel_path).is_ok()
+        };
+        if done {
+            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
+            cx.notify();
+        }
+    }
+
     fn on_commit_job_finished(
         &mut self,
         job: Entity<Job>,
@@ -506,6 +657,27 @@ impl ArchiveDocument {
         self.submit_test(cx);
     }
 
+    fn on_delete_action(
+        &mut self,
+        _: &DeleteSelected,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.delete_selected(cx);
+    }
+
+    fn on_rename_action(&mut self, _: &RenameEntry, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_rename(window, cx);
+    }
+
+    fn on_new_folder_action(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_folder(window, cx);
+    }
+
+    fn on_add_files_action(&mut self, _: &AddFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.ingest_picked(window, cx);
+    }
+
     fn on_extract_action(
         &mut self,
         _: &ExtractSelected,
@@ -562,9 +734,16 @@ impl ArchiveDocument {
                     Self::track_selection(rows, selected)
                 };
             }
-            ExplorerEvent::Command(command) => {
-                log::info!("archive document: command {command:?} lands with DL3");
-            }
+            ExplorerEvent::Command(command) => match command {
+                // The delete command is dialog-less: do it directly — the
+                // action path (DeleteSelected) funnels to the same op, and
+                // deleting twice over the same rows is a no-op.
+                explorer::explorer::ExplorerCommand::Delete => self.delete_selected(cx),
+                // Rename needs a window (the dialog); the keymap's f2 and
+                // the row menu dispatch the RenameEntry action instead,
+                // which this same subtree answers with a window.
+                explorer::explorer::ExplorerCommand::Rename => {}
+            },
         }
     }
 
@@ -770,6 +949,10 @@ impl Render for ArchiveDocument {
             .size_full()
             .on_action(cx.listener(Self::on_test_action))
             .on_action(cx.listener(Self::on_extract_action))
+            .on_action(cx.listener(Self::on_delete_action))
+            .on_action(cx.listener(Self::on_rename_action))
+            .on_action(cx.listener(Self::on_new_folder_action))
+            .on_action(cx.listener(Self::on_add_files_action))
             .child(content)
     }
 }
@@ -1138,15 +1321,118 @@ mod tests {
             std::fs::write(&src, b"x").expect("write");
             document.update(cx, |document, _| {
                 let session = document.session().expect("ready").clone();
-                session
+                let mut session = session
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .ingest_file(&src, "added.txt")
-                    .expect("ingests");
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session.ingest_file(&src, "added.txt").expect("ingests");
             });
             assert_eq!(panel.read(cx).rows(cx).len(), 1);
         });
         let _ = std::fs::remove_file(std::env::temp_dir().join("b7zfm-dl3-panel-src.txt"));
+    }
+
+    #[gpui::test]
+    fn edit_ops_dirty_the_session_and_the_panel_sees_them(cx: &mut gpui::TestAppContext) {
+        use crate::change_list::ChangeListPanel;
+        use vfs::DirtyState;
+
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            // Delete a base entry: the changeset marks it Deleted.
+            document.update(cx, |document, cx| document.delete_selected(cx));
+            // selected_rows is empty on the fresh document — delete through
+            // the session path directly for the unit-level check.
+            let session = document.read(cx).session().expect("ready").clone();
+            let deleted = {
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let changed = session.delete_entry("a.txt");
+                assert!(changed, "a base entry marks deleted");
+                session
+                    .changes()
+                    .iter()
+                    .any(|row| row.path == "a.txt" && row.state == DirtyState::Deleted)
+            };
+            assert!(deleted);
+            assert!(document.read(cx).is_dirty(cx));
+        });
+
+        // Rename a base entry: Renamed dirty, the panel row follows.
+        cx.update(|cx| {
+            document.update(cx, |document, cx| {
+                document.rename_entry("b.txt", "c.txt", cx)
+            });
+            let session = document.read(cx).session().expect("ready").clone();
+            let renamed = {
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session
+                    .changes()
+                    .iter()
+                    .any(|row| row.path == "c.txt" && row.state == DirtyState::Renamed)
+            };
+            assert!(renamed);
+        });
+    }
+
+    #[gpui::test]
+    fn ingest_delete_added_and_commit_eats_them(cx: &mut gpui::TestAppContext) {
+        use app_services::{ArchiveAvailability, JobOutcome, JobPhase};
+
+        cx.update(|cx| {
+            app_services::install_for_test(
+                cx,
+                ArchiveAvailability::Ready(std::sync::Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                })),
+            );
+        });
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        let src = std::env::temp_dir().join(format!(
+            "b7zfm-dl3b-src-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(&src, b"content").expect("write");
+
+        cx.update(|cx| {
+            let session = document.read(cx).session().expect("ready").clone();
+            {
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session.ingest_file(&src, "new.txt").expect("ingests");
+            }
+            assert!(document.read(cx).is_dirty(cx));
+
+            // An Added entry that is deleted again cancels its own addition:
+            // the changeset is empty again and the commit goes nowhere.
+            {
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                assert!(session.delete_entry("new.txt"), "materialized copy removed");
+                assert!(!session.has_changes(), "the addition cancelled itself");
+            }
+            document.update(cx, |document, cx| document.submit_commit(cx));
+        });
+        let jobs = cx.update(|cx| app_services::AppServices::global(cx).jobs().clone());
+        advance_until(cx, |cx| jobs.read(cx).active().is_empty());
+        cx.update(|cx| {
+            // Nothing to commit: no job went out, no dirty state remains.
+            assert!(jobs.read(cx).recent().iter().all(|job| {
+                !matches!(
+                    job.read(cx).phase(),
+                    JobPhase::Finished(JobOutcome::Succeeded)
+                )
+            }));
+            assert!(!document.read(cx).is_dirty(cx));
+        });
+        let _ = std::fs::remove_file(&src);
     }
 
     #[test]

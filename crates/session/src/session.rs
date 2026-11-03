@@ -466,6 +466,43 @@ impl ArchiveSession {
         Ok(target)
     }
 
+    /// Deletes one entry by archive-relative path (the changeset path): a
+    /// materialized work-dir copy goes through the watcher channel so the
+    /// fs tree and the overlay agree; an un-materialized one (entries
+    /// extract lazily) is removed from the overlay directly — nothing on
+    /// disk to clean. Returns whether something changed.
+    pub fn delete_entry(&mut self, path: &str) -> bool {
+        let target = self.work_dir.join(temp::sanitize_relative(Path::new(path)));
+        let removed = if target.is_dir() {
+            std::fs::remove_dir_all(&target).is_ok()
+        } else if target.is_file() {
+            std::fs::remove_file(&target).is_ok()
+        } else {
+            false
+        };
+        if removed {
+            self.apply_event(&FsEvent {
+                kind: FsEventKind::Remove,
+                path: target.clone(),
+            });
+            return true;
+        }
+        // Un-materialized: the watcher channel cannot see it; mark the
+        // overlay directly.
+        self.overlay.remove_path(path)
+    }
+
+    /// Renames one entry: the overlay marks it dirty, and the materialized
+    /// work-dir copy (if any) moves with it — the move must happen before a
+    /// watcher rescan, which would otherwise resurrect the old path as a
+    /// local addition.
+    pub fn rename_entry(&mut self, from: &str, to: &str) -> Result<(), String> {
+        self.overlay_mut()
+            .rename_path(from, to)
+            .map_err(|error| error.to_string())?;
+        self.rename_work_dir_entry(from, to).map_err(|error| error.to_string())
+    }
+
     /// Discard pending edits (revert overlay to base).
     pub fn discard(&mut self) {
         self.overlay.discard_pending();

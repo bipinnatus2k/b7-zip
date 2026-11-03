@@ -846,6 +846,7 @@ dependencies = [
  "bit7z-ffi",
  "jiff",
  "password",
+ "serde",
  "tempfile",
  "thiserror 2.0.21",
 ]
