@@ -9,9 +9,11 @@
 //! seam (ADR-0003), one-shot queries go straight to the engine port.
 
 mod change_list;
+mod comment;
 mod input_dialogs;
 mod password_dialog;
 mod preview;
+mod properties;
 mod toolbar;
 
 pub use toolbar::DocumentToolbarItem;
@@ -150,6 +152,9 @@ pub struct ArchiveDocument {
     /// Finished previews, newest first; a repeated selection re-shows one
     /// instead of re-extracting.
     preview_cache: preview::PreviewCache,
+    /// The archive-level comment's load state (read-only; the engine has
+    /// no comment-write op).
+    comment: comment::CommentState,
     /// Increments per preview load; the landing callback only applies to
     /// the newest generation (stale loads land into the cache only).
     preview_generation: u64,
@@ -209,6 +214,7 @@ impl ArchiveDocument {
                 preview: None,
                 preview_cache: preview::PreviewCache::default(),
                 preview_generation: 0,
+                comment: comment::CommentState::Loading,
                 pending_commits: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
@@ -341,6 +347,7 @@ impl ArchiveDocument {
                     session,
                     explorer: explorer.clone(),
                 };
+                comment::load_for(self, cx);
                 self.spawn_watcher(cx);
             }
             Err(error) => {
@@ -771,6 +778,18 @@ impl ArchiveDocument {
         self.open_extract(window, cx);
     }
 
+    fn on_properties_action(
+        &mut self,
+        _: &app_action::ShowProperties,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.state, DocumentState::Ready { .. }) {
+            return;
+        }
+        properties::open(self, cx);
+    }
+
     fn spawn_watcher(&mut self, cx: &mut Context<Self>) {
         if cfg!(any(test, feature = "test-support")) {
             // An endless timer loop cannot coexist with `run_until_parked`
@@ -838,6 +857,27 @@ impl ArchiveDocument {
                 // which this same subtree answers with a window.
                 explorer::explorer::ExplorerCommand::Rename => {}
             },
+        }
+    }
+
+    /// The selected rows while the document is browsable (the properties
+    /// surface picks its target from here).
+    pub(crate) fn selection_rows(&self, cx: &App) -> Vec<explorer::model::EntryRow> {
+        match &self.state {
+            DocumentState::Ready { explorer, .. } => explorer.read(cx).selected_rows(cx),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The archive-level comment's load state (the toolbar reads it).
+    pub(crate) fn comment(&self) -> &comment::CommentState {
+        &self.comment
+    }
+
+    /// Opens the hosted comment viewer (the toolbar's 注释 button).
+    pub(crate) fn open_comment_viewer(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.comment.value() {
+            comment::open_viewer(text.clone(), cx);
         }
     }
 
@@ -1123,6 +1163,7 @@ impl Item for ArchiveDocument {
                 preview: self.preview.clone(),
                 preview_cache: preview::PreviewCache::default(),
                 preview_generation: 0,
+                comment: comment::CommentState::Loading,
                 pending_commits: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
@@ -1170,6 +1211,7 @@ impl Render for ArchiveDocument {
             .on_action(cx.listener(Self::on_rename_action))
             .on_action(cx.listener(Self::on_new_folder_action))
             .on_action(cx.listener(Self::on_add_files_action))
+            .on_action(cx.listener(Self::on_properties_action))
             .child(content)
     }
 }

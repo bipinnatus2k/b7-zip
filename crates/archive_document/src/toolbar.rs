@@ -106,6 +106,7 @@ impl Render for DocumentToolbarItem {
                 })
         };
         let select = explorer.clone();
+        let has_comment = document.read(cx).comment().value().is_some();
 
         let actions = {
             let document = document.clone();
@@ -119,6 +120,20 @@ impl Render for DocumentToolbarItem {
                 document.update(cx, |document, cx| document.submit_test(cx));
             })
         };
+        let properties = {
+            let document = document.clone();
+            Button::new("toolbar-properties", "属性").on_click(move |_, _, cx| {
+                document.update(cx, |document, cx| {
+                    super::properties::open(document, cx);
+                });
+            })
+        };
+        let comment = has_comment.then(|| {
+            let document = document.clone();
+            Button::new("toolbar-comment", "注释").on_click(move |_, _, cx| {
+                document.update(cx, |document, cx| document.open_comment_viewer(cx));
+            })
+        });
 
         h_flex()
             .justify_between()
@@ -135,6 +150,8 @@ impl Render for DocumentToolbarItem {
                     .items_center()
                     .child(actions)
                     .child(test)
+                    .child(properties)
+                    .children(comment)
                     .child({
                         let document = document.clone();
                         Button::new("toolbar-commit", "提交")
