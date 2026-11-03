@@ -12,7 +12,10 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 /// writer truncates the target before reading the inputs, which would
 /// destroy that input. Callers usually prevent this (the shell verbs append
 /// `_new`, the CLI rejects explicitly); this is the last line of defense.
-fn ensure_compress_target_not_input(inputs: &[std::path::PathBuf], target: &Path) -> Result<(), bit7z_rs::ArchiveError> {
+fn ensure_compress_target_not_input(
+    inputs: &[std::path::PathBuf],
+    target: &Path,
+) -> Result<(), bit7z_rs::ArchiveError> {
     let Ok(target) = target.canonicalize() else {
         // A missing target cannot clobber anything yet.
         return Ok(());
@@ -408,6 +411,7 @@ fn run_job_with_pause(
             }
             Ok(())
         }
+        JobSpec::Update { archive, ops, .. } => engine.update(archive, ops, password),
         JobSpec::Add { archive, items, .. } => {
             let ops: Vec<EngineOp> = items
                 .iter()
@@ -536,9 +540,7 @@ mod tests {
         let dir = scratch_dir("missing-target");
         let input = dir.join("foo.txt");
         fs::write(&input, b"payload").unwrap();
-        assert!(
-            ensure_compress_target_not_input(&[input], &dir.join("new.7z")).is_ok()
-        );
+        assert!(ensure_compress_target_not_input(&[input], &dir.join("new.7z")).is_ok());
         fs::remove_dir_all(dir).ok();
     }
 }
@@ -547,7 +549,9 @@ mod tests {
 #[cfg(test)]
 mod rename_ops_tests {
     use super::*;
-    use bit7z_rs::{ArchiveEntry, ArchiveEntryBuilder, CompressOptions, ExtractOptions, TestResult};
+    use bit7z_rs::{
+        ArchiveEntry, ArchiveEntryBuilder, CompressOptions, ExtractOptions, TestResult,
+    };
 
     struct ListOnlyEngine(Vec<ArchiveEntry>);
 
@@ -621,7 +625,12 @@ mod rename_ops_tests {
     }
 
     fn dir(index: u32, path: &str) -> ArchiveEntry {
-        let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string();
+        let name = path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
+            .to_string();
         ArchiveEntryBuilder::new(index, name, path).dir().build()
     }
 
@@ -666,15 +675,9 @@ mod rename_ops_tests {
 
     #[test]
     fn file_rename_stays_a_single_op() {
-        let engine = ListOnlyEngine(vec![
-            dir(1, "docs/"),
-            file(2, "docs/a.txt"),
-        ]);
+        let engine = ListOnlyEngine(vec![dir(1, "docs/"), file(2, "docs/a.txt")]);
         let ops = rename_ops(&engine, Path::new("a.7z"), 2, "docs/b.txt", None).unwrap();
-        assert_eq!(
-            sorted_ops(ops),
-            vec![(2, "docs/b.txt".to_string())]
-        );
+        assert_eq!(sorted_ops(ops), vec![(2, "docs/b.txt".to_string())]);
     }
 
     #[test]

@@ -362,6 +362,7 @@ dependencies = [
  "log",
  "password",
  "session",
+ "smol",
  "task",
  "vfs",
  "workspace_core",

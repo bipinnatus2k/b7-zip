@@ -7,7 +7,10 @@
 
 use bit7z_rs::{ArchiveEngine, Bit7zEngine};
 use clap::Parser;
-use gpui::{AppContext, Context, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, px};
+use gpui::{
+    AppContext, Context, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString,
+    Styled, WeakEntity, Window, div, px,
+};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -58,7 +61,12 @@ pub struct ExecutorApp {
 }
 
 impl ExecutorApp {
-    pub fn new(job_path: PathBuf, password: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        job_path: PathBuf,
+        password: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let json = match std::fs::read_to_string(&job_path) {
             Ok(json) => json,
             Err(error) => {
@@ -85,7 +93,7 @@ impl ExecutorApp {
             match Bit7zEngine::new(bit7z_rs::locate_dll().as_deref()) {
                 Ok(engine) => Arc::new(engine),
                 Err(error) => {
-                    return Self::failed(format!("engine load failed: {error}"), window, cx)
+                    return Self::failed(format!("engine load failed: {error}"), window, cx);
                 }
             };
         let runner = TaskRunner::new(engine.clone());
@@ -279,6 +287,13 @@ impl ExecutorApp {
     }
 }
 
+fn ops_count(spec: &JobSpec) -> usize {
+    match spec {
+        JobSpec::Update { ops, .. } => ops.len(),
+        _ => 0,
+    }
+}
+
 fn spec_title(spec: &JobSpec) -> SharedString {
     let title = match spec {
         JobSpec::Extract { archive, .. } => format!("Extracting {}", archive.display()),
@@ -286,6 +301,11 @@ fn spec_title(spec: &JobSpec) -> SharedString {
         JobSpec::CompressItems { target, .. } => format!("Compressing to {}", target.display()),
         JobSpec::Test { archive, .. } => format!("Testing {}", archive.display()),
         JobSpec::Add { archive, .. } => format!("Updating {}", archive.display()),
+        JobSpec::Update { archive, .. } => format!(
+            "Applying {} changes to {}",
+            ops_count(spec),
+            archive.display()
+        ),
         JobSpec::Delete { archive, .. } => format!("Deleting from {}", archive.display()),
         JobSpec::Rename { archive, .. } => format!("Renaming in {}", archive.display()),
         JobSpec::NewFolder { archive, .. } => format!("Updating {}", archive.display()),
@@ -367,13 +387,9 @@ impl Render for ExecutorApp {
                                         ),
                                 )
                                 .child(
-                                    Button::new("skip")
-                                        .label("Skip")
-                                        .ghost()
-                                        .xsmall()
-                                        .on_click(cx.listener(|this, _, _, _| {
-                                            this.answer_overwrite(false)
-                                        })),
+                                    Button::new("skip").label("Skip").ghost().xsmall().on_click(
+                                        cx.listener(|this, _, _, _| this.answer_overwrite(false)),
+                                    ),
                                 ),
                         )
                 }
@@ -394,19 +410,20 @@ impl Render for ExecutorApp {
                                 .justify_between()
                                 .text_color(muted)
                                 .text_xs()
-                                .child(format!("{} / {}", format_size(processed), format_size(total)))
+                                .child(format!(
+                                    "{} / {}",
+                                    format_size(processed),
+                                    format_size(total)
+                                ))
                                 .child(div().child(format!("{percent:.0}%"))),
                         )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(muted)
-                                .child(if current_file.is_empty() {
-                                    "Working…".to_string()
-                                } else {
-                                    current_file.clone()
-                                }),
-                        )
+                        .child(div().text_sm().text_color(muted).child(
+                            if current_file.is_empty() {
+                                "Working…".to_string()
+                            } else {
+                                current_file.clone()
+                            },
+                        ))
                         .child(
                             div().flex().justify_end().child(
                                 Button::new("cancel")
@@ -446,12 +463,7 @@ impl Render for ExecutorApp {
                                 .text_color(accent)
                                 .child(headline),
                         )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(muted)
-                                .child(message.clone()),
-                        )
+                        .child(div().text_sm().text_color(muted).child(message.clone()))
                         .child(
                             div().flex().justify_end().child(
                                 Button::new("exit")
@@ -497,9 +509,11 @@ fn read_password_stdin() -> Option<String> {
     use std::io::Read;
     let mut buf = Vec::new();
     match std::io::stdin().read_to_end(&mut buf) {
-        Ok(_) if !buf.is_empty() => {
-            Some(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string())
-        }
+        Ok(_) if !buf.is_empty() => Some(
+            String::from_utf8_lossy(&buf)
+                .trim_end_matches(['\r', '\n'])
+                .to_string(),
+        ),
         _ => None,
     }
 }
@@ -515,11 +529,9 @@ fn main() {
         None
     };
     let platform = gpui_platform::current_platform(false);
-    let app = gpui::Application::new_inaccessible(platform)
-        .with_assets(ely_core::Assets::before(assets::Chained::new(
-            gpui_kit::assets::Assets,
-            assets::Assets,
-        )));
+    let app = gpui::Application::new_inaccessible(platform).with_assets(ely_core::Assets::before(
+        assets::Chained::new(gpui_kit::assets::Assets, assets::Assets),
+    ));
 
     app.run(move |cx| {
         gpui_kit::init(cx);
@@ -560,11 +572,11 @@ fn main() {
 fn redirect_pipe_std_streams_to_nul() {
     use windows::Win32::Foundation::GENERIC_WRITE;
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileType, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FILE_TYPE_PIPE, OPEN_EXISTING,
+        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_PIPE,
+        GetFileType, OPEN_EXISTING,
     };
     use windows::Win32::System::Console::{
-        GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+        GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
     };
     use windows::core::w;
 

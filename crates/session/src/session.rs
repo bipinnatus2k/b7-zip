@@ -62,11 +62,7 @@ impl ArchiveSession {
         let tree = archive_vfs_crate::build_tree(&entries);
         let overlay = Overlay::new(tree);
 
-        let work_dir = temp::session_dir(id);
-        // Session directories are derived from a predictable id. Start from
-        // an empty directory so stale files from a previous run/instance can
-        // never leak into the new overlay.
-        let _ = std::fs::remove_dir_all(&work_dir);
+        let work_dir = fresh_session_dir(id);
         std::fs::create_dir_all(&work_dir)?;
 
         let fs_tree = FsTree::scan(&work_dir)?;
@@ -96,8 +92,7 @@ impl ArchiveSession {
     pub fn open_blank(id: u64, engine: Arc<dyn ArchiveEngine>) -> Result<Self, SessionError> {
         let overlay = Overlay::new(vfs::Tree::empty());
 
-        let work_dir = temp::session_dir(id);
-        let _ = std::fs::remove_dir_all(&work_dir);
+        let work_dir = fresh_session_dir(id);
         std::fs::create_dir_all(&work_dir)?;
 
         let fs_tree = FsTree::scan(&work_dir)?;
@@ -261,47 +256,53 @@ impl ArchiveSession {
         self.overlay.has_changes()
     }
 
-    /// Commit the current changeset back to the archive.
+    /// Commit the current changeset back to the archive (synchronous).
     pub fn commit(&mut self) -> Result<(), SessionError> {
-        let changeset = self.overlay.changeset();
-        // A full commit folds the whole working tree into the base.
-        self.commit_changeset(&changeset, |overlay| overlay.on_commit_success())
-    }
-
-    /// Shared commit core: map the changeset to engine ops, rewrite the
-    /// archive, fold it into the overlay via `fold`, then refresh indices.
-    /// `fold` differs between a full commit (`on_commit_success`) and a
-    /// partial one (`apply_committed`); everything else is identical.
-    fn commit_changeset(
-        &mut self,
-        committed: &Changeset,
-        fold: impl FnOnce(&mut Overlay),
-    ) -> Result<(), SessionError> {
-        // A previous rewrite may have failed halfway through and left the
-        // archive renumbered (stale_indices set by `update` failing after
-        // `editor.apply`, or by a failed re-list). No commit may build ops
-        // from stale indices, so refresh first on both paths.
-        self.retry_index_refresh_if_stale()?;
-        if committed.is_empty() {
-            // Dirty entries that cannot be mapped to archive operations
-            // (e.g. a modified synthetic directory) must not leave the
-            // session permanently dirty.
-            fold(&mut self.overlay);
+        let Some((changeset, ops)) = self.prepare_commit()? else {
             return Ok(());
-        }
-        let ops = task::changeset_to_ops(committed);
+        };
         if let Err(err) = self
             .engine
             .update(&self.archive_path, &ops, self.password.as_ref())
         {
-            // A failed rewrite may still have altered the archive; refuse
-            // to trust pending op indices until a re-list succeeds.
+            // A failed rewrite may still have altered the archive; refuse to
+            // trust pending op indices until a re-list succeeds.
             self.stale_indices = true;
             return Err(SessionError::Archive(err));
         }
-        fold(&mut self.overlay);
-        self.refresh_archive_indices()?;
-        Ok(())
+        self.complete_commit(&changeset)
+    }
+
+    /// Prepares a commit without touching the engine: refreshes stale
+    /// indices and maps the current changeset to engine ops. `None` means
+    /// nothing to commit — the empty fold runs here so unwritable dirty
+    /// entries cannot clog the session forever.
+    pub fn prepare_commit(
+        &mut self,
+    ) -> Result<Option<(Changeset, Vec<bit7z_rs::EngineOp>)>, SessionError> {
+        self.retry_index_refresh_if_stale()?;
+        let changeset = self.overlay.changeset();
+        if changeset.is_empty() {
+            self.overlay.on_commit_success();
+            return Ok(None);
+        }
+        let ops = task::changeset_to_ops(&changeset);
+        Ok(Some((changeset, ops)))
+    }
+
+    /// Marks the entry indices stale after a rewrite whose outcome is not
+    /// foldable (a failed or cancelled job may still have altered the
+    /// archive); the next commit refreshes before mapping ops.
+    pub fn mark_indices_stale(&mut self) {
+        self.stale_indices = true;
+    }
+
+    /// Folds a successfully committed changeset (partial fold: entries the
+    /// user added during the job's flight stay dirty) and re-lists to
+    /// refresh entry indices.
+    pub fn complete_commit(&mut self, committed: &Changeset) -> Result<(), SessionError> {
+        self.overlay.apply_committed(committed);
+        self.refresh_archive_indices()
     }
 
     /// Re-list the (rewritten) archive and stamp every base node with its
@@ -318,14 +319,10 @@ impl ArchiveSession {
         };
         let index_of: HashMap<String, u32> = entries
             .iter()
-            .map(|e| {
-                (
-                    e.path.trim_end_matches('/').replace('\\', "/"),
-                    e.index,
-                )
-            })
+            .map(|e| (e.path.trim_end_matches('/').replace('\\', "/"), e.index))
             .collect();
-        self.overlay.reindex_base(|path| index_of.get(path).copied());
+        self.overlay
+            .reindex_base(|path| index_of.get(path).copied());
         self.stale_indices = false;
         Ok(())
     }
@@ -483,7 +480,9 @@ impl ArchiveSession {
         let from = self
             .work_dir
             .join(temp::sanitize_relative(Path::new(from_rel)));
-        let to = self.work_dir.join(temp::sanitize_relative(Path::new(to_rel)));
+        let to = self
+            .work_dir
+            .join(temp::sanitize_relative(Path::new(to_rel)));
         if !from.exists() {
             return Ok(());
         }
@@ -513,6 +512,21 @@ impl ArchiveSession {
         self.overlay.sync_from(self.fs_tree.tree());
         Ok(())
     }
+}
+
+/// The session's working directory: a sweep of the predictable stale
+/// directory runs first (previous run/instance leakage must never leak into
+/// the new overlay); when the sweep cannot take (a held file, a Defender
+/// scan stands on it), the directory falls back to the perturbed id and the
+/// stale original is left for the next successful sweep.
+fn fresh_session_dir(id: u64) -> PathBuf {
+    let work_dir = temp::session_dir(id);
+    if std::fs::remove_dir_all(&work_dir).is_ok() {
+        return work_dir;
+    }
+    let fallback = temp::session_dir(id.wrapping_add(0x5f3759df));
+    let _ = std::fs::remove_dir_all(&fallback);
+    fallback
 }
 
 impl Drop for ArchiveSession {

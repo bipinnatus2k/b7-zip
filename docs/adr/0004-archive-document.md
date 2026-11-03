@@ -24,7 +24,7 @@
 6. **竖切与里程碑**：
    - **DL1 读路径**：打开→浏览闭环——异步打开、三态、密码重试、explorer 表、Breadcrumb 导航（含 Activated 进目录）、状态摘要、单 Tab 规则。无编辑无作业。
    - **DL2 作业入口**：工具栏段接 Test verb（TestActiveArchive → TestJob）与解压（整包 + **选择区**：explorer `SelectionChanged` → 行索引 → `ExtractJob::items`，复用 M4 对话框并预填）；`ExtractSelected`/`TestActiveArchive` 动作获得真实 handler。
-   - **DL3 编辑闭环**：ExplorerCommand 的 Delete/Rename → session 方法（同步快编辑判据）；拖入/AddFiles → session 添加；变更列表 UI（`session.changes()` 行 + 逐行 Discard）；提交走 **Jobs**——`task` 新增 `JobSpec::Update { archive, ops }`（EngineOp 补 serde，runner 加分支，executor 免费获得），进度/取消/完成提示全部复用 ADR-0003 面。
+   - **DL3 编辑闭环**（提交闭环=DL3a 已实施，删改/拖入=DL3b 待做）：提交走 **Jobs**——`task` 新增 `JobSpec::Update { archive, ops }`（EngineOp 补 serde、runner 分支、executor 免费获得，JOB_FILE_VERSION 升 2 让旧 executor 干净拒绝）；session 拆出 `prepare_commit`（重列 stale 索引 + changeset→ops）/`complete_commit`（**apply_committed 部分折叠**——提交飞行中的新编辑保持 dirty 不误折 + 重列索引），失败/取消的 job 回落标 `mark_indices_stale`（半改归档禁用旧索引）。文档层编排：一次提交一个 Update 作业、pending 去重（同一快照不可双发）、pane 的 save Task 经 oneshot 拿到收尾结果。已知边界：Update 是单次引擎调用——无进度事件、无中途取消回点，作业面板以不定态进度条呈现，取消只在调用边界生效；提交被拒（引擎中途死掉）在工具栏路径仅记日志，用户可见提示由作业管线自身承载（降级提示的 toast 化归 DL4 一并裁决）。变更列表 UI（hosted 面板：`session.changes()` 行 + 逐行放弃）与工具栏 提交（dirty 门）/变更 按钮已落。
    - **DL4 P8 余项**：预览栏、注释 Tab、属性对话框、工作区模式（open_blank + CompressItemsJob 导出）。
 7. **CONTEXT.md**：「压缩文档」词条已覆盖概念，不新增词条；实现名词（ArchiveDocument）不进词汇表。
 

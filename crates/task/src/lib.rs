@@ -9,12 +9,11 @@ pub mod runner;
 pub mod traits;
 
 pub use job::{
-    AddItem, FormatSpec, JobFile, JobFileError, JobSpec, JOB_FILE_VERSION, LevelSpec,
-    OverwriteSpec,
+    AddItem, FormatSpec, JOB_FILE_VERSION, JobFile, JobFileError, JobSpec, LevelSpec, OverwriteSpec,
 };
 pub use jobs::{
     CompressItemsJob, CompressJob, CompressOptions, DeleteJob, ExtractJob, ExtractOptions,
-    JobHandle, Jobs, MissingField, RenameJob, TestJob,
+    JobHandle, Jobs, MissingField, RenameJob, TestJob, UpdateJob,
 };
 pub use runner::{CancelFlag, TaskErrorKind, TaskEvent, TaskRunner, changeset_to_ops};
 
@@ -59,7 +58,12 @@ mod tests {
         cs.deletions.push(vfs::DeleteOp { archive_index: 3 });
         let ops = changeset_to_ops(&cs);
         assert_eq!(ops.len(), 2);
-        assert!(matches!(&ops[0], bit7z_rs::EngineOp::Add { archive_path, .. } if archive_path == "new.txt"));
-        assert!(matches!(&ops[1], bit7z_rs::EngineOp::Delete { archive_index: 3 }));
+        assert!(
+            matches!(&ops[0], bit7z_rs::EngineOp::Add { archive_path, .. } if archive_path == "new.txt")
+        );
+        assert!(matches!(
+            &ops[1],
+            bit7z_rs::EngineOp::Delete { archive_index: 3 }
+        ));
     }
 }

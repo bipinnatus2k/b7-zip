@@ -8,6 +8,7 @@
 //! through session methods, long-running engine work goes through the jobs
 //! seam (ADR-0003), one-shot queries go straight to the engine port.
 
+mod change_list;
 mod password_dialog;
 mod toolbar;
 
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use app_action::{ExtractSelected, TestActiveArchive};
-use app_services::AppServices;
+use app_services::{AppServices, Job, JobEvent, JobOutcome};
 use ely_core::buttons::Button;
 use ely_core::feedback::EmptyState;
 use ely_core::motion::ProgressBar;
@@ -26,17 +27,41 @@ use ely_core::typography::Caption;
 use explorer::explorer::{ArchiveExplorer, ExplorerEvent};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Task, Window,
-    div,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
+    Task, Window, div,
 };
 use gpui_kit::component::v_flex;
 use password::Password;
 use session::ArchiveSession;
+use smol::channel;
+use task::TaskErrorKind;
+use vfs::Changeset;
 use workspace_core::item::{Item, ItemEvent, SaveOptions};
 
 /// How often the watcher pump drains session events. Watcher traffic is
 /// low-frequency; the bar renders at 4 Hz.
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A commit in flight: its snapshot, the saver's reply, and the job id the
+/// subscription is tagged with.
+struct PendingCommit {
+    job_id: gpui::EntityId,
+    changeset: Changeset,
+    reply: channel::Sender<anyhow::Result<()>>,
+}
+
+/// The user-facing phrase for a failed job's error class (mirrors the tasks
+/// surface's copy).
+fn failure_text_from(kind: TaskErrorKind) -> &'static str {
+    match kind {
+        task::TaskErrorKind::WrongPassword => "密码不正确",
+        task::TaskErrorKind::OpenFailed => "无法打开归档",
+        task::TaskErrorKind::Corrupted => "归档已损坏",
+        task::TaskErrorKind::Io => "文件读写失败",
+        task::TaskErrorKind::Cancelled => "已取消",
+        task::TaskErrorKind::Engine | task::TaskErrorKind::Other => "",
+    }
+}
 
 /// The archive's display name: the file name, or the whole path when it
 /// has none.
@@ -109,6 +134,12 @@ pub struct ArchiveDocument {
     /// The selected entries' archive indices; empty means nothing selected
     /// (extract then covers the whole archive).
     selection: Vec<u32>,
+    /// Commits in flight: each records its changeset and the pane save
+    /// task's reply; the subscription retires itself with the job.
+    pending_commits: Vec<PendingCommit>,
+    /// Subscriptions to the in-flight commit jobs; pruned after each one
+    /// finishes (a surviving one would pin the job entity).
+    _commit_subscriptions: Vec<(gpui::EntityId, Subscription)>,
     focus: FocusHandle,
     /// The in-flight open; held so dropping the entity cancels it.
     _open_task: Option<Task<()>>,
@@ -136,6 +167,8 @@ impl ArchiveDocument {
                 state: DocumentState::Loading,
                 dirty_seen: false,
                 selection: Vec::new(),
+                pending_commits: Vec::new(),
+                _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
                 _poll: None,
@@ -150,6 +183,35 @@ impl ArchiveDocument {
     /// at most one tab per archive, matching is by path).
     pub fn archive_path(&self) -> &Path {
         &self.path
+    }
+
+    /// The editing session while the document is open. Surfaces that read
+    /// the dirty state (the change list) go through this.
+    pub(crate) fn session(&self) -> Option<&Arc<Mutex<ArchiveSession>>> {
+        match &self.state {
+            DocumentState::Ready { session, .. } => Some(session),
+            _ => None,
+        }
+    }
+
+    /// Reverts one change-list entry (the change list's 放弃 button).
+    pub(crate) fn discard_change(&mut self, id: vfs::NodeId, cx: &mut Context<Self>) {
+        let DocumentState::Ready {
+            session, explorer, ..
+        } = &self.state
+        else {
+            return;
+        };
+        let discarded = {
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.discard_change(id).is_ok()
+        };
+        if discarded {
+            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
+            cx.notify();
+        }
     }
 
     /// The explorer entity while the document is open and browsable.
@@ -297,6 +359,142 @@ impl ArchiveDocument {
             return;
         }
         extract_ui::open_for(self.path.clone(), self.selection.clone(), window, cx);
+    }
+
+    /// Begins a commit: maps the changeset to engine ops without touching
+    /// the engine, submits one `Update` job carrying the whole batch, and
+    /// watches it. `Ok(None)` — nothing dirty; `Ok(Some(answer))` — the
+    /// reply the pane's save task awaits.
+    fn begin_commit(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Option<channel::Receiver<anyhow::Result<()>>>> {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            return Ok(None);
+        };
+        let prepared = {
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session
+                .prepare_commit()
+                .map_err(|error| anyhow::anyhow!("提交准备失败：{error}"))?
+        };
+        let Some((changeset, ops)) = prepared else {
+            return Ok(None);
+        };
+        let password = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .password()
+            .cloned();
+        let spec = task::UpdateJob::new(self.path.clone(), ops).into_spec();
+        let job = AppServices::global(cx)
+            .jobs()
+            .update(cx, |jobs, cx| jobs.submit(spec, password.as_ref(), cx))
+            .map_err(|_| anyhow::anyhow!("归档引擎不可用，无法提交"))?;
+        let (reply, answer) = channel::bounded(1);
+        self._commit_subscriptions.push((
+            job.entity_id(),
+            cx.subscribe(&job, Self::on_commit_job_finished),
+        ));
+        self.pending_commits.push(PendingCommit {
+            job_id: job.entity_id(),
+            changeset,
+            reply,
+        });
+        Ok(Some(answer))
+    }
+
+    /// Fires a commit without watching it (the toolbar's 提交 button; the
+    /// job pipeline reports the outcome on its own).
+    pub(crate) fn submit_commit(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.begin_commit(cx) {
+            // The busy case self-heals (the in-flight job finishes); the
+            // engine-dead case fails through the job pipeline's own finish
+            // reporting when it can — logged here as the last resort.
+            log::warn!("commit refused: {error}");
+        }
+        cx.notify();
+    }
+
+    fn on_commit_job_finished(
+        &mut self,
+        job: Entity<Job>,
+        event: &JobEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let outcome = match event {
+            JobEvent::Finished(outcome) => outcome,
+        };
+        let Some(index) = self
+            .pending_commits
+            .iter()
+            .position(|pending| pending.job_id == job.entity_id())
+        else {
+            return;
+        };
+        let pending = self.pending_commits.remove(index);
+        // Retire this job's subscription after the handler returns.
+        let this = cx.weak_entity();
+        let retired = job.entity_id();
+        cx.defer(move |cx| {
+            this.update(cx, |document, _| {
+                document
+                    ._commit_subscriptions
+                    .retain(|(id, _)| *id != retired);
+            })
+            .ok();
+        });
+        match outcome {
+            JobOutcome::Succeeded => {
+                let DocumentState::Ready { session, .. } = &self.state else {
+                    let _ = pending.reply.try_send(Ok(()));
+                    return;
+                };
+                let session = session.clone();
+                let reply = pending.reply;
+                cx.background_spawn(async move {
+                    let folded = {
+                        let mut session = session
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        session.complete_commit(&pending.changeset)
+                    };
+                    let _ = reply
+                        .send(folded.map_err(|error| anyhow::anyhow!("提交收尾失败：{error}")))
+                        .await;
+                })
+                .detach();
+            }
+            JobOutcome::Cancelled => {
+                // Update is one engine call — cancellation takes effect at
+                // its boundaries; a half-rewritten archive still needs the
+                // index refresh.
+                if let Some(session) = self.session() {
+                    session
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .mark_indices_stale();
+                }
+                let _ = pending.reply.try_send(Err(anyhow::anyhow!("提交已取消")));
+            }
+            JobOutcome::Failed(kind, message) => {
+                if let Some(session) = self.session() {
+                    session
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .mark_indices_stale();
+                }
+                let class = failure_text_from(*kind);
+                let text = if class.is_empty() {
+                    format!("提交失败：{message}")
+                } else {
+                    format!("提交失败：{class}：{message}")
+                };
+                let _ = pending.reply.try_send(Err(anyhow::anyhow!("{text}")));
+            }
+        }
     }
 
     fn on_test_action(
@@ -466,16 +664,25 @@ impl Item for ArchiveDocument {
         self.is_dirty(cx)
     }
 
-    // Committing goes through the jobs seam with DL3's JobSpec::Update; a
-    // clean document has nothing to save.
+    // The pane's save turns into one Update job; the answer travels back
+    // through the commit's reply channel.
     fn save(
         &mut self,
         _model: Box<dyn workspace_core::ModelHandle>,
         _options: SaveOptions,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<()>> {
-        Task::ready(Err(anyhow::anyhow!("提交走作业缝，随 DL3 落地")))
+        match self.begin_commit(cx) {
+            Ok(Some(answer)) => cx.background_spawn(async move {
+                answer
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("提交任务不可达")))
+            }),
+            Ok(None) => Task::ready(Ok(())),
+            Err(error) => Task::ready(Err(error)),
+        }
     }
 
     fn save_as(
@@ -519,6 +726,8 @@ impl Item for ArchiveDocument {
                 },
                 dirty_seen: self.dirty_seen,
                 selection: self.selection.clone(),
+                pending_commits: Vec::new(),
+                _commit_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
                 _poll: None,
@@ -666,7 +875,7 @@ mod tests {
             _: &[EngineOp],
             _: Option<&Password>,
         ) -> Result<(), ArchiveError> {
-            Err(ArchiveError::UnsupportedOperation("mock".into()))
+            Ok(())
         }
 
         fn is_encrypted(&self, _: &StdPath) -> Result<bool, ArchiveError> {
@@ -854,6 +1063,90 @@ mod tests {
                 assert!(document.selection.is_empty());
             });
         });
+    }
+
+    #[gpui::test]
+    fn commit_runs_through_the_update_job_and_folds(cx: &mut gpui::TestAppContext) {
+        use app_services::{ArchiveAvailability, JobOutcome, JobPhase};
+        use session::SessionStore;
+
+        cx.update(|cx| {
+            app_services::install_for_test(
+                cx,
+                ArchiveAvailability::Ready(std::sync::Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                })),
+            );
+        });
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+
+        // Make the session dirty through the session's own ingest path.
+        let src = std::env::temp_dir().join(format!(
+            "b7zfm-dl3-src-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(&src, b"content").expect("write");
+        cx.update(|cx| {
+            document.update(cx, |document, _| {
+                let session = document.session().expect("ready").clone();
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session
+                    .ingest_file(&src, "new.txt")
+                    .expect("ingests into the work dir");
+            });
+            assert!(document.read(cx).is_dirty(cx), "ingest dirtied the session");
+
+            // The commit goes out as one Update job and folds back.
+            document.update(cx, |document, cx| document.submit_commit(cx));
+        });
+        let jobs = cx.update(|cx| app_services::AppServices::global(cx).jobs().clone());
+        advance_until(cx, |cx| {
+            !document.read(cx).is_dirty(cx) && jobs.read(cx).active().is_empty()
+        });
+        cx.update(|cx| {
+            let jobs = jobs.read(cx);
+            assert!(jobs.active().is_empty());
+            let finished = jobs.recent().back().expect("the commit job finished");
+            assert_eq!(
+                finished.read(cx).phase(),
+                &JobPhase::Finished(JobOutcome::Succeeded)
+            );
+            assert!(finished.read(cx).title().contains("正在提交"));
+            // The fold leaves no pending commits behind.
+            assert!(document.read(cx).pending_commits.is_empty());
+        });
+
+        let _ = std::fs::remove_file(&src);
+        let _ = SessionStore::new();
+    }
+
+    #[gpui::test]
+    fn change_list_rows_track_the_session(cx: &mut gpui::TestAppContext) {
+        use change_list::ChangeListPanel;
+
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        let panel = cx.update(|cx| cx.new(|cx| ChangeListPanel::new(document.downgrade(), cx)));
+        cx.update(|cx| {
+            assert!(panel.read(cx).rows(cx).is_empty(), "clean session");
+            // A dirty session shows one row per change.
+            let src = std::env::temp_dir().join("b7zfm-dl3-panel-src.txt");
+            std::fs::write(&src, b"x").expect("write");
+            document.update(cx, |document, _| {
+                let session = document.session().expect("ready").clone();
+                session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .ingest_file(&src, "added.txt")
+                    .expect("ingests");
+            });
+            assert_eq!(panel.read(cx).rows(cx).len(), 1);
+        });
+        let _ = std::fs::remove_file(std::env::temp_dir().join("b7zfm-dl3-panel-src.txt"));
     }
 
     #[test]

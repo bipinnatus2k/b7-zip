@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Current job file schema version.
-pub const JOB_FILE_VERSION: u32 = 1;
+pub const JOB_FILE_VERSION: u32 = 2;
 
 /// A job file: schema version + id + the operation to perform.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -155,6 +155,13 @@ pub enum JobSpec {
         encrypt_headers: bool,
         password_hint: bool,
     },
+    /// Applies a batch of engine operations to an existing archive (the
+    /// session commit path: a whole changeset in one rewrite).
+    Update {
+        archive: PathBuf,
+        ops: Vec<bit7z_rs::EngineOp>,
+        password_hint: bool,
+    },
     /// Creates a new archive from an explicit fs-path → archive-path item
     /// list (the workspace-mode export; each item's name inside the archive
     /// is chosen by the workspace, unlike `Compress`).
@@ -211,6 +218,7 @@ impl JobSpec {
             | JobSpec::CompressItems { password_hint, .. }
             | JobSpec::Test { password_hint, .. }
             | JobSpec::Add { password_hint, .. }
+            | JobSpec::Update { password_hint, .. }
             | JobSpec::Delete { password_hint, .. }
             | JobSpec::Rename { password_hint, .. }
             | JobSpec::NewFolder { password_hint, .. } => *password_hint = hint,

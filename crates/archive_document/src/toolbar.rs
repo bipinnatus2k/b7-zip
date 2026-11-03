@@ -2,7 +2,7 @@
 //! breadcrumb. It views the active tab and shows itself only while an
 //! archive document is front-and-center.
 
-use crate::{ArchiveDocument, display_name};
+use crate::ArchiveDocument;
 use ely_core::buttons::{Button, IconButton};
 use ely_core::navigation::{Breadcrumb, Crumb};
 use ely_core::primitives::IconName;
@@ -11,7 +11,7 @@ use gpui::{
     Window, div,
 };
 use gpui_kit::component::h_flex;
-use workspace_core::item::ItemHandle;
+use workspace_core::item::{Item, ItemHandle};
 use workspace_core::toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
 /// The breadcrumb and navigate-up control for the active archive document.
@@ -64,7 +64,7 @@ impl ToolbarItemView for DocumentToolbarItem {
 }
 
 impl Render for DocumentToolbarItem {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(document) = self.document.as_ref().and_then(|weak| weak.upgrade()) else {
             return div().into_any_element();
         };
@@ -129,7 +129,27 @@ impl Render for DocumentToolbarItem {
                     },
                 ),
             ))
-            .child(h_flex().gap_1().items_center().child(actions).child(test))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(actions)
+                    .child(test)
+                    .child({
+                        let document = document.clone();
+                        Button::new("toolbar-commit", "提交")
+                            .disabled(!document.read(cx).is_dirty(cx))
+                            .on_click(move |_, _, cx| {
+                                document.update(cx, |document, cx| document.submit_commit(cx));
+                            })
+                    })
+                    .child({
+                        let document = document.clone();
+                        Button::new("toolbar-changes", "变更").on_click(move |_, window, cx| {
+                            super::change_list::open(document.downgrade(), window, cx);
+                        })
+                    }),
+            )
             .into_any_element()
     }
 }

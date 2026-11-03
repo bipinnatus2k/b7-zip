@@ -246,8 +246,10 @@ impl From<String> for ArchiveError {
     }
 }
 
-/// A single edit operation to apply to an open archive.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A single edit operation to apply to an open archive. Serializable so
+/// the `Update` job spec can carry a whole changeset across a job file
+/// (the executor applies the same ops out-of-process).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EngineOp {
     /// Add a file from disk at `fs_path` into the archive at `archive_path`.
     Add {

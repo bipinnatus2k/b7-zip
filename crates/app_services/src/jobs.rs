@@ -369,6 +369,7 @@ pub(crate) fn derive_title(spec: &JobSpec) -> SharedString {
         JobSpec::Extract { archive, .. } => format!("正在解压 {}", name(archive)).into(),
         JobSpec::Test { archive, .. } => format!("正在测试 {}", name(archive)).into(),
         JobSpec::Add { archive, .. } => format!("正在添加到 {}", name(archive)).into(),
+        JobSpec::Update { archive, .. } => format!("正在提交 {} 的变更", name(archive)).into(),
         JobSpec::Delete { archive, .. } => format!("正在删除 {} 中的条目", name(archive)).into(),
         JobSpec::Rename { archive, .. } => format!("正在重命名 {} 中的条目", name(archive)).into(),
         JobSpec::NewFolder { archive, .. } => {

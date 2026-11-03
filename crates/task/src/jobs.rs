@@ -12,7 +12,10 @@
 //! on gpui, so none of these types can grow view code.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc::{Receiver, SyncSender}};
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{Receiver, SyncSender},
+};
 
 use bit7z_rs::ArchiveEngine;
 use password::Password;
@@ -42,8 +45,12 @@ impl Jobs {
         let engine = self.engine.as_ref()?;
         let cancel = Arc::new(AtomicBool::new(false));
         let pause = Arc::new(AtomicBool::new(false));
-        let events =
-            TaskRunner::new(engine.clone()).run_with_controls(spec, password, cancel.clone(), pause.clone());
+        let events = TaskRunner::new(engine.clone()).run_with_controls(
+            spec,
+            password,
+            cancel.clone(),
+            pause.clone(),
+        );
         Some(JobHandle {
             events,
             cancel,
@@ -108,7 +115,11 @@ impl JobHandle {
     /// Answers the pending overwrite question. `false` when there was
     /// nothing pending.
     pub fn answer_conflict(&self, overwrite: bool) -> bool {
-        let reply = self.conflict.lock().expect("job handle lock poisoned").take();
+        let reply = self
+            .conflict
+            .lock()
+            .expect("job handle lock poisoned")
+            .take();
         match reply {
             Some(reply) => reply.send(overwrite).is_ok(),
             None => false,
@@ -230,7 +241,10 @@ pub struct CompressJob {
 }
 
 impl CompressJob {
-    pub fn new(source: impl Into<std::path::PathBuf>, target: impl Into<std::path::PathBuf>) -> Self {
+    pub fn new(
+        source: impl Into<std::path::PathBuf>,
+        target: impl Into<std::path::PathBuf>,
+    ) -> Self {
         Self {
             source: source.into(),
             target: target.into(),
@@ -334,6 +348,32 @@ impl ExtractOptions {
     pub const SETTINGS_KEY: &'static str = "extract";
 }
 
+/// Builder for applying an operation batch to an existing archive (the
+/// session commit; parameter-complete through `new` — the session maps its
+/// own changeset, nothing here defaults).
+#[derive(Clone)]
+pub struct UpdateJob {
+    archive: std::path::PathBuf,
+    ops: Vec<bit7z_rs::EngineOp>,
+}
+
+impl UpdateJob {
+    pub fn new(archive: impl Into<std::path::PathBuf>, ops: Vec<bit7z_rs::EngineOp>) -> Self {
+        Self {
+            archive: archive.into(),
+            ops,
+        }
+    }
+
+    pub fn into_spec(self) -> JobSpec {
+        JobSpec::Update {
+            archive: self.archive,
+            ops: self.ops,
+            password_hint: false,
+        }
+    }
+}
+
 /// Builder for deleting entries. Parameter-complete through `new` —
 /// this operation has no defaults, the type only unifies the submission
 /// vocabulary with the form-shaped jobs.
@@ -345,7 +385,10 @@ pub struct DeleteJob {
 
 impl DeleteJob {
     pub fn new(archive: impl Into<std::path::PathBuf>, indices: Vec<u32>) -> Self {
-        Self { archive: archive.into(), indices }
+        Self {
+            archive: archive.into(),
+            indices,
+        }
     }
 
     pub fn into_spec(self) -> JobSpec {
@@ -367,7 +410,11 @@ pub struct RenameJob {
 
 impl RenameJob {
     pub fn new(archive: impl Into<std::path::PathBuf>, index: u32, new_path: String) -> Self {
-        Self { archive: archive.into(), index, new_path }
+        Self {
+            archive: archive.into(),
+            index,
+            new_path,
+        }
     }
 
     pub fn into_spec(self) -> JobSpec {
@@ -388,7 +435,9 @@ pub struct TestJob {
 
 impl TestJob {
     pub fn new(archive: impl Into<std::path::PathBuf>) -> Self {
-        Self { archive: archive.into() }
+        Self {
+            archive: archive.into(),
+        }
     }
 
     pub fn into_spec(self) -> JobSpec {
@@ -458,6 +507,7 @@ impl CompressItemsJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::job::JobFile;
     use std::path::PathBuf;
     use std::sync::mpsc::channel;
 
@@ -511,9 +561,51 @@ mod tests {
 
         let handle = JobHandle::replay(rx);
         handle.conflict_pending(reply_tx);
-        assert!(handle.answer_conflict(false), "the first answer consumes the pending question");
+        assert!(
+            handle.answer_conflict(false),
+            "the first answer consumes the pending question"
+        );
         assert!(!handle.answer_conflict(true), "nothing pending after it");
         assert_eq!(reply_rx.try_recv(), Ok(false));
+    }
+
+    #[test]
+    fn update_builder_maps_the_operation_batch() {
+        let ops = vec![
+            bit7z_rs::EngineOp::Delete { archive_index: 3 },
+            bit7z_rs::EngineOp::Add {
+                fs_path: PathBuf::from("C:/w/a.txt"),
+                archive_path: "a.txt".into(),
+            },
+        ];
+        let spec = UpdateJob::new("C:/a.7z", ops.clone()).into_spec();
+        match spec {
+            JobSpec::Update {
+                archive,
+                ops: mapped,
+                password_hint,
+            } => {
+                assert_eq!(archive, PathBuf::from("C:/a.7z"));
+                assert_eq!(mapped, ops);
+                assert!(!password_hint);
+            }
+            other => panic!("wrong spec: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn update_spec_round_trips_through_a_job_file() {
+        let spec = JobSpec::Update {
+            archive: PathBuf::from("C:/a.7z"),
+            ops: vec![bit7z_rs::EngineOp::Rename {
+                archive_index: 2,
+                new_path: "b.txt".into(),
+            }],
+            password_hint: true,
+        };
+        let file = JobFile::new("job-2", spec);
+        let parsed = JobFile::from_json(&file.to_json().expect("serializes")).expect("parses");
+        assert_eq!(parsed, file);
     }
 
     #[test]

@@ -26,7 +26,9 @@ gpui_util.workspace = true
 log.workspace = true
 password.workspace = true
 session.workspace = true
+smol.workspace = true
 task.workspace = true
+vfs.workspace = true
 workspace_core.workspace = true
 
 [features]
