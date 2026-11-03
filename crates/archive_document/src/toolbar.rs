@@ -2,7 +2,7 @@
 //! breadcrumb. It views the active tab and shows itself only while an
 //! archive document is front-and-center.
 
-use crate::ArchiveDocument;
+use crate::{ArchiveDocument, display_name as display_name_of};
 use ely_core::buttons::{Button, IconButton};
 use ely_core::navigation::{Breadcrumb, Crumb};
 use ely_core::primitives::IconName;
@@ -73,17 +73,11 @@ impl Render for DocumentToolbarItem {
             return div().into_any_element();
         };
         let document_read = document.read(cx);
-        let root_label: SharedString = document_read
-            .archive_path()
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned().into())
-            .unwrap_or_else(|| {
-                document_read
-                    .archive_path()
-                    .to_string_lossy()
-                    .into_owned()
-                    .into()
-            });
+        let root_label: SharedString = if document_read.is_blank() {
+            "新建工作区".into()
+        } else {
+            display_name_of(document_read.archive_path())
+        };
         let current = explorer.read(cx).current_path().to_string();
 
         let mut crumbs = vec![Crumb::new("", root_label)];
@@ -108,18 +102,25 @@ impl Render for DocumentToolbarItem {
         let select = explorer.clone();
         let has_comment = document.read(cx).comment().value().is_some();
 
-        let actions = {
+        let blank = document_read.is_blank();
+        let actions = (!blank).then(|| {
             let document = document.clone();
             Button::new("toolbar-extract", "解压…").on_click(move |_, window, cx| {
                 document.update(cx, |document, cx| document.open_extract(window, cx));
             })
-        };
-        let test = {
+        });
+        let test = (!blank).then(|| {
             let document = document.clone();
             Button::new("toolbar-test", "测试").on_click(move |_, _, cx| {
                 document.update(cx, |document, cx| document.submit_test(cx));
             })
-        };
+        });
+        let export = blank.then(|| {
+            let document = document.clone();
+            Button::new("toolbar-export", "导出…").on_click(move |_, window, cx| {
+                document.update(cx, |document, cx| document.submit_export(cx));
+            })
+        });
         let properties = {
             let document = document.clone();
             Button::new("toolbar-properties", "属性").on_click(move |_, _, cx| {
@@ -148,18 +149,19 @@ impl Render for DocumentToolbarItem {
                 h_flex()
                     .gap_1()
                     .items_center()
-                    .child(actions)
-                    .child(test)
+                    .children(actions)
+                    .children(test)
+                    .children(export)
                     .child(properties)
                     .children(comment)
-                    .child({
+                    .children((!blank).then(|| {
                         let document = document.clone();
                         Button::new("toolbar-commit", "提交")
                             .disabled(!document.read(cx).is_dirty(cx))
                             .on_click(move |_, _, cx| {
                                 document.update(cx, |document, cx| document.submit_commit(cx));
                             })
-                    })
+                    }))
                     .child({
                         let document = document.clone();
                         Button::new("toolbar-changes", "变更").on_click(move |_, window, cx| {

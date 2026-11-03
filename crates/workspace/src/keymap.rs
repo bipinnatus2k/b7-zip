@@ -13,9 +13,9 @@
 //!   match anywhere in the window.
 
 use app_action::{
-    AddFiles, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces, ExtractSelected,
-    NavigateUp, NewArchiveDialog, NewFolder, NewWorkspaceDialog, OpenArchiveDialog, RenameEntry,
-    SelectAllEntries, ShowProperties, TestActiveArchive,
+    AddFiles, CopySelectedPaths, DeleteSelected, DiffWithBase, DiffWorkspaces, ExportWorkspace,
+    ExtractSelected, NavigateUp, NewArchiveDialog, NewFolder, NewWorkspaceDialog,
+    OpenArchiveDialog, RenameEntry, SelectAllEntries, ShowProperties, TestActiveArchive,
 };
 use gpui::{App, KeyBinding};
 use gpui_kit::component::dock::ToggleZoom;
@@ -28,7 +28,7 @@ pub(crate) const WORKSPACE_CONTEXT: &str = app_action::WORKSPACE_KEY_CONTEXT;
 /// Number of [`BINDINGS`] [`bindings()`] returns; the test keeps the table and
 /// its documentation honest when rows are added or removed.
 #[cfg(test)]
-const BINDING_COUNT: usize = 22;
+const BINDING_COUNT: usize = 23;
 
 /// The default table, test-visible so its size and ordering stay pinned.
 fn bindings() -> Vec<KeyBinding> {
@@ -62,6 +62,7 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-a", SelectAllEntries, context),
         KeyBinding::new("alt-a", AddFiles, context),
         KeyBinding::new("alt-t", TestActiveArchive, context),
+        KeyBinding::new("alt-e", ExportWorkspace, context),
         KeyBinding::new("alt-d", DiffWithBase, context),
         KeyBinding::new("alt-p", ShowProperties, context),
         KeyBinding::new("alt-c", DiffWorkspaces, context),

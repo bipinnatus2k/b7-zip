@@ -263,6 +263,45 @@ fn deleting_entries_commits_and_renumbers() {
 }
 
 #[test]
+fn workspace_mode_manifest_lists_the_work_dir_files() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    temp::register_temp_root(dir.path().join("temp7")).unwrap();
+
+    let blank = ArchiveSession::open_blank(701, engine.clone()).expect("blank");
+    assert!(blank.export_manifest().is_empty(), "nothing ingested yet");
+
+    // Two files, ingested out of order: the manifest sorts by archive path.
+    let a = std::env::temp_dir().join("b7zfm-dl4-manifest-a.txt");
+    let b = std::env::temp_dir().join("b7zfm-dl4-manifest-b.txt");
+    std::fs::write(&a, b"AAA").unwrap();
+    std::fs::write(&b, b"BBB").unwrap();
+    let mut manifest_session = ArchiveSession::open_blank(702, engine.clone()).expect("blank 2");
+    manifest_session.ingest_file(&b, "b.txt").expect("ingest b");
+    manifest_session.ingest_file(&a, "a.txt").expect("ingest a");
+    let manifest = manifest_session.export_manifest();
+    let names: Vec<&str> = manifest
+        .iter()
+        .map(|item| item.archive_path.as_str())
+        .collect();
+    assert_eq!(names, vec!["a.txt", "b.txt"], "names: {names:?}");
+    for item in &manifest {
+        assert!(item.fs_path.exists(), "{}", item.fs_path.display());
+        assert!(
+            item.fs_path.starts_with(manifest_session.work_dir()),
+            "fs path stays inside the session work dir"
+        );
+    }
+    let _ = std::fs::remove_file(&a);
+    let _ = std::fs::remove_file(&b);
+}
+
+#[test]
 fn session_store_roundtrip() {
     let _engine_guard = engine_lock();
     let _process_guard = engine_process_lock();

@@ -447,6 +447,30 @@ impl ArchiveSession {
         Ok(target)
     }
 
+    /// The export manifest (workspace mode): every file under the working
+    /// directory as `(absolute fs path, archive-relative path)` pairs,
+    /// sorted by archive path. Folders take part only through the files
+    /// they contain (bit7z writes explicit files), so an empty workspace
+    /// answers an empty manifest.
+    pub fn export_manifest(&self) -> Vec<task::AddItem> {
+        let mut items: Vec<task::AddItem> = self
+            .overlay
+            .working()
+            .nodes()
+            .iter()
+            .filter(|(_, node)| !node.is_directory)
+            .filter_map(|(id, _)| self.overlay.working().path_of(*id).map(|path| (path, *id)))
+            .map(|(path, _)| task::AddItem {
+                fs_path: self
+                    .work_dir
+                    .join(temp::sanitize_relative(Path::new(&path))),
+                archive_path: path,
+            })
+            .collect();
+        items.sort_by(|a, b| a.archive_path.cmp(&b.archive_path));
+        items
+    }
+
     /// Reads an uncommitted entry's working-directory copy (the preview
     /// surface for added-but-not-yet-committed files, the counterpart of
     /// `ingest_file`'s sanitize rules).
@@ -510,7 +534,8 @@ impl ArchiveSession {
         self.overlay_mut()
             .rename_path(from, to)
             .map_err(|error| error.to_string())?;
-        self.rename_work_dir_entry(from, to).map_err(|error| error.to_string())
+        self.rename_work_dir_entry(from, to)
+            .map_err(|error| error.to_string())
     }
 
     /// Discard pending edits (revert overlay to base).

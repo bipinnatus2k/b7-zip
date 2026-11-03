@@ -56,6 +56,27 @@ struct PendingCommit {
     reply: channel::Sender<anyhow::Result<()>>,
 }
 
+/// An export in flight (workspace mode): the job's identity and the pane
+/// save task's reply; the subscription retires itself with the job.
+struct PendingExport {
+    job_id: gpui::EntityId,
+    reply: channel::Sender<anyhow::Result<()>>,
+}
+
+/// A blank document's export format derives from the chosen extension:
+/// `.zip` writes a zip, everything else becomes 7z.
+fn export_format(target: &std::path::Path) -> task::FormatSpec {
+    match target
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("zip") => task::FormatSpec::Zip,
+        _ => task::FormatSpec::SevenZip,
+    }
+}
+
 /// The user-facing phrase for a failed job's error class (mirrors the tasks
 /// surface's copy).
 fn failure_text_from(kind: TaskErrorKind) -> &'static str {
@@ -133,8 +154,13 @@ enum DocumentState {
 /// One opened archive as a tab. Render entity: the state machine, the
 /// session handle and the explorer live here.
 pub struct ArchiveDocument {
+    /// The archive's path; empty for a blank (workspace-mode) document
+    /// until it has been exported.
     path: PathBuf,
-    engine: Arc<dyn bit7z_rs::ArchiveEngine>,
+    /// Workspace-mode document: no backing archive; edits leave through an
+    /// `Export` (CompressItems job) instead of an Update commit.
+    blank: bool,
+    pub(crate) engine: Arc<dyn bit7z_rs::ArchiveEngine>,
     state: DocumentState,
     dirty_seen: bool,
     /// The selected entries' archive indices; empty means nothing selected
@@ -161,9 +187,14 @@ pub struct ArchiveDocument {
     /// Commits in flight: each records its changeset and the pane save
     /// task's reply; the subscription retires itself with the job.
     pending_commits: Vec<PendingCommit>,
+    /// Exports in flight (blank documents only).
+    pending_exports: Vec<PendingExport>,
     /// Subscriptions to the in-flight commit jobs; pruned after each one
     /// finishes (a surviving one would pin the job entity).
     _commit_subscriptions: Vec<(gpui::EntityId, Subscription)>,
+    /// Subscriptions to the in-flight export jobs; retired like the
+    /// commit's.
+    _export_subscriptions: Vec<(gpui::EntityId, Subscription)>,
     focus: FocusHandle,
     /// The in-flight open; held so dropping the entity cancels it.
     _open_task: Option<Task<()>>,
@@ -205,6 +236,7 @@ impl ArchiveDocument {
         cx.new(|cx| {
             let mut document = Self {
                 path: path.clone(),
+                blank: false,
                 engine,
                 state: DocumentState::Loading,
                 dirty_seen: false,
@@ -216,7 +248,9 @@ impl ArchiveDocument {
                 preview_generation: 0,
                 comment: comment::CommentState::Loading,
                 pending_commits: Vec::new(),
+                pending_exports: Vec::new(),
                 _commit_subscriptions: Vec::new(),
+                _export_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
                 _poll: None,
@@ -225,6 +259,43 @@ impl ArchiveDocument {
             document.start_open(None, cx);
             document
         })
+    }
+
+    /// Opens a blank workspace-mode document (ADR-0004 DL4, P8's「工作区
+    /// 模式」): an empty base, edits leave through the export flow. No path
+    /// identity yet — many blank tabs may coexist.
+    pub fn open_blank(engine: Arc<dyn bit7z_rs::ArchiveEngine>, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| {
+            let mut document = Self {
+                path: PathBuf::new(),
+                blank: true,
+                engine,
+                state: DocumentState::Loading,
+                dirty_seen: false,
+                selection: Vec::new(),
+                sessions: sessions_registry(cx),
+                registered_session: None,
+                preview: None,
+                preview_cache: preview::PreviewCache::default(),
+                preview_generation: 0,
+                comment: comment::CommentState::Loaded(None),
+                pending_commits: Vec::new(),
+                pending_exports: Vec::new(),
+                _commit_subscriptions: Vec::new(),
+                _export_subscriptions: Vec::new(),
+                focus: cx.focus_handle(),
+                _open_task: None,
+                _poll: None,
+                _subscriptions: Vec::new(),
+            };
+            document.start_open_blank(cx);
+            document
+        })
+    }
+
+    /// Whether this is a blank (workspace-mode) document.
+    pub fn is_blank(&self) -> bool {
+        self.blank
     }
 
     /// The archive path — the document's identity (CONTEXT.md 压缩文档:
@@ -282,7 +353,13 @@ impl ArchiveDocument {
     /// One-line status-bar summary.
     pub fn status_summary(&self, _cx: &App) -> SharedString {
         match &self.state {
-            DocumentState::Loading => "正在打开…".into(),
+            DocumentState::Loading => {
+                if self.blank {
+                    "正在创建工作区…".into()
+                } else {
+                    "正在打开…".into()
+                }
+            }
             DocumentState::Failed { failure } => failure.text(),
             DocumentState::Ready { session, .. } => {
                 let count = session
@@ -316,6 +393,31 @@ impl ArchiveDocument {
         let path = self.path.clone();
         let opened = cx.background_spawn(async move {
             ArchiveSession::open(session::next_archive_id(), engine, &path, password.as_ref())
+        });
+        self._open_task = Some(cx.spawn(async move |this, cx| {
+            let result = opened.await;
+            this.update(cx, |document, cx| document.on_opened(result, cx))
+                .ok();
+        }));
+    }
+
+    async fn spawn_blank(
+        engine: Arc<dyn bit7z_rs::ArchiveEngine>,
+    ) -> Result<ArchiveSession, session::SessionError> {
+        ArchiveSession::open_blank(session::next_archive_id(), engine)
+    }
+
+    /// Kicks a blank workspace-mode document's session creation off in the
+    /// background, mirroring the open path.
+    fn start_open_blank(&mut self, cx: &mut Context<Self>) {
+        self._subscriptions.clear();
+        self.dirty_seen = false;
+        self.deregister_session();
+        self.state = DocumentState::Loading;
+        self.transitioned(cx);
+        let engine = self.engine.clone();
+        let opened = cx.background_spawn(async move {
+            ArchiveSession::open_blank(session::next_archive_id(), engine)
         });
         self._open_task = Some(cx.spawn(async move |this, cx| {
             let result = opened.await;
@@ -395,6 +497,11 @@ impl ArchiveDocument {
     /// The shell's test verb for this document (alt-t / toolbar): submits an
     /// integrity test with the session's password.
     pub(crate) fn submit_test(&mut self, cx: &mut Context<Self>) {
+        if self.blank {
+            // Workspace-mode documents have no base archive to test; their
+            // usable verb is the export.
+            return;
+        }
         let DocumentState::Ready { session, .. } = &self.state else {
             return;
         };
@@ -420,7 +527,8 @@ impl ArchiveDocument {
     /// The shell's extract verb for this document (f5 / toolbar): opens the
     /// extract dialog pre-filled with the selection, or the whole archive.
     pub(crate) fn open_extract(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state, DocumentState::Ready { .. }) {
+        if !matches!(self.state, DocumentState::Ready { .. }) || self.blank {
+            // A workspace-mode document has no base archive to extract.
             return;
         }
         extract_ui::open_for(self.path.clone(), self.selection.clone(), window, cx);
@@ -435,6 +543,9 @@ impl ArchiveDocument {
         &mut self,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<Option<channel::Receiver<anyhow::Result<()>>>> {
+        if self.blank {
+            return Err(anyhow::anyhow!("空白工作区用「导出…」写出，不走提交"));
+        }
         let DocumentState::Ready { session, .. } = &self.state else {
             return Ok(None);
         };
@@ -660,6 +771,197 @@ impl ArchiveDocument {
         }
     }
 
+    // -----------------------------------------------------------------
+    // Export (ADR-0004 DL4 / P8「工作区模式」): a blank document's edits
+    // leave through one CompressItems job to a path chosen in the save
+    // dialog; the format derives from the chosen extension.
+    // -----------------------------------------------------------------
+
+    /// Starts the export flow: gathers the manifest on demand, asks for the
+    /// target with the save dialog, then submits one CompressItems job and
+    /// awaits it. `Ctrl+S` on a blank document and the ExportWorkspace
+    /// action share this. A cancelled dialog answers `Ok(())` — cancelled
+    /// saves are no-ops, not failures.
+    pub(crate) fn begin_export(&mut self, cx: &mut Context<Self>) -> Task<anyhow::Result<()>> {
+        if !self.blank {
+            return Task::ready(Err(anyhow::anyhow!("只有空白工作区可导出")));
+        }
+        if !matches!(self.state, DocumentState::Ready { .. }) {
+            return Task::ready(Err(anyhow::anyhow!("工作区尚未就绪")));
+        }
+        let ready = self.export_manifest_is_nonempty(cx);
+        if !ready {
+            let toast = Toast::new("工作区为空")
+                .body("添加条目后再导出。")
+                .severity(Severity::Warning);
+            self.announce_toast(toast, cx);
+            return Task::ready(Err(anyhow::anyhow!("工作区为空，无可导出条目")));
+        }
+        let (reply, answer) = channel::bounded(1);
+        let chosen = cx.prompt_for_new_path(std::path::Path::new(""), None);
+        cx.spawn(async move |this, cx| {
+            let picked = chosen
+                .await
+                .unwrap_or(Err(anyhow::anyhow!("选择目标时取消")));
+            this.update(cx, |document, cx| {
+                document.receive_export_path(picked, reply, cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.background_spawn(async move {
+            answer
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("导出任务不可达")))
+        })
+    }
+
+    /// The manifest probe for the empty-workspace veto (kept out of
+    /// `begin_export`'s Task so the veto toasts before any dialog).
+    fn export_manifest_is_nonempty(&mut self, _cx: &mut Context<Self>) -> bool {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            return false;
+        };
+        let manifest = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .export_manifest();
+        !manifest.is_empty()
+    }
+
+    /// Fires the export without awaiting it: the job pipeline reports the
+    /// outcome through toasts on its own.
+    pub(crate) fn submit_export(&mut self, cx: &mut Context<Self>) {
+        // Refusals toast and return their Task in begin_export; the
+        // submitted job pipeline announces its own outcome.
+        self.begin_export(cx).detach();
+        cx.notify();
+    }
+
+    /// A picked path turns into one CompressItems job; blank cancellation
+    /// replies `Ok` so a save prompt closes quietly.
+    pub(crate) fn receive_export_path(
+        &mut self,
+        picked: anyhow::Result<Option<std::path::PathBuf>>,
+        reply: channel::Sender<anyhow::Result<()>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(picked) = picked else {
+            // A failed dialog is a failed save from the pane's view.
+            let _ = reply.try_send(Err(picked.unwrap_err()));
+            return;
+        };
+        let Some(target) = picked else {
+            let _ = reply.try_send(Ok(()));
+            return;
+        };
+        let manifest = {
+            let DocumentState::Ready { session, .. } = &self.state else {
+                let _ = reply.try_send(Err(anyhow::anyhow!("工作区未就绪")));
+                return;
+            };
+            session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .export_manifest()
+        };
+        if manifest.is_empty() {
+            self.announce_toast(
+                Toast::new("工作区为空")
+                    .body("添加条目后再导出。")
+                    .severity(Severity::Warning),
+                cx,
+            );
+            let _ = reply.try_send(Err(anyhow::anyhow!("工作区为空，无可导出条目")));
+            return;
+        }
+        let format = export_format(&target);
+        let spec = task::CompressItemsJob::new(&target)
+            .items(manifest)
+            .format(format)
+            .into_spec();
+        let Ok(spec) = spec else {
+            // CompressItems' veto — the manifest was re-checked above, so
+            // this is a builder invariant break, not a user error.
+            let _ = reply.try_send(Err(anyhow::anyhow!("导出清单为空")));
+            return;
+        };
+        let job = match AppServices::global(cx)
+            .jobs()
+            .update(cx, |jobs, cx| jobs.submit(spec, None, cx))
+        {
+            Ok(job) => job,
+            Err(_) => {
+                let error = anyhow::anyhow!("归档引擎不可用，无法导出");
+                self.refuse_commit_toast(&error, cx);
+                let _ = reply.try_send(Err(error));
+                return;
+            }
+        };
+        let job_id = job.entity_id();
+        self._export_subscriptions
+            .push((job_id, cx.subscribe(&job, Self::on_export_job_finished)));
+        self.pending_exports.push(PendingExport { job_id, reply });
+        cx.notify();
+    }
+
+    fn on_export_job_finished(
+        &mut self,
+        job: Entity<Job>,
+        event: &JobEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let outcome = match event {
+            JobEvent::Finished(outcome) => outcome,
+        };
+        let Some(index) = self
+            .pending_exports
+            .iter()
+            .position(|pending| pending.job_id == job.entity_id())
+        else {
+            return;
+        };
+        let pending = self.pending_exports.remove(index);
+        // Retire the subscription after the handler returns.
+        let this = cx.weak_entity();
+        let retired = job.entity_id();
+        cx.defer(move |cx| {
+            this.update(cx, |document, _| {
+                document
+                    ._export_subscriptions
+                    .retain(|(id, _)| *id != retired);
+            })
+            .ok();
+        });
+        let text = match outcome {
+            JobOutcome::Succeeded => Ok(()),
+            JobOutcome::Cancelled => Err(anyhow::anyhow!("导出已取消")),
+            JobOutcome::Failed(kind, message) => {
+                let class = failure_text_from(*kind);
+                Err(anyhow::anyhow!(
+                    "{}",
+                    if class.is_empty() {
+                        format!("导出失败：{message}")
+                    } else {
+                        format!("导出失败：{class}：{message}")
+                    }
+                ))
+            }
+        };
+        let _ = pending.reply.try_send(text);
+    }
+
+    /// The toast the hub-keeping flows (empty workspace, engine dead)
+    /// announce; without a hub the line falls back to the log.
+    fn announce_toast(&mut self, toast: Toast, cx: &mut Context<Self>) {
+        if cx.has_global::<ToastHub>() {
+            push_toast_everywhere(cx, toast);
+        } else {
+            log::debug!("toast without a hub installed");
+        }
+    }
+
     fn on_commit_job_finished(
         &mut self,
         job: Entity<Job>,
@@ -767,6 +1069,17 @@ impl ArchiveDocument {
 
     fn on_add_files_action(&mut self, _: &AddFiles, window: &mut Window, cx: &mut Context<Self>) {
         self.ingest_picked(window, cx);
+    }
+
+    fn on_export_action(
+        &mut self,
+        _: &app_action::ExportWorkspace,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.blank {
+            self.submit_export(cx);
+        }
     }
 
     fn on_extract_action(
@@ -1063,7 +1376,11 @@ impl Item for ArchiveDocument {
     type Event = DocumentEvent;
 
     fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
-        display_name(&self.path)
+        if self.blank {
+            "新建工作区".into()
+        } else {
+            display_name(&self.path)
+        }
     }
 
     fn to_item_events(event: &Self::Event, f: &mut dyn FnMut(ItemEvent)) {
@@ -1103,6 +1420,10 @@ impl Item for ArchiveDocument {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<()>> {
+        if self.blank {
+            // Ctrl+S on a workspace-mode document runs the export flow.
+            return self.begin_export(cx);
+        }
         match self.begin_commit(cx) {
             Ok(Some(answer)) => cx.background_spawn(async move {
                 answer
@@ -1142,6 +1463,7 @@ impl Item for ArchiveDocument {
         let document = cx.new(|cx| {
             let mut clone = Self {
                 path: path.clone(),
+                blank: self.blank,
                 engine,
                 state: match &self.state {
                     DocumentState::Ready { session, .. } => DocumentState::Ready {
@@ -1163,9 +1485,11 @@ impl Item for ArchiveDocument {
                 preview: self.preview.clone(),
                 preview_cache: preview::PreviewCache::default(),
                 preview_generation: 0,
-                comment: comment::CommentState::Loading,
+                comment: self.comment.clone(),
                 pending_commits: Vec::new(),
+                pending_exports: Vec::new(),
                 _commit_subscriptions: Vec::new(),
+                _export_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
                 _poll: None,
@@ -1211,6 +1535,7 @@ impl Render for ArchiveDocument {
             .on_action(cx.listener(Self::on_rename_action))
             .on_action(cx.listener(Self::on_new_folder_action))
             .on_action(cx.listener(Self::on_add_files_action))
+            .on_action(cx.listener(Self::on_export_action))
             .on_action(cx.listener(Self::on_properties_action))
             .child(content)
     }
@@ -1319,6 +1644,18 @@ mod tests {
             Err(ArchiveError::UnsupportedOperation("mock".into()))
         }
 
+        fn compress_items(
+            &self,
+            _: &[(PathBuf, String)],
+            _: &StdPath,
+            _: &CompressOptions,
+        ) -> Result<(), ArchiveError> {
+            match self.mode {
+                Mode::Instant => Ok(()),
+                _ => Err(ArchiveError::UnsupportedOperation("mock".into())),
+            }
+        }
+
         fn update(
             &self,
             _: &StdPath,
@@ -1417,6 +1754,148 @@ mod tests {
                     .contains("无法打开归档")
             );
             assert!(document.read(cx).explorer().is_none());
+        });
+    }
+
+    fn blank_document(cx: &mut gpui::TestAppContext) -> Entity<ArchiveDocument> {
+        let document = cx.update(|cx| {
+            ArchiveDocument::open_blank(
+                Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                }),
+                cx,
+            )
+        });
+        advance_until(cx, |cx| {
+            document.read(cx).status_summary(cx).contains("个条目")
+        });
+        document
+    }
+
+    fn ingest_into(document: Entity<ArchiveDocument>, cx: &mut gpui::TestAppContext, name: &str) {
+        let src = std::env::temp_dir().join(format!("{name}-src"));
+        std::fs::write(&src, b"workspace content").expect("write");
+        cx.update(|cx| {
+            let session = document.read(cx).session().expect("ready").clone();
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.ingest_file(&src, name).expect("ingests");
+        });
+        let _ = std::fs::remove_file(&src);
+    }
+
+    #[gpui::test]
+    fn blank_document_opens_ready_and_guards_the_archive_verbs(cx: &mut gpui::TestAppContext) {
+        let document = blank_document(cx);
+        cx.update(|cx| {
+            let document = document.read(cx);
+            assert!(document.is_blank());
+            assert_eq!(document.archive_path(), Path::new(""));
+            assert_eq!(document.tab_content_text(0, cx), "新建工作区");
+            assert!(document.status_summary(cx).contains("个条目"));
+            assert!(!document.is_dirty(cx));
+        });
+        // Archive-only verbs are dead ends here (no job may appear).
+        cx.update(|cx| {
+            app_services::install_for_test(
+                cx,
+                ArchiveAvailability::Ready(std::sync::Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                })),
+            );
+            document.update(cx, |document, cx| {
+                document.submit_test(cx);
+                document.submit_commit(cx);
+            });
+            assert!(
+                AppServices::global(cx).jobs().read(cx).recent().is_empty(),
+                "no job ran for a blank document"
+            );
+        });
+        ingest_into(document.clone(), cx, "workspace-a.txt");
+        cx.update(|cx| {
+            let document = document.read(cx);
+            assert!(document.is_dirty(cx));
+            let manifest = document
+                .session()
+                .expect("ready")
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .export_manifest();
+            assert_eq!(manifest.len(), 1, "one ingested file");
+            assert_eq!(manifest[0].archive_path, "workspace-a.txt");
+        });
+    }
+
+    #[gpui::test]
+    fn ctrl_s_on_blank_runs_and_finishes_the_export(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            app_services::install_for_test(
+                cx,
+                ArchiveAvailability::Ready(std::sync::Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                })),
+            );
+        });
+        let document = blank_document(cx);
+        ingest_into(document.clone(), cx, "workspace-b.txt");
+
+        let target = std::env::temp_dir().join("b7zfm-dl4-export-target.7z");
+        let _ = std::fs::remove_file(&target);
+        let answer = cx.update(|cx| document.update(cx, |document, cx| document.begin_export(cx)));
+        // The save dialog was queued: answer it with the target.
+        cx.run_until_parked();
+        cx.simulate_new_path_selection(|_| Some(target.clone()));
+        let jobs = cx.update(|cx| AppServices::global(cx).jobs().clone());
+        advance_until(cx, |cx| jobs.read(cx).active().is_empty());
+        cx.update(|cx| {
+            let finished = jobs.read(cx).recent().back().expect("one job");
+            assert_eq!(
+                finished.read(cx).phase(),
+                &JobPhase::Finished(JobOutcome::Succeeded)
+            );
+            assert!(document.read(cx).is_dirty(cx), "the workspace itself stays");
+        });
+        cx.update(|cx| {
+            assert_eq!(
+                AppServices::global(cx)
+                    .sessions()
+                    .read(cx)
+                    .store()
+                    .all()
+                    .len(),
+                1,
+                "the blank session is registered like every other"
+            );
+        });
+        let _ = std::fs::remove_file(&target);
+    }
+
+    #[gpui::test]
+    fn blank_export_refuses_when_the_workspace_is_empty(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            app_services::install_for_test(
+                cx,
+                ArchiveAvailability::Ready(std::sync::Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                })),
+            );
+        });
+        let document = blank_document(cx);
+        let (saved, got) = smol::channel::bounded(1);
+        let answer = cx.update(|cx| document.update(cx, |document, cx| document.begin_export(cx)));
+        cx.run_until_parked();
+        // No dialog was queued — the veto fires before prompting — and the
+        // save task already carries the failure for the pane.
+        cx.spawn(move |_app| async move {
+            let _ = saved.send(answer.await).await;
+        })
+        .detach();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let result = got.try_recv().expect("the save task resolved");
+            assert!(result.is_err(), "empty workspace refuses");
         });
     }
 

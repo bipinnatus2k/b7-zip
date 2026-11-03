@@ -351,6 +351,7 @@ impl AppHost {
         for pane in self.workspace.read(cx).panes() {
             for (index, item) in pane.read(cx).items().enumerate() {
                 if let Ok(archive) = item.to_any().downcast::<ArchiveDocument>()
+                    && !archive.read(cx).is_blank()
                     && archive.read(cx).archive_path() == path
                 {
                     return Some((pane.clone(), index));
@@ -405,6 +406,7 @@ impl Render for AppHost {
                     .on_action(cx.listener(Self::show_setting))
                     .on_action(cx.listener(Self::show_about))
                     .on_action(cx.listener(Self::show_new_archive))
+                    .on_action(cx.listener(Self::open_workspace_document))
                     .child(self.title_bar.clone())
                     .child(div().flex_shrink_0().border_b_1().child(toolbar))
                     .child(div().flex_1().min_h_0().child(self.workspace.clone()))
@@ -441,6 +443,27 @@ impl AppHost {
             cx.new(|cx| Root::new(view, window, cx))
         })
         .log_err();
+    }
+
+    /// The workspace-mode blank document (P8「工作区模式」, ADR-0004 DL4):
+    /// one fresh editing session with no backing archive, exported through
+    /// the document's own export flow when saved.
+    pub fn open_workspace_document(
+        &mut self,
+        _: &app_action::NewWorkspaceDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.gate_archive_action(cx) {
+            return;
+        }
+        let welcome_item_id = self.active_welcome_item_id(cx);
+        let engine = self.engine_for_new_documents(cx);
+        let item = archive_document::ArchiveDocument::open_blank(engine, cx);
+        self.add_item(Box::new(item), window, cx);
+        if let Some(item_id) = welcome_item_id {
+            self.close_item_everywhere(item_id, window, cx);
+        }
     }
 
     /// Opens the new-archive dialog after the engine gate (CONTEXT.md 引擎
