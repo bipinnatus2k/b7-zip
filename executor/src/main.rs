@@ -536,13 +536,10 @@ fn main() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         ely_core::init(cx).expect("ely: assets or fonts failed to initialize");
-        // Match gpui_kit's hardcoded dark mode until a theme setting exists.
-        ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Dark, cx);
-        gpui_kit::component::theme::Theme::change(
-            gpui_kit::component::theme::ThemeMode::Dark,
-            None,
-            cx,
-        );
+        // The executor shares the manager's theme prefs so a job window looks
+        // like the window that launched it.
+        settings::init(cx);
+        appearance::init(cx);
         let job = args.job.clone();
         let password = password.clone();
         cx.open_window(
@@ -553,7 +550,10 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| ExecutorApp::new(job, password, window, cx)),
+            |window, cx| {
+                appearance::observe_window(window).detach();
+                cx.new(|cx| ExecutorApp::new(job, password, window, cx))
+            },
         )
         .expect("failed to open executor window");
     });

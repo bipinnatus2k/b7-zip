@@ -84,6 +84,12 @@ actions!(
         NewFolder,
         /// Opens a fresh main window (tabbed shell) regardless of mode.
         NewWindow,
+        /// Follows the OS appearance (appearance.mode = system).
+        UseSystemMode,
+        /// Switches to the light theme.
+        UseLightMode,
+        /// Switches to the dark theme.
+        UseDarkMode,
         /// Quits the application.
         Quit,
     ]

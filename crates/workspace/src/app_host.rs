@@ -148,6 +148,9 @@ impl AppHost {
 
         let _subscriptions = vec![
             settings_subscription,
+            // Follow OS appearance changes while the mode preference is
+            // "system"; the observer fires once on registration too.
+            appearance::observe_window(window),
             cx.subscribe_in(
                 &workspace,
                 window,

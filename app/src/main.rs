@@ -366,8 +366,6 @@ fn main() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         ely_core::init(cx).expect("ely: assets or fonts failed to initialize");
-        // Match gpui_kit's hardcoded light mode until a theme setting exists.
-        ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Light, cx);
 
         OpenListener::set_global(cx, open_listener.clone());
 
@@ -387,6 +385,9 @@ fn main() {
         // menu behavior). Crash reporting runs after: it is opt-in via
         // settings and uploads leftover reports from previous runs.
         settings::init(cx);
+        // Appearance reads the theme keys, so it must follow the store; it
+        // owns the ely mode now (both libraries converge on one preference).
+        appearance::init(cx);
         cx.on_app_quit(|cx| {
             settings::flush(cx);
             async {}

@@ -261,6 +261,7 @@ dependencies = [
  "app_action",
  "app_constants",
  "app_services",
+ "appearance",
  "assets",
  "bit7z-rs",
  "clap",
@@ -322,6 +323,21 @@ dependencies = [
  "session",
  "task",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "appearance"
+version = "0.1.0"
+dependencies = [
+ "app_action",
+ "ely-core",
+ "gpui-kit",
+ "gpui-pre",
+ "log",
+ "serde",
+ "serde_json",
+ "settings",
+ "settings_leaf",
 ]
 
 [[package]]
@@ -2240,6 +2256,7 @@ dependencies = [
 name = "executor"
 version = "0.1.0"
 dependencies = [
+ "appearance",
  "assets",
  "bit7z-rs",
  "clap",
@@ -2248,6 +2265,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "password",
+ "settings",
  "task",
  "ui",
  "windows 0.61.3",
@@ -10232,6 +10250,7 @@ dependencies = [
  "anyhow",
  "app_action",
  "app_services",
+ "appearance",
  "archive_document",
  "bit7z-rs",
  "dunce",

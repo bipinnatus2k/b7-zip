@@ -19,8 +19,10 @@ use settings::{KvBase, KvValue, RegisteredKey};
 use app_action::ToggleSettings;
 
 /// Builds one sidebar page per registered (non-state) key group, ordered by
-/// group name; keys inside a page are ordered by path.
-pub fn settings_pages() -> Vec<SettingPage> {
+/// group name; keys inside a page are ordered by path. Theme-name keys get
+/// registry-backed dropdowns: their options are the embedded theme catalogue,
+/// which no compile-time `#[variants]` list could track.
+pub fn settings_pages(cx: &App) -> Vec<SettingPage> {
     let mut groups: std::collections::BTreeMap<
         &'static str,
         (SharedString, Vec<&'static RegisteredKey>),
@@ -37,24 +39,32 @@ pub fn settings_pages() -> Vec<SettingPage> {
         .into_iter()
         .map(|(_, (label, mut keys))| {
             keys.sort_by_key(|key| key.path);
-            let items: Vec<SettingItem> = keys.iter().map(|key| setting_item(key)).collect();
+            let items: Vec<SettingItem> = keys.iter().map(|key| setting_item(key, cx)).collect();
             SettingPage::new(label).group(SettingGroup::new().items(items))
         })
         .collect()
 }
 
-fn setting_item(key: &'static RegisteredKey) -> SettingItem {
+fn setting_item(key: &'static RegisteredKey, cx: &App) -> SettingItem {
     let (title, description) = split_doc(key.description, key.path);
-    let item = match (key.kind.base, key.kind.nullable, key.variants.is_empty()) {
-        (KvBase::Bool, _, _) => SettingItem::new(title, bool_field(key)),
-        (KvBase::Str, _, false) => SettingItem::new(title, dropdown_field(key)),
-        (KvBase::Str, nullable, true) => SettingItem::new(title, text_field(key, nullable)),
-        (KvBase::Int | KvBase::Float, false, _) => SettingItem::new(title, number_field(key)),
-        // Nullable numbers have no three-state control; they render as text
-        // where an empty value means explicit `null`. Invalid input is
-        // rejected by the store and only logged for now.
-        (KvBase::Int | KvBase::Float, true, _) => SettingItem::new(title, text_field(key, true)),
-        (KvBase::StrList | KvBase::Json, _, _) => read_only_item(key),
+    let item = if key.path == appearance::LIGHT_THEME_KEY {
+        SettingItem::new(title, theme_field(key, appearance::light_theme_names(cx), cx))
+    } else if key.path == appearance::DARK_THEME_KEY {
+        SettingItem::new(title, theme_field(key, appearance::dark_theme_names(cx), cx))
+    } else {
+        match (key.kind.base, key.kind.nullable, key.variants.is_empty()) {
+            (KvBase::Bool, _, _) => SettingItem::new(title, bool_field(key)),
+            (KvBase::Str, _, false) => SettingItem::new(title, dropdown_field(key)),
+            (KvBase::Str, nullable, true) => SettingItem::new(title, text_field(key, nullable)),
+            (KvBase::Int | KvBase::Float, false, _) => {
+                SettingItem::new(title, number_field(key))
+            }
+            // Nullable numbers have no three-state control; they render as
+            // text where an empty value means explicit `null`. Invalid input
+            // is rejected by the store and only logged for now.
+            (KvBase::Int | KvBase::Float, true, _) => SettingItem::new(title, text_field(key, true)),
+            (KvBase::StrList | KvBase::Json, _, _) => read_only_item(key),
+        }
     };
     let item = if description.is_empty() {
         item
@@ -97,6 +107,39 @@ fn dropdown_field(key: &'static RegisteredKey) -> SettingField<SharedString> {
             move |cx| raw_effective(cx, key) != (key.default)(),
             move |_window, cx| reset(key.path, cx),
         )
+}
+
+/// A theme-name dropdown whose options come from the live registry. A stored
+/// name that is no longer registered is kept as an option so the row still
+/// shows (and the user can pick a valid one); it renders with the fallback
+/// theme until then.
+fn theme_field(
+    key: &'static RegisteredKey,
+    names: Vec<SharedString>,
+    cx: &App,
+) -> SettingField<SharedString> {
+    let current = text_effective(cx, key);
+    let mut options: Vec<(SharedString, SharedString)> = names
+        .into_iter()
+        .map(|name| (name.clone(), name))
+        .collect();
+    if !current.is_empty()
+        && !options
+            .iter()
+            .any(|(_, value)| value.as_ref() == current.as_str())
+    {
+        let name = SharedString::from(current);
+        options.push((name.clone(), name));
+    }
+    SettingField::scrollable_dropdown(
+        options,
+        move |cx| SharedString::from(text_effective(cx, key)),
+        move |value: SharedString, cx| write(key.path, KvValue::String(value.to_string()), cx),
+    )
+    .on_reset(
+        move |cx| text_effective(cx, key) != text_of(&(key.default)()),
+        move |_window, cx| reset(key.path, cx),
+    )
 }
 
 fn text_field(key: &'static RegisteredKey, nullable: bool) -> SettingField<SharedString> {
@@ -248,7 +291,7 @@ impl Render for SettingsPanel {
                     .min_h_0()
                     .child(
                         Settings::new("app-settings-panel")
-                            .pages(settings_pages())
+                            .pages(settings_pages(cx))
                     )
             )
     }

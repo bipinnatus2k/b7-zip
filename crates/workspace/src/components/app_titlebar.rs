@@ -12,7 +12,10 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 
-use app_action::{NewWindow, OpenArchiveDialog, Quit, ToggleDevTools, ToggleSettings};
+use app_action::{
+    NewWindow, OpenArchiveDialog, Quit, ToggleDevTools, ToggleSettings, UseDarkMode, UseLightMode,
+    UseSystemMode,
+};
 
 actions!(
     bit7zfm,
@@ -77,10 +80,29 @@ impl AppTitleBar {
             .menu("退出", Box::new(Quit))
     }
 
-    fn view_menu(menu: PopupMenu, _window: &mut Window, _cx: &mut Context<PopupMenu>) -> PopupMenu {
+    fn view_menu(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+        let mode = appearance::mode(cx);
         menu.menu("左侧面板", Box::new(workspace_core::dock::ToggleLeftDock))
             .menu("底部面板", Box::new(workspace_core::dock::ToggleBottomDock))
             .menu("右侧面板", Box::new(workspace_core::dock::ToggleRightDock))
+            .separator()
+            .submenu("外观", window, cx, move |menu, _, _| {
+                menu.menu_with_check(
+                    "跟随系统",
+                    mode == appearance::AppearanceMode::System,
+                    Box::new(UseSystemMode),
+                )
+                .menu_with_check(
+                    "浅色",
+                    mode == appearance::AppearanceMode::Light,
+                    Box::new(UseLightMode),
+                )
+                .menu_with_check(
+                    "深色",
+                    mode == appearance::AppearanceMode::Dark,
+                    Box::new(UseDarkMode),
+                )
+            })
             .separator()
             .menu("设置", Box::new(ToggleSettings))
             .menu("开发者工具", Box::new(ToggleDevTools))
