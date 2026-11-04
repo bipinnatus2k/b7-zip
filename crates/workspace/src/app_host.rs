@@ -99,7 +99,7 @@ impl AppHost {
 
         let workspace = cx.new(|cx| Workspace::new(Some(model), config, window, cx));
 
-        let files_panel = cx.new(|cx| FilesPanel::new(cx));
+        let files_panel = cx.new(|cx| FilesPanel::new(workspace.clone(), cx));
         workspace.update(cx, |workspace, cx| {
             workspace.add_panel(files_panel.clone(), window, cx);
         });

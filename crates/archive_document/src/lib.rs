@@ -15,8 +15,10 @@ mod password_dialog;
 mod preview;
 mod properties;
 mod toolbar;
+mod tree;
 
 pub use toolbar::DocumentToolbarItem;
+pub use tree::{ArchiveTreeNode, ArchiveTreeSnapshot};
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -348,6 +350,17 @@ impl ArchiveDocument {
             DocumentState::Ready { explorer, .. } => Some(explorer),
             _ => None,
         }
+    }
+
+    /// Drives the document's file table to `path` (the file-tree sidebar's
+    /// selections use this instead of reaching into the explorer). A dead
+    /// path is a no-op — the explorer refuses navigation off the working
+    /// tree, and mirror surfaces show the base of the same tree.
+    pub fn navigate_explorer(&mut self, path: &str, cx: &mut Context<Self>) {
+        let DocumentState::Ready { explorer, .. } = &self.state else {
+            return;
+        };
+        explorer.update(cx, |explorer, cx| explorer.navigate(path, cx));
     }
 
     /// One-line status-bar summary.
@@ -2428,6 +2441,108 @@ mod tests {
             events,
             vec![ItemEvent::UpdateTab, ItemEvent::UpdateBreadcrumbs]
         );
+    }
+
+    // -----------------------------------------------------------------
+    // Workspace-tree snapshot (tree.rs): the file-tree sidebar's read seam.
+    // -----------------------------------------------------------------
+
+    /// Finds one entry anywhere in the snapshot (the trees asserted below
+    /// are shallow; not a production lookup).
+    fn entry_of<'a>(entries: &'a [ArchiveTreeNode], path: &str) -> &'a ArchiveTreeNode {
+        entries
+            .iter()
+            .find_map(|entry| {
+                if entry.path == path {
+                    Some(entry)
+                } else if entry.is_directory
+                    && path.len() > entry.path.len() + 1
+                    && path.starts_with(&format!("{}/", entry.path))
+                {
+                    Some(entry_of(&entry.children, path))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("no entry at {path}"))
+    }
+
+    #[gpui::test]
+    fn tree_snapshot_shows_structure_and_empty_folders(cx: &mut gpui::TestAppContext) {
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            document.update(cx, |document, cx| {
+                // Editing through the session: a folder with no files under
+                // it must still appear in the mirror, with its intermediates.
+                document.create_folder("docs/notes", cx);
+                let snapshot = document.tree_snapshot().expect("ready document");
+                let names: Vec<&str> =
+                    snapshot.entries.iter().map(|entry| entry.name.as_str()).collect();
+                assert_eq!(
+                    names,
+                    vec!["docs", "a.txt", "b.txt"],
+                    "directed folders come first, then files, at top level"
+                );
+                let docs = entry_of(&snapshot.entries, "docs");
+                assert!(docs.is_directory);
+                let notes = entry_of(&snapshot.entries, "docs/notes");
+                assert!(notes.is_directory && notes.children.is_empty());
+                // The folder the session just created is pending in the changeset.
+                assert_eq!(notes.dirty, Some(vfs::DirtyState::Added));
+                assert!(notes.path == "docs/notes");
+                // Its parent's dot rolls up.
+                assert!(docs.has_changes() && notes.has_changes());
+                // Plain entries carry no annotation.
+                assert_eq!(entry_of(&snapshot.entries, "b.txt").dirty, None);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn tree_snapshot_reflects_renames_and_hides_deleted(cx: &mut gpui::TestAppContext) {
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        cx.update(|cx| {
+            document.update(cx, |document, cx| {
+                document.create_folder("pkg", cx);
+                document.rename_entry("pkg", "box", cx);
+                document.rename_entry("a.txt", "z-up.txt", cx);
+                {
+                    let session = document.session().unwrap().clone();
+                    let mut session = session
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    session.delete_entry("b.txt");
+                }
+                let snapshot = document.tree_snapshot().expect("ready document");
+                let names: Vec<&str> =
+                    snapshot.entries.iter().map(|entry| entry.name.as_str()).collect();
+                // The deleted file left the working view (its row lives in
+                // the change list); the folder survives under its new name.
+                assert_eq!(names, vec!["box", "z-up.txt"]);
+                // Renaming an added entry stays Added (nothing in the base
+                // archive to diff against); renaming a listed entry is
+                // Renamed (the diff carries it as one op).
+                assert_eq!(
+                    entry_of(&snapshot.entries, "box").dirty,
+                    Some(vfs::DirtyState::Added)
+                );
+                assert_eq!(
+                    entry_of(&snapshot.entries, "z-up.txt").dirty,
+                    Some(vfs::DirtyState::Renamed)
+                );
+            });
+            // A snapshot of the same tree reports the same revision: the
+            // sidebar's cache and fold state key on it.
+            document.update(cx, |document, cx| {
+                let first = document.tree_snapshot().unwrap().revision;
+                let second = document.tree_snapshot().unwrap().revision;
+                assert_eq!(first, second);
+                // Any load-bearing mutation moves it.
+                document.create_folder("again", cx);
+                let third = document.tree_snapshot().unwrap().revision;
+                assert_ne!(first, third);
+            });
+        });
     }
 }
 
