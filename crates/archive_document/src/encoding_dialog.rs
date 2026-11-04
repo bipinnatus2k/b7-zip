@@ -112,17 +112,31 @@ fn build_choices(decoding: Option<&NameDecoding>) -> (Vec<DialogChoice>, usize) 
     (choices, selected)
 }
 
+/// Everything the dialog needs for live previews. Captured by the caller
+/// while the document is already mutably borrowed, so the dialog never
+/// re-borrows the document during construction or render.
+pub(crate) type PreviewContext = (
+    std::sync::Arc<dyn bit7z_rs::ArchiveEngine>,
+    std::path::PathBuf,
+    Option<password::Password>,
+);
+
 /// Opens the selector over the document's current decoding.
-pub(crate) fn open(document: WeakEntity<ArchiveDocument>, window: &mut Window, cx: &mut App) {
-    let decoding = document
-        .upgrade()
-        .and_then(|document| document.read(cx).name_decoding().cloned());
-    let view = cx.new(|cx| EncodingDialog::new(document, decoding, window, cx));
+pub(crate) fn open(
+    document: WeakEntity<ArchiveDocument>,
+    decoding: Option<NameDecoding>,
+    preview: Option<PreviewContext>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = cx.new(|cx| EncodingDialog::new(document, decoding, preview, window, cx));
     open_hosted("文件名编码", size(px(560.0), px(620.0)), view, cx).log_err();
 }
 
 pub struct EncodingDialog {
     document: WeakEntity<ArchiveDocument>,
+    decoding: Option<NameDecoding>,
+    preview_context: Option<PreviewContext>,
     choices: Vec<DialogChoice>,
     selected: usize,
     filter: Entity<TextInput>,
@@ -140,6 +154,7 @@ impl EncodingDialog {
     fn new(
         document: WeakEntity<ArchiveDocument>,
         decoding: Option<NameDecoding>,
+        preview_context: Option<PreviewContext>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -149,6 +164,8 @@ impl EncodingDialog {
         let _filter_subscription = cx.observe(&filter, |_, _, cx| cx.notify());
         let mut dialog = Self {
             document,
+            decoding,
+            preview_context,
             choices,
             selected,
             filter,
@@ -180,10 +197,7 @@ impl EncodingDialog {
         self.preview.clear();
         self.preview_error = None;
 
-        let Some(document) = self.document.upgrade() else {
-            return;
-        };
-        let Some((engine, path, password)) = document.read(cx).preview_context() else {
+        let Some((engine, path, password)) = self.preview_context.clone() else {
             return;
         };
         let encoding = self.choices[self.selected].encoding();
@@ -282,10 +296,9 @@ impl Focusable for EncodingDialog {
 impl Render for EncodingDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self
-            .document
-            .upgrade()
-            .and_then(|document| document.read(cx).name_decoding().cloned())
-            .map(|decoding| decoding_label(&decoding))
+            .decoding
+            .as_ref()
+            .map(decoding_label)
             .unwrap_or_else(|| "当前：未检测".into());
 
         let rows = self.render_rows(cx);

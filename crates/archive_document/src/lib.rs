@@ -433,7 +433,18 @@ impl ArchiveDocument {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        encoding_dialog::open(cx.weak_entity(), window, cx);
+        // This runs inside `document.update(...)`. Never call
+        // `document.read(cx)` here or in the dialog constructor: GPUI
+        // panics on a double lease of the same entity. The dialog receives
+        // the decoding and preview context up front instead.
+        let preview = self.preview_context();
+        encoding_dialog::open(
+            cx.weak_entity(),
+            self.name_decoding,
+            preview,
+            window,
+            cx,
+        );
     }
 
     /// Applies an explicit choice: persists it (keyed by the name-directory
