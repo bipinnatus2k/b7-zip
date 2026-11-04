@@ -365,7 +365,10 @@ dependencies = [
  "image",
  "log",
  "password",
+ "serde",
  "session",
+ "settings",
+ "settings_leaf",
  "smol",
  "task",
  "vfs",
@@ -848,7 +851,9 @@ name = "bit7z-rs"
 version = "0.1.0"
 dependencies = [
  "bit7z-ffi",
+ "encoding_rs",
  "jiff",
+ "name_encoding",
  "password",
  "serde",
  "tempfile",
@@ -1101,6 +1106,17 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "chardetng"
+version = "0.1.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14b8f0b65b7b08ae3c8187e8d77174de20cb6777864c6b832d8ad365999cf1ea"
+dependencies = [
+ "cfg-if",
+ "encoding_rs",
+ "memchr",
 ]
 
 [[package]]
@@ -5004,6 +5020,18 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash 1.1.0",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "name_encoding"
+version = "0.1.0"
+dependencies = [
+ "chardetng",
+ "crc32fast",
+ "encoding_rs",
+ "serde",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

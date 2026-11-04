@@ -69,6 +69,7 @@ fn extract_emits_progress_events() {
         items: vec![],
         target: out.clone(),
         overwrite: OverwriteSpec::Ask,
+        encoding: task::NameEncoding::Auto,
         password_hint: true,
     };
     let runner = TaskRunner::new(engine);
@@ -136,6 +137,7 @@ fn test_emits_progress_events() {
     let progress_events = Mutex::new(Vec::new());
     let spec = JobSpec::Test {
         archive,
+        encoding: task::NameEncoding::Auto,
         password_hint: true,
     };
     let runner = TaskRunner::new(engine);
@@ -208,6 +210,7 @@ fn test_job_fails_on_corrupted_archive() {
 
     let spec = JobSpec::Test {
         archive,
+        encoding: task::NameEncoding::Auto,
         password_hint: false,
     };
     let runner = TaskRunner::new(engine);

@@ -11,6 +11,7 @@ pub mod traits;
 pub use job::{
     AddItem, FormatSpec, JOB_FILE_VERSION, JobFile, JobFileError, JobSpec, LevelSpec, OverwriteSpec,
 };
+pub use bit7z_rs::NameEncoding;
 pub use jobs::{
     CompressItemsJob, CompressJob, CompressOptions, DeleteJob, ExtractJob, ExtractOptions,
     JobHandle, Jobs, MissingField, RenameJob, TestJob, UpdateJob,
@@ -29,6 +30,7 @@ mod tests {
             items: vec![0, 1],
             target: PathBuf::from("C:/out"),
             overwrite: OverwriteSpec::Overwrite,
+            encoding: NameEncoding::Auto,
             password_hint: true,
         };
         let file = JobFile::new("job-1", spec);

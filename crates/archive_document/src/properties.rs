@@ -44,6 +44,7 @@ pub(crate) fn archive_rows(
     entry_count: usize,
     engine: &Arc<dyn bit7z_rs::ArchiveEngine>,
     password: Option<&Password>,
+    decoding: Option<&bit7z_rs::NameDecoding>,
 ) -> Vec<(SharedString, SharedString)> {
     let flag = |value: Result<bool, _>| match value {
         Ok(true) => "是".to_string(),
@@ -67,6 +68,13 @@ pub(crate) fn archive_rows(
                 Some(_) => "已保存（不显示）".into(),
                 None => "-".into(),
             },
+        ),
+        (
+            "文件名编码".into(),
+            decoding
+                .map(crate::decoding_label)
+                .unwrap_or_else(|| "-".into())
+                .into(),
         ),
     ]
 }
@@ -177,7 +185,14 @@ pub(crate) fn open(document: &mut crate::ArchiveDocument, cx: &mut App) {
                     )
                 })
                 .unwrap_or((0, None));
-            let rows = archive_rows(&archive, entry_count, &engine, password.as_ref());
+            let decoding = document.name_decoding().cloned();
+            let rows = archive_rows(
+                &archive,
+                entry_count,
+                &engine,
+                password.as_ref(),
+                decoding.as_ref(),
+            );
             let name = crate::display_name(&archive);
             cx.new(move |_| PropertiesPage::new(name, rows))
         }

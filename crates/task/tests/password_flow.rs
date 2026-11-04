@@ -34,7 +34,7 @@ fn task_runner_extracts_header_encrypted_archive_with_password() {
     engine.compress(&[src.clone()], &archive, &options).expect("compress");
 
     // Without the password even the listing must fail.
-    assert!(engine.list(&archive, None).is_err(), "list must fail without password");
+    assert!(engine.list(&archive, None, task::NameEncoding::Auto).is_err(), "list must fail without password");
 
     // The manager's extract job: TaskRunner with the session password.
     let runner = TaskRunner::new(engine.clone());
@@ -45,6 +45,7 @@ fn task_runner_extracts_header_encrypted_archive_with_password() {
         items: vec![],
         target: out.clone(),
         overwrite: OverwriteSpec::Ask,
+        encoding: task::NameEncoding::Auto,
         password_hint: true,
     };
     let mut rx = runner.run_with_controls(
@@ -95,6 +96,7 @@ fn task_runner_wrong_password_reports_wrong_password() {
         items: vec![],
         target: out,
         overwrite: OverwriteSpec::Ask,
+        encoding: task::NameEncoding::Auto,
         password_hint: true,
     };
     let mut rx = runner.run_with_controls(
@@ -148,6 +150,7 @@ fn task_runner_conflict_waits_for_reply() {
         items: vec![],
         target: out.clone(),
         overwrite: OverwriteSpec::Ask,
+        encoding: task::NameEncoding::Auto,
         password_hint: true,
     };
     let runner = TaskRunner::new(engine.clone());
@@ -173,6 +176,7 @@ fn task_runner_conflict_waits_for_reply() {
         items: vec![],
         target: out,
         overwrite: OverwriteSpec::Ask,
+        encoding: task::NameEncoding::Auto,
         password_hint: true,
     };
     let mut rx = runner.run_with_controls(

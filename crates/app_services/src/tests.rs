@@ -488,6 +488,7 @@ fn job_titles_derive_from_specs() {
         crate::jobs::derive_title(&task::JobSpec::Add {
             archive: PathBuf::from("C:/a.7z"),
             items: vec![],
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         }),
         "正在添加到 a.7z"
@@ -496,6 +497,7 @@ fn job_titles_derive_from_specs() {
         crate::jobs::derive_title(&task::JobSpec::NewFolder {
             archive: PathBuf::from("C:/a.7z"),
             folder_path: "new".into(),
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         }),
         "正在于 a.7z 中新建文件夹"
@@ -529,8 +531,12 @@ impl ArchiveEngine for MockEngine {
         &self,
         _path: &Path,
         _password: Option<&Password>,
-    ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
-        Ok(vec![ArchiveEntryBuilder::new(0, "a.bin", "a.bin").build()])
+        _encoding: bit7z_rs::NameEncoding,
+    ) -> Result<bit7z_rs::ArchiveListing, ArchiveError> {
+        Ok(bit7z_rs::ArchiveListing {
+            entries: vec![ArchiveEntryBuilder::new(0, "a.bin", "a.bin").build()],
+            decoding: None,
+        })
     }
 
     fn archive_comment(
@@ -614,6 +620,7 @@ impl ArchiveEngine for MockEngine {
         _path: &Path,
         _ops: &[bit7z_rs::EngineOp],
         _password: Option<&Password>,
+        _encoding: bit7z_rs::NameEncoding,
     ) -> Result<(), ArchiveError> {
         Err(ArchiveError::UnsupportedOperation("mock".into()))
     }

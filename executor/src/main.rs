@@ -152,6 +152,7 @@ impl ExecutorApp {
                 "failed",
                 JobSpec::Test {
                     archive: PathBuf::from("."),
+                    encoding: task::NameEncoding::Auto,
                     password_hint: false,
                 },
             ),

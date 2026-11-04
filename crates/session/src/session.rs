@@ -12,7 +12,7 @@
 //!   [`vfs::Changeset`].
 
 use archive_vfs as archive_vfs_crate;
-use bit7z_rs::{ArchiveEngine, ArchiveError};
+use bit7z_rs::{ArchiveEngine, ArchiveError, NameDecoding, NameEncoding};
 use fs::FsTree;
 use fs_watcher::{FsEvent, FsEventKind, FsWatcher, WatchConfig};
 use password::Password;
@@ -44,6 +44,11 @@ pub struct ArchiveSession {
     watcher: Option<FsWatcher>,
     work_dir: PathBuf,
     password: Option<Password>,
+    /// The name decoding fixed for this session's lifetime (`Default` or
+    /// `CodePage`); every re-list/extract uses it.
+    name_encoding: NameEncoding,
+    /// How the open listing's names were resolved (None for blank sessions).
+    name_decoding: Option<NameDecoding>,
     /// Set when a commit rewrote the archive but the follow-up re-list
     /// failed: pending ops may address stale `archive_index` values, so the
     /// next commit must refresh indices before touching the archive again.
@@ -57,8 +62,12 @@ impl ArchiveSession {
         engine: Arc<dyn ArchiveEngine>,
         archive_path: &Path,
         password: Option<&Password>,
+        encoding: NameEncoding,
     ) -> Result<Self, SessionError> {
-        let entries = engine.list(archive_path, password)?;
+        let listing = engine.list(archive_path, password, encoding)?;
+        let name_decoding = listing.decoding;
+        let name_encoding = name_decoding.map(|decoding| decoding.applied).unwrap_or(encoding);
+        let entries = listing.entries;
         let tree = archive_vfs_crate::build_tree(&entries);
         let overlay = Overlay::new(tree);
 
@@ -77,6 +86,8 @@ impl ArchiveSession {
             watcher,
             work_dir,
             password: password.cloned(),
+            name_encoding,
+            name_decoding,
             stale_indices: false,
         })
     }
@@ -107,6 +118,8 @@ impl ArchiveSession {
             watcher,
             work_dir,
             password: None,
+            name_encoding: NameEncoding::Default,
+            name_decoding: None,
             stale_indices: false,
         })
     }
@@ -137,6 +150,16 @@ impl ArchiveSession {
     /// The session password, if one was supplied at open time.
     pub fn password(&self) -> Option<&Password> {
         self.password.as_ref()
+    }
+
+    /// The filename decoding fixed for this session (never `Auto`).
+    pub fn name_encoding(&self) -> NameEncoding {
+        self.name_encoding
+    }
+
+    /// How the open listing's entry names were decoded, when known.
+    pub fn name_decoding(&self) -> Option<&NameDecoding> {
+        self.name_decoding.as_ref()
     }
 
     /// Sets (or clears) the password used for extraction and writes. Used
@@ -187,6 +210,7 @@ impl ArchiveSession {
             self.password.as_ref(),
             &bit7z_rs::ExtractOptions {
                 overwrite: bit7z_rs::OverwriteMode::Overwrite,
+                name_encoding: self.name_encoding,
                 ..Default::default()
             },
         )?;
@@ -263,7 +287,12 @@ impl ArchiveSession {
         };
         if let Err(err) = self
             .engine
-            .update(&self.archive_path, &ops, self.password.as_ref())
+            .update(
+                &self.archive_path,
+                &ops,
+                self.password.as_ref(),
+                self.name_encoding,
+            )
         {
             // A failed rewrite may still have altered the archive; refuse to
             // trust pending op indices until a re-list succeeds.
@@ -310,8 +339,11 @@ impl ArchiveSession {
     /// later commit's Delete/Modify/Rename ops would otherwise address the
     /// wrong item.
     fn refresh_archive_indices(&mut self) -> Result<(), SessionError> {
-        let entries = match self.engine.list(&self.archive_path, self.password.as_ref()) {
-            Ok(entries) => entries,
+        let entries = match self
+            .engine
+            .list(&self.archive_path, self.password.as_ref(), self.name_encoding)
+        {
+            Ok(listing) => listing.entries,
             Err(err) => {
                 self.stale_indices = true;
                 return Err(SessionError::IndexRefreshFailed(err));
@@ -570,7 +602,8 @@ impl ArchiveSession {
     pub fn reload(&mut self) -> Result<(), SessionError> {
         let entries = self
             .engine
-            .list(&self.archive_path, self.password.as_ref())?;
+            .list(&self.archive_path, self.password.as_ref(), self.name_encoding)?
+            .entries;
         let tree = archive_vfs_crate::build_tree(&entries);
         self.overlay = Overlay::new(tree);
         // The overlay was replaced wholesale: bump its revision so caches

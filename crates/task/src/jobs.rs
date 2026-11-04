@@ -17,7 +17,7 @@ use std::sync::{
     mpsc::{Receiver, SyncSender},
 };
 
-use bit7z_rs::ArchiveEngine;
+use bit7z_rs::{ArchiveEngine, NameEncoding};
 use password::Password;
 
 use crate::job::{FormatSpec, JobSpec, LevelSpec, OverwriteSpec};
@@ -138,6 +138,7 @@ pub struct ExtractJob {
     target: std::path::PathBuf,
     items: Vec<u32>,
     overwrite: OverwriteSpec,
+    encoding: NameEncoding,
 }
 
 impl ExtractJob {
@@ -150,6 +151,7 @@ impl ExtractJob {
             target: std::path::PathBuf::new(),
             items: Vec::new(),
             overwrite: OverwriteSpec::Ask,
+            encoding: NameEncoding::Auto,
         }
     }
 
@@ -186,6 +188,12 @@ impl ExtractJob {
         self
     }
 
+    /// The name decoding the session resolved when it opened the archive.
+    pub fn encoding(mut self, encoding: NameEncoding) -> Self {
+        self.encoding = encoding;
+        self
+    }
+
     /// Assembles the spec. `Err(())` when a required field is missing
     /// (currently: no destination) — dialogs veto on their own validation
     /// first, so this only fires on programmatic misuse.
@@ -198,6 +206,7 @@ impl ExtractJob {
             items: self.items,
             target: self.target,
             overwrite: self.overwrite,
+            encoding: self.encoding,
             password_hint: false,
         })
     }
@@ -355,6 +364,7 @@ impl ExtractOptions {
 pub struct UpdateJob {
     archive: std::path::PathBuf,
     ops: Vec<bit7z_rs::EngineOp>,
+    encoding: NameEncoding,
 }
 
 impl UpdateJob {
@@ -362,13 +372,22 @@ impl UpdateJob {
         Self {
             archive: archive.into(),
             ops,
+            encoding: NameEncoding::Auto,
         }
+    }
+
+    /// The session's resolved name decoding (keeps the rewrite's read side
+    /// on the same code page).
+    pub fn encoding(mut self, encoding: NameEncoding) -> Self {
+        self.encoding = encoding;
+        self
     }
 
     pub fn into_spec(self) -> JobSpec {
         JobSpec::Update {
             archive: self.archive,
             ops: self.ops,
+            encoding: self.encoding,
             password_hint: false,
         }
     }
@@ -381,6 +400,7 @@ impl UpdateJob {
 pub struct DeleteJob {
     archive: std::path::PathBuf,
     indices: Vec<u32>,
+    encoding: NameEncoding,
 }
 
 impl DeleteJob {
@@ -388,13 +408,20 @@ impl DeleteJob {
         Self {
             archive: archive.into(),
             indices,
+            encoding: NameEncoding::Auto,
         }
+    }
+
+    pub fn encoding(mut self, encoding: NameEncoding) -> Self {
+        self.encoding = encoding;
+        self
     }
 
     pub fn into_spec(self) -> JobSpec {
         JobSpec::Delete {
             archive: self.archive,
             indices: self.indices,
+            encoding: self.encoding,
             password_hint: false,
         }
     }
@@ -406,6 +433,7 @@ pub struct RenameJob {
     archive: std::path::PathBuf,
     index: u32,
     new_path: String,
+    encoding: NameEncoding,
 }
 
 impl RenameJob {
@@ -414,7 +442,13 @@ impl RenameJob {
             archive: archive.into(),
             index,
             new_path,
+            encoding: NameEncoding::Auto,
         }
+    }
+
+    pub fn encoding(mut self, encoding: NameEncoding) -> Self {
+        self.encoding = encoding;
+        self
     }
 
     pub fn into_spec(self) -> JobSpec {
@@ -422,6 +456,7 @@ impl RenameJob {
             archive: self.archive,
             index: self.index,
             new_path: self.new_path,
+            encoding: self.encoding,
             password_hint: false,
         }
     }
@@ -431,18 +466,26 @@ impl RenameJob {
 #[derive(Clone)]
 pub struct TestJob {
     archive: std::path::PathBuf,
+    encoding: NameEncoding,
 }
 
 impl TestJob {
     pub fn new(archive: impl Into<std::path::PathBuf>) -> Self {
         Self {
             archive: archive.into(),
+            encoding: NameEncoding::Auto,
         }
+    }
+
+    pub fn encoding(mut self, encoding: NameEncoding) -> Self {
+        self.encoding = encoding;
+        self
     }
 
     pub fn into_spec(self) -> JobSpec {
         JobSpec::Test {
             archive: self.archive,
+            encoding: self.encoding,
             password_hint: false,
         }
     }
@@ -541,8 +584,10 @@ mod tests {
                 items,
                 target,
                 overwrite,
+                encoding,
                 password_hint,
             } => {
+                assert_eq!(encoding, NameEncoding::Auto);
                 assert_eq!(archive, PathBuf::from("C:/a.7z"));
                 assert_eq!(items, vec![3, 4]);
                 assert_eq!(target, PathBuf::from("C:/last"));
@@ -583,8 +628,10 @@ mod tests {
             JobSpec::Update {
                 archive,
                 ops: mapped,
+                encoding,
                 password_hint,
             } => {
+                assert_eq!(encoding, NameEncoding::Auto);
                 assert_eq!(archive, PathBuf::from("C:/a.7z"));
                 assert_eq!(mapped, ops);
                 assert!(!password_hint);
@@ -601,6 +648,7 @@ mod tests {
                 archive_index: 2,
                 new_path: "b.txt".into(),
             }],
+            encoding: NameEncoding::Auto,
             password_hint: true,
         };
         let file = JobFile::new("job-2", spec);

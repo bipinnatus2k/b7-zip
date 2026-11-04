@@ -169,6 +169,7 @@ impl MenuAction for ExtractHere {
             items: vec![],
             target: parent_of(path),
             overwrite: task::OverwriteSpec::Ask,
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         })
     }
@@ -204,6 +205,7 @@ impl MenuAction for ExtractToFolder {
             items: vec![],
             target,
             overwrite: task::OverwriteSpec::Ask,
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         })
     }
@@ -229,6 +231,7 @@ impl MenuAction for TestArchive {
         };
         launch_job(JobSpec::Test {
             archive: path.to_path_buf(),
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         })
     }

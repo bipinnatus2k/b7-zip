@@ -11,6 +11,11 @@ unsafe extern "C" {
     pub fn bit7z_reader_open(lib_ptr: *mut std::ffi::c_void, path: *const std::ffi::c_char, password: *const std::ffi::c_char) -> *mut std::ffi::c_void;
     pub fn bit7z_reader_close(reader_ptr: *mut std::ffi::c_void) -> ();
     pub fn bit7z_reader_item_count(reader_ptr: *mut std::ffi::c_void) -> u32;
+    pub fn bit7z_reader_set_code_page(reader_ptr: *mut std::ffi::c_void, code_page: u32) -> i32;
+    pub fn bit7z_reader_name_encoding_supported(reader_ptr: *mut std::ffi::c_void) -> i32;
+    pub fn bit7z_reader_paths_at(reader_ptr: *mut std::ffi::c_void, indices: *const u32, count: u32, out_buf: *mut std::ffi::c_char, out_size: u32) -> i32;
+    pub fn bit7z_system_code_pages(ansi: *mut u32, oem: *mut u32) -> ();
+    pub fn bit7z_code_page_is_valid(code_page: u32) -> i32;
     pub fn bit7z_item_path(reader_ptr: *mut std::ffi::c_void, index: u32) -> *const std::ffi::c_char;
     pub fn bit7z_item_name(reader_ptr: *mut std::ffi::c_void, index: u32) -> *const std::ffi::c_char;
     pub fn bit7z_item_size(reader_ptr: *mut std::ffi::c_void, index: u32) -> u64;
@@ -89,4 +94,5 @@ unsafe extern "C" {
     pub fn bit7z_editor_rename(editor_ptr: *mut std::ffi::c_void, index: u32, new_path: *const std::ffi::c_char) -> i32;
     pub fn bit7z_editor_delete(editor_ptr: *mut std::ffi::c_void, index: u32) -> i32;
     pub fn bit7z_editor_apply(editor_ptr: *mut std::ffi::c_void) -> i32;
+    pub fn bit7z_editor_set_code_page(editor_ptr: *mut std::ffi::c_void, code_page: u32) -> ();
 }

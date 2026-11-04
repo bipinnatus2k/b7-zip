@@ -27,6 +27,11 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub password_stdin: bool,
 
+    /// Filename encoding for legacy archives: auto, system, utf8, gbk,
+    /// big5, shift_jis, euc_kr, windows1252, cp437, or cpNNN.
+    #[arg(long, global = true, value_name = "ENCODING")]
+    pub encoding: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
@@ -141,4 +146,35 @@ pub enum Commands {
     ShellMenuInstall,
     /// Unregister the Windows 11 Explorer context menu (sparse MSIX)
     ShellMenuUninstall,
+}
+
+
+/// Parses the `--encoding` value into the engine policy.
+pub fn parse_encoding(value: Option<&str>) -> Result<bit7z_rs::NameEncoding, String> {
+    use bit7z_rs::{CodePage, NameEncoding};
+    let Some(raw) = value else {
+        return Ok(NameEncoding::Auto);
+    };
+    let lowered = raw.trim().to_ascii_lowercase();
+    let code_page = match lowered.as_str() {
+        "auto" => return Ok(NameEncoding::Auto),
+        "system" | "default" => return Ok(NameEncoding::Default),
+        "utf8" | "utf-8" => CodePage::UTF_8,
+        "gbk" | "gb2312" => CodePage::GBK,
+        "gb18030" => CodePage(54936),
+        "big5" => CodePage::BIG5,
+        "shift_jis" | "shift-jis" | "sjis" => CodePage::SHIFT_JIS,
+        "euc_kr" | "euc-kr" | "euckr" => CodePage::EUC_KR,
+        "windows1252" | "windows-1252" | "1252" => CodePage::WINDOWS_1252,
+        "cp437" | "437" => CodePage(437),
+        other => {
+            let number = other
+                .strip_prefix("cp")
+                .unwrap_or(other)
+                .parse::<u32>()
+                .map_err(|_| format!("unknown encoding: {raw}"))?;
+            CodePage::new(number).ok_or_else(|| format!("invalid code page: {raw}"))?
+        }
+    };
+    Ok(NameEncoding::code_page(code_page))
 }

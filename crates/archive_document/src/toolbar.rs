@@ -101,6 +101,14 @@ impl Render for DocumentToolbarItem {
         };
         let select = explorer.clone();
         let has_comment = document.read(cx).comment().value().is_some();
+        let encoding = document.read(cx).encoding_label().map(|label| {
+            let document = document.clone();
+            Button::new("toolbar-encoding", label).on_click(move |_, window, cx| {
+                document.update(cx, |document, cx| {
+                    document.open_encoding_dialog(window, cx);
+                });
+            })
+        });
 
         let blank = document_read.is_blank();
         let actions = (!blank).then(|| {
@@ -117,7 +125,7 @@ impl Render for DocumentToolbarItem {
         });
         let export = blank.then(|| {
             let document = document.clone();
-            Button::new("toolbar-export", "导出…").on_click(move |_, window, cx| {
+            Button::new("toolbar-export", "导出…").on_click(move |_, _window, cx| {
                 document.update(cx, |document, cx| document.submit_export(cx));
             })
         });
@@ -138,7 +146,7 @@ impl Render for DocumentToolbarItem {
 
         h_flex()
             .justify_between()
-            .child(h_flex().gap_1().items_center().child(navigate_up).child(
+            .child(h_flex().gap_1().items_center().child(navigate_up).children(encoding).child(
                 Breadcrumb::new("document-breadcrumb", crumbs).on_select(
                     move |_level, value: &SharedString, _, cx| {
                         select.update(cx, |explorer, cx| explorer.navigate(value, cx));

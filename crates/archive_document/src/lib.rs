@@ -10,7 +10,9 @@
 
 mod change_list;
 mod comment;
+mod encoding_dialog;
 mod input_dialogs;
+mod keys;
 mod password_dialog;
 mod preview;
 mod properties;
@@ -25,6 +27,7 @@ use app_action::{
     AddFiles, DeleteSelected, ExtractSelected, NewFolder, RenameEntry, TestActiveArchive,
 };
 use app_services::{AppServices, Job, JobEvent, JobOutcome, ToastHub, push_toast_everywhere};
+use bit7z_rs::{DecodingSource, NameDecoding, NameEncoding};
 use ely_core::buttons::Button;
 use ely_core::feedback::{EmptyState, Toast};
 use ely_core::motion::ProgressBar;
@@ -32,11 +35,11 @@ use ely_core::primitives::{IconName, Severity};
 use ely_core::typography::Caption;
 use explorer::explorer::{ArchiveExplorer, ExplorerEvent};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
     Task, Window, div,
 };
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use password::Password;
 use session::ArchiveSession;
 use smol::channel;
@@ -163,6 +166,13 @@ pub struct ArchiveDocument {
     pub(crate) engine: Arc<dyn bit7z_rs::ArchiveEngine>,
     state: DocumentState,
     dirty_seen: bool,
+    /// The requested filename decoding policy (global setting or an
+    /// explicit per-archive choice).
+    encoding_policy: NameEncoding,
+    /// How the live session's entry names were decoded.
+    name_decoding: Option<NameDecoding>,
+    /// The low-confidence encoding banner was dismissed for this document.
+    encoding_banner_dismissed: bool,
     /// The selected entries' archive indices; empty means nothing selected
     /// (extract then covers the whole archive).
     selection: Vec<u32>,
@@ -233,6 +243,18 @@ impl ArchiveDocument {
         engine: Arc<dyn bit7z_rs::ArchiveEngine>,
         cx: &mut App,
     ) -> Entity<Self> {
+        let policy = keys::archives::current_policy(cx);
+        Self::open_with_encoding(path, engine, policy, cx)
+    }
+
+    /// Opens `path` with an explicit decoding policy (tests and the
+    /// encoding selector's reopen path).
+    pub fn open_with_encoding(
+        path: PathBuf,
+        engine: Arc<dyn bit7z_rs::ArchiveEngine>,
+        encoding: NameEncoding,
+        cx: &mut App,
+    ) -> Entity<Self> {
         cx.new(|cx| {
             let mut document = Self {
                 path: path.clone(),
@@ -240,6 +262,9 @@ impl ArchiveDocument {
                 engine,
                 state: DocumentState::Loading,
                 dirty_seen: false,
+                encoding_policy: encoding,
+                name_decoding: None,
+                encoding_banner_dismissed: false,
                 selection: Vec::new(),
                 sessions: sessions_registry(cx),
                 registered_session: None,
@@ -256,7 +281,7 @@ impl ArchiveDocument {
                 _poll: None,
                 _subscriptions: Vec::new(),
             };
-            document.start_open(None, cx);
+            document.start_open(None, encoding, cx);
             document
         })
     }
@@ -272,6 +297,9 @@ impl ArchiveDocument {
                 engine,
                 state: DocumentState::Loading,
                 dirty_seen: false,
+                encoding_policy: NameEncoding::Default,
+                name_decoding: None,
+                encoding_banner_dismissed: false,
                 selection: Vec::new(),
                 sessions: sessions_registry(cx),
                 registered_session: None,
@@ -351,6 +379,125 @@ impl ArchiveDocument {
     }
 
     /// One-line status-bar summary.
+    /// The live session's resolved decoding metadata.
+    pub(crate) fn name_decoding(&self) -> Option<&NameDecoding> {
+        self.name_decoding.as_ref()
+    }
+
+    /// The toolbar chip text, or None when the format defines its own names.
+    pub(crate) fn encoding_label(&self) -> Option<SharedString> {
+        self.name_decoding
+            .as_ref()
+            .filter(|decoding| decoding.supported)
+            .map(|decoding| decoding_label(decoding).into())
+    }
+
+    /// Whether the detection result deserves the inline warning banner.
+    pub(crate) fn encoding_is_ambiguous(&self) -> bool {
+        self.name_decoding.as_ref().is_some_and(|decoding| {
+            matches!(
+                decoding.source,
+                DecodingSource::Detected { confident: false }
+            ) && !self.encoding_banner_dismissed
+        })
+    }
+
+    pub(crate) fn dismiss_encoding_banner(&mut self, cx: &mut Context<Self>) {
+        self.encoding_banner_dismissed = true;
+        cx.notify();
+    }
+
+    /// Everything the selector dialog needs for live previews.
+    pub(crate) fn preview_context(
+        &self,
+    ) -> Option<(
+        Arc<dyn bit7z_rs::ArchiveEngine>,
+        PathBuf,
+        Option<Password>,
+    )> {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            return None;
+        };
+        let session = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Some((
+            self.engine.clone(),
+            self.path.clone(),
+            session.password().cloned(),
+        ))
+    }
+
+    pub(crate) fn open_encoding_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        encoding_dialog::open(cx.weak_entity(), window, cx);
+    }
+
+    /// Applies an explicit choice: persists it (keyed by the name-directory
+    /// fingerprint) and reopens the document. Refuses while edits are dirty.
+    pub(crate) fn set_name_encoding(
+        &mut self,
+        encoding: NameEncoding,
+        cx: &mut Context<Self>,
+    ) {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            return;
+        };
+        if self.blank {
+            return;
+        }
+        if session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .has_changes()
+        {
+            self.announce_toast(
+                Toast::new("编码未更改")
+                    .body("当前归档有未保存的修改，请先提交或放弃后再切换编码。")
+                    .severity(Severity::Warning),
+                cx,
+            );
+            return;
+        }
+        let password = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .password()
+            .cloned();
+        let fingerprint = self.name_decoding.as_ref().and_then(|d| d.fingerprint);
+        let engine = self.engine.clone();
+        let path = self.path.clone();
+        let this = cx.weak_entity();
+        cx.spawn(async move |_this, cx| {
+            let fingerprint = match fingerprint {
+                Some(fingerprint) => Some(fingerprint),
+                None => {
+                    let engine = engine.clone();
+                    let path = path.clone();
+                    cx.background_spawn(async move {
+                        engine.name_fingerprint(&path).ok().flatten()
+                    })
+                    .await
+                }
+            };
+            this.update(cx, |document, cx| {
+                keys::archives_state::remember(
+                    &document.path,
+                    fingerprint,
+                    encoding,
+                    &mut *cx,
+                );
+                document.encoding_policy = encoding;
+                document.start_open(password, encoding, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn status_summary(&self, _cx: &App) -> SharedString {
         match &self.state {
             DocumentState::Loading => {
@@ -376,10 +523,16 @@ impl ArchiveDocument {
 
     /// Retries opening with a password (the password dialog's callback).
     pub(crate) fn retry_with_password(&mut self, password: Password, cx: &mut Context<Self>) {
-        self.start_open(Some(password), cx);
+        let policy = self.encoding_policy;
+        self.start_open(Some(password), policy, cx);
     }
 
-    fn start_open(&mut self, password: Option<Password>, cx: &mut Context<Self>) {
+    fn start_open(
+        &mut self,
+        password: Option<Password>,
+        policy: NameEncoding,
+        cx: &mut Context<Self>,
+    ) {
         // A retry abandons the previous attempt's explorer and its dead
         // subscriptions; dirty tracking restarts with the new session.
         self._subscriptions.clear();
@@ -391,13 +544,33 @@ impl ArchiveDocument {
         self.transitioned(cx);
         let engine = self.engine.clone();
         let path = self.path.clone();
+        let override_entry = keys::archives_state::override_for(&path, &*cx);
         let opened = cx.background_spawn(async move {
-            ArchiveSession::open(session::next_archive_id(), engine, &path, password.as_ref())
+            let mut policy = policy;
+            let mut stale_override = false;
+            if let Some(entry) = override_entry {
+                match engine.name_fingerprint(&path) {
+                    Ok(Some(fingerprint)) if fingerprint.0 == entry.fingerprint => {
+                        policy = entry.encoding;
+                    }
+                    _ => stale_override = true,
+                }
+            }
+            let result = ArchiveSession::open(
+                session::next_archive_id(),
+                engine,
+                &path,
+                password.as_ref(),
+                policy,
+            );
+            (result, policy, stale_override)
         });
         self._open_task = Some(cx.spawn(async move |this, cx| {
-            let result = opened.await;
-            this.update(cx, |document, cx| document.on_opened(result, cx))
-                .ok();
+            let (result, policy, stale_override) = opened.await;
+            this.update(cx, |document, cx| {
+                document.on_opened(result, policy, stale_override, cx)
+            })
+            .ok();
         }));
     }
 
@@ -421,18 +594,29 @@ impl ArchiveDocument {
         });
         self._open_task = Some(cx.spawn(async move |this, cx| {
             let result = opened.await;
-            this.update(cx, |document, cx| document.on_opened(result, cx))
-                .ok();
+            this.update(cx, |document, cx| {
+                document.on_opened(result, NameEncoding::Default, false, cx)
+            })
+            .ok();
         }));
     }
 
     fn on_opened(
         &mut self,
         result: Result<ArchiveSession, session::SessionError>,
+        policy: NameEncoding,
+        stale_override: bool,
         cx: &mut Context<Self>,
     ) {
+        if stale_override {
+            keys::archives_state::forget(&self.path, &mut *cx);
+        }
         match result {
             Ok(session) => {
+                let name_decoding = session.name_decoding().cloned();
+                self.encoding_policy = policy;
+                self.name_decoding = name_decoding;
+                self.encoding_banner_dismissed = false;
                 let session = Arc::new(Mutex::new(session));
                 match self.sessions.register_shared(&session) {
                     Ok(id) => self.registered_session = Some(id),
@@ -453,6 +637,7 @@ impl ArchiveDocument {
                 self.spawn_watcher(cx);
             }
             Err(error) => {
+                self.name_decoding = None;
                 let failure = OpenFailure::classify(&error);
                 self.state = DocumentState::Failed { failure };
                 // Q5: the password retry is its own hosted dialog. Model
@@ -510,7 +695,13 @@ impl ArchiveDocument {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .password()
             .cloned();
-        let spec = task::TestJob::new(self.path.clone()).into_spec();
+        let encoding = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .name_encoding();
+        let spec = task::TestJob::new(self.path.clone())
+            .encoding(encoding)
+            .into_spec();
         match AppServices::global(cx)
             .jobs()
             .update(cx, |jobs, cx| jobs.submit(spec, password.as_ref(), cx))
@@ -527,11 +718,24 @@ impl ArchiveDocument {
     /// The shell's extract verb for this document (f5 / toolbar): opens the
     /// extract dialog pre-filled with the selection, or the whole archive.
     pub(crate) fn open_extract(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state, DocumentState::Ready { .. }) || self.blank {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            return;
+        };
+        if self.blank {
             // A workspace-mode document has no base archive to extract.
             return;
         }
-        extract_ui::open_for(self.path.clone(), self.selection.clone(), window, cx);
+        let encoding = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .name_encoding();
+        extract_ui::open_for(
+            self.path.clone(),
+            self.selection.clone(),
+            encoding,
+            window,
+            cx,
+        );
     }
 
     /// Begins a commit: maps the changeset to engine ops without touching
@@ -572,7 +776,13 @@ impl ArchiveDocument {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .password()
             .cloned();
-        let spec = task::UpdateJob::new(self.path.clone(), ops).into_spec();
+        let encoding = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .name_encoding();
+        let spec = task::UpdateJob::new(self.path.clone(), ops)
+            .encoding(encoding)
+            .into_spec();
         let job = match AppServices::global(cx)
             .jobs()
             .update(cx, |jobs, cx| jobs.submit(spec, password.as_ref(), cx))
@@ -1304,6 +1514,46 @@ impl ArchiveDocument {
         cx.notify();
     }
 
+    fn encoding_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.encoding_is_ambiguous() {
+            return None;
+        }
+        let label = self
+            .encoding_label()
+            .unwrap_or_else(|| "文件名编码".into());
+        let select = {
+            let this = cx.weak_entity();
+            Button::new("document-encoding-select", "选择编码…").on_click(
+                move |_, window, cx| {
+                    this.update(cx, |document, cx| {
+                        document.open_encoding_dialog(window, cx);
+                    })
+                    .ok();
+                },
+            )
+        };
+        let dismiss = {
+            let this = cx.weak_entity();
+            Button::new("document-encoding-dismiss", "忽略").on_click(move |_, _, cx| {
+                this.update(cx, |document, cx| document.dismiss_encoding_banner(cx))
+                    .ok();
+            })
+        };
+        Some(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .px_3()
+                .py_2()
+                .child(Caption::new(format!(
+                    "{label}：自动识别置信度低，条目名可能显示错误。"
+                )))
+                .child(select)
+                .child(dismiss)
+                .into_any_element(),
+        )
+    }
+
     fn render_ready(
         &mut self,
         explorer: &Entity<ArchiveExplorer>,
@@ -1313,10 +1563,12 @@ impl ArchiveDocument {
             .preview
             .as_ref()
             .map(|cur| (cur.clone(), cx.weak_entity()));
+        let banner = self.encoding_banner(cx);
         gpui_kit::component::v_flex()
             .size_full()
             .min_h_0()
             .flex_1()
+            .children(banner)
             .child(div().flex_1().min_h_0().child(explorer.clone()))
             .children(active.map(|(cur, this)| preview::strip(&cur, this)))
     }
@@ -1333,8 +1585,11 @@ impl ArchiveDocument {
         let retry_again = {
             let this = cx.weak_entity();
             Button::new("document-retry", "重试").on_click(move |_, _, cx| {
-                this.update(cx, |document, cx| document.start_open(None, cx))
-                    .ok();
+                this.update(cx, |document, cx| {
+                    let policy = document.encoding_policy;
+                    document.start_open(None, policy, cx)
+                })
+                .ok();
             })
         };
         v_flex()
@@ -1477,6 +1732,9 @@ impl Item for ArchiveDocument {
                     DocumentState::Loading | DocumentState::Failed { .. } => DocumentState::Loading,
                 },
                 dirty_seen: self.dirty_seen,
+                encoding_policy: self.encoding_policy,
+                name_decoding: self.name_decoding,
+                encoding_banner_dismissed: self.encoding_banner_dismissed,
                 selection: self.selection.clone(),
                 sessions: self.sessions.clone(),
                 // The clone shares the session and rides on the same
@@ -1503,7 +1761,8 @@ impl Item for ArchiveDocument {
                 // needs every view polling it (ADR-0004 决定 3).
                 clone.spawn_watcher(cx);
             } else {
-                clone.start_open(None, cx);
+                let policy = clone.encoding_policy;
+                clone.start_open(None, policy, cx);
             }
             clone
         });
@@ -1581,12 +1840,19 @@ mod tests {
             &self,
             _path: &StdPath,
             password: Option<&Password>,
-        ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
+            _encoding: bit7z_rs::NameEncoding,
+        ) -> Result<bit7z_rs::ArchiveListing, ArchiveError> {
             match self.mode {
-                Mode::Instant => Ok(entries()),
+                Mode::Instant => Ok(bit7z_rs::ArchiveListing {
+                    entries: entries(),
+                    decoding: None,
+                }),
                 Mode::NeedsPassword => {
                     if password.is_some_and(|password| password.as_str() == "pw") {
-                        Ok(entries())
+                        Ok(bit7z_rs::ArchiveListing {
+                            entries: entries(),
+                            decoding: None,
+                        })
                     } else {
                         Err(ArchiveError::WrongPassword)
                     }
@@ -1661,6 +1927,7 @@ mod tests {
             _: &StdPath,
             _: &[EngineOp],
             _: Option<&Password>,
+            _: bit7z_rs::NameEncoding,
         ) -> Result<(), ArchiveError> {
             Ok(())
         }
@@ -2451,11 +2718,15 @@ pub mod test_support {
             &self,
             _path: &Path,
             _password: Option<&Password>,
-        ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
-            Ok(vec![
-                ArchiveEntryBuilder::new(0, "a.txt", "a.txt").build(),
-                ArchiveEntryBuilder::new(1, "b.txt", "b.txt").build(),
-            ])
+            _encoding: bit7z_rs::NameEncoding,
+        ) -> Result<bit7z_rs::ArchiveListing, ArchiveError> {
+            Ok(bit7z_rs::ArchiveListing {
+                entries: vec![
+                    ArchiveEntryBuilder::new(0, "a.txt", "a.txt").build(),
+                    ArchiveEntryBuilder::new(1, "b.txt", "b.txt").build(),
+                ],
+                decoding: None,
+            })
         }
 
         fn archive_comment(
@@ -2504,6 +2775,7 @@ pub mod test_support {
             _: &Path,
             _: &[EngineOp],
             _: Option<&Password>,
+            _: bit7z_rs::NameEncoding,
         ) -> Result<(), ArchiveError> {
             Err(ArchiveError::UnsupportedOperation("mock".into()))
         }
@@ -2516,4 +2788,30 @@ pub mod test_support {
             Ok(false)
         }
     }
+}
+
+/// The reader-facing label for a resolved decoding.
+pub(crate) fn decoding_label(decoding: &NameDecoding) -> String {
+    let base = match decoding.applied {
+        NameEncoding::CodePage { code_page } => {
+            let label = bit7z_rs::choices().iter().find_map(|choice| match choice.target {
+                bit7z_rs::ChoiceTarget::CodePage(cp) if cp == code_page => Some(choice.label),
+                _ => None,
+            });
+            match label {
+                Some(label) => format!("{label} (CP{})", code_page.value()),
+                None => format!("CP{}", code_page.value()),
+            }
+        }
+        NameEncoding::Default => "系统默认".to_string(),
+        _ => "自动".to_string(),
+    };
+    let suffix = match decoding.source {
+        DecodingSource::Detected { confident: true } => "（自动）",
+        DecodingSource::Detected { confident: false } => "（自动，低置信度）",
+        DecodingSource::Requested => "",
+        DecodingSource::FormatDefined => "（格式定义）",
+        DecodingSource::Unavailable => "（检测失败）",
+    };
+    format!("编码：{base}{suffix}")
 }

@@ -5,6 +5,7 @@
 //! [`ArchiveEntry`]s, task runners translate their changesets into
 //! [`EngineOp`]s, and the UI never touches raw FFI handles.
 
+use name_encoding::{CodePage, NameEncoding, NameFingerprint};
 use std::path::PathBuf;
 
 /// A single entry inside an archive.
@@ -43,6 +44,44 @@ impl ArchiveEntry {
     pub fn directory(index: u32, name: impl Into<String>, path: impl Into<String>) -> Self {
         ArchiveEntryBuilder::new(index, name, path).dir().build()
     }
+}
+
+/// The result of listing an archive: entries plus how their names were
+/// decoded.
+#[derive(Debug, Clone)]
+pub struct ArchiveListing {
+    pub entries: Vec<ArchiveEntry>,
+    /// `None` only for engines that do not report decoding metadata.
+    pub decoding: Option<NameDecoding>,
+}
+
+/// How a listing's entry names were decoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NameDecoding {
+    /// The concrete policy used (`Default` or `CodePage`; never `Auto`).
+    pub applied: NameEncoding,
+    /// The code page when one was applied.
+    pub code_page: Option<CodePage>,
+    /// Why this decoding was chosen.
+    pub source: DecodingSource,
+    /// Whether the format accepts filename code pages at all.
+    pub supported: bool,
+    /// Name-directory fingerprint when detection ran (auto opens).
+    pub fingerprint: Option<NameFingerprint>,
+}
+
+/// Why a listing used a particular decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodingSource {
+    /// Auto detection inspected the raw names and chose this.
+    Detected { confident: bool },
+    /// The caller explicitly asked for this encoding.
+    Requested,
+    /// The format defines its own names (7z/RAR), or every name is
+    /// authoritative (UTF-8 flag / Unicode path extra field).
+    FormatDefined,
+    /// The raw-name directory could not be read; 7-Zip's default was used.
+    Unavailable,
 }
 
 /// Builder for [`ArchiveEntry`], providing ergonomic construction of the
@@ -310,6 +349,8 @@ pub struct ExtractOptions {
     /// Conflict resolver for [`OverwriteMode::Ask`]. `true` overwrites,
     /// `false` skips. Required when `overwrite` is `Ask`.
     pub on_conflict: Option<std::sync::Arc<ConflictFn>>,
+    /// How entry names are decoded before they are written to disk.
+    pub name_encoding: NameEncoding,
 }
 
 /// Options for a compression operation.
@@ -366,6 +407,8 @@ pub struct TestOptions {
     pub progress: Option<std::sync::Arc<ProgressFn>>,
     /// Optional per-file callback (invoked from the worker thread).
     pub file: Option<std::sync::Arc<FileFn>>,
+    /// How entry names are decoded for the progress/file reports.
+    pub name_encoding: NameEncoding,
 }
 
 /// Result of a test operation.
@@ -389,12 +432,39 @@ pub struct ProgressInfo {
 /// Implementations must be cheap to clone or share (the engine itself is
 /// thread-safe; individual handles are serialized internally).
 pub trait ArchiveEngine: Send + Sync {
-    /// List all entries of the archive at `path`.
+    /// List all entries of the archive at `path`, decoding legacy names
+    /// according to `encoding`.
     fn list(
         &self,
         path: &std::path::Path,
         password: Option<&password::Password>,
-    ) -> Result<Vec<ArchiveEntry>, ArchiveError>;
+        encoding: NameEncoding,
+    ) -> Result<ArchiveListing, ArchiveError>;
+
+    /// The first `limit` entry paths decoded with `encoding` — the selector
+    /// dialog's preview. One-shot query; does not touch any session.
+    fn preview_names(
+        &self,
+        path: &std::path::Path,
+        password: Option<&password::Password>,
+        encoding: NameEncoding,
+        limit: usize,
+    ) -> Result<Vec<String>, ArchiveError> {
+        let _ = (path, password, encoding, limit);
+        Err(ArchiveError::UnsupportedOperation(
+            "preview_names is not implemented by this engine".into(),
+        ))
+    }
+
+    /// The name-directory fingerprint used to validate persisted encoding
+    /// overrides. `None` for formats without a filename directory.
+    fn name_fingerprint(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<Option<NameFingerprint>, ArchiveError> {
+        let _ = path;
+        Ok(None)
+    }
 
     /// The archive-level comment (formats that carry one, e.g. ZIP), or
     /// `None` when the archive has none.
@@ -467,12 +537,14 @@ pub trait ArchiveEngine: Send + Sync {
         ))
     }
 
-    /// Apply edit operations to an existing archive at `path`.
+    /// Apply edit operations to an existing archive at `path`. `name_encoding`
+    /// keeps the rewrite's read side on the same code page as the session.
     fn update(
         &self,
         path: &std::path::Path,
         ops: &[EngineOp],
         password: Option<&password::Password>,
+        name_encoding: NameEncoding,
     ) -> Result<(), ArchiveError>;
 
     /// Whether the archive at `path` has any encrypted content (static check).
