@@ -79,6 +79,7 @@ void* (*force_bit7z_writer_close)(void) = (void* (*)(void)) &bit7z_writer_close;
 void* (*force_bit7z_writer_set_threads)(void) = (void* (*)(void)) &bit7z_writer_set_threads;
 void* (*force_bit7z_writer_set_compression_level)(void) = (void* (*)(void)) &bit7z_writer_set_compression_level;
 void* (*force_bit7z_writer_set_password)(void) = (void* (*)(void)) &bit7z_writer_set_password;
+void* (*force_bit7z_writer_set_code_page)(void) = (void* (*)(void)) &bit7z_writer_set_code_page;
 void* (*force_bit7z_writer_set_update_mode)(void) = (void* (*)(void)) &bit7z_writer_set_update_mode;
 void* (*force_bit7z_writer_set_compression_method)(void) = (void* (*)(void)) &bit7z_writer_set_compression_method;
 void* (*force_bit7z_writer_set_dictionary_size)(void) = (void* (*)(void)) &bit7z_writer_set_dictionary_size;

@@ -76,6 +76,7 @@ unsafe extern "C" {
     pub fn bit7z_writer_set_threads(writer_ptr: *mut std::ffi::c_void, n: u32) -> ();
     pub fn bit7z_writer_set_compression_level(writer_ptr: *mut std::ffi::c_void, level: i32) -> ();
     pub fn bit7z_writer_set_password(writer_ptr: *mut std::ffi::c_void, password: *const std::ffi::c_char) -> ();
+    pub fn bit7z_writer_set_code_page(writer_ptr: *mut std::ffi::c_void, code_page: u32) -> ();
     pub fn bit7z_writer_set_update_mode(writer_ptr: *mut std::ffi::c_void, mode: i32) -> ();
     pub fn bit7z_writer_set_compression_method(writer_ptr: *mut std::ffi::c_void, method: i32) -> ();
     pub fn bit7z_writer_set_dictionary_size(writer_ptr: *mut std::ffi::c_void, bytes: u32) -> ();

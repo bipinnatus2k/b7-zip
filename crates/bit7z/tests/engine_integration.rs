@@ -620,4 +620,42 @@ fn legacy_gbk_zip_detects_extracts_and_rewrites() {
         after_names.contains(&"中文文件二.txt"),
         "names after rewrite: {after_names:?}"
     );
+
+    // The update-mode writer copies the unchanged legacy entries through a
+    // second handle; it must carry the same code page or those names get
+    // re-encoded during the add.
+    let added = dir.path().join("added.txt");
+    std::fs::write(&added, b"added").unwrap();
+    engine
+        .update(
+            &archive,
+            &[bit7z_rs::EngineOp::Add {
+                fs_path: added,
+                archive_path: "新增文件.txt".into(),
+            }],
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+        )
+        .expect("add under the selected code page");
+
+    let after_add = engine
+        .list(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+        )
+        .expect("list after add");
+    let after_add_names: Vec<&str> = after_add
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert!(
+        after_add_names.contains(&"中文文件二.txt"),
+        "legacy names changed after add: {after_add_names:?}"
+    );
+    assert!(
+        after_add_names.contains(&"新增文件.txt"),
+        "new name missing after add: {after_add_names:?}"
+    );
 }

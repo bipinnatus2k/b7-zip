@@ -103,7 +103,7 @@ impl Render for DocumentToolbarItem {
         let has_comment = document.read(cx).comment().value().is_some();
         let encoding = document.read(cx).encoding_label().map(|label| {
             let document = document.clone();
-            Button::new("toolbar-encoding", label).on_click(move |_, window, cx| {
+            Button::new("toolbar-encoding", format!("{label}…")).on_click(move |_, window, cx| {
                 document.update(cx, |document, cx| {
                     document.open_encoding_dialog(window, cx);
                 });

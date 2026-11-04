@@ -77,9 +77,21 @@ fn build_choices(decoding: Option<&NameDecoding>) -> (Vec<DialogChoice>, usize) 
     weighted.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
 
     let current = decoding.and_then(|decoding| decoding.code_page);
+    let (ansi, oem) = bit7z_rs::system_code_pages();
+    let mut front = Vec::new();
     if let Some(current) = current {
-        weighted.retain(|(_, code_page)| *code_page != current);
-        weighted.insert(0, (u16::MAX, current));
+        front.push(current);
+    }
+    for value in [ansi, oem] {
+        if let Some(code_page) = CodePage::new(value)
+            && !front.contains(&code_page)
+        {
+            front.push(code_page);
+        }
+    }
+    weighted.retain(|(_, code_page)| !front.contains(code_page));
+    for code_page in front.into_iter().rev() {
+        weighted.insert(0, (u16::MAX, code_page));
     }
 
     let selected = match decoding {
@@ -114,6 +126,8 @@ pub struct EncodingDialog {
     choices: Vec<DialogChoice>,
     selected: usize,
     filter: Entity<TextInput>,
+    custom: Entity<TextInput>,
+    custom_error: Option<SharedString>,
     preview: Vec<String>,
     preview_error: Option<SharedString>,
     generation: u64,
@@ -131,12 +145,15 @@ impl EncodingDialog {
     ) -> Self {
         let (choices, selected) = build_choices(decoding.as_ref());
         let filter = cx.new(|cx| TextInput::new(window, cx).placeholder("搜索编码（名称或 CP 号）"));
+        let custom = cx.new(|cx| TextInput::new(window, cx).placeholder("其他代码页，例如 936"));
         let _filter_subscription = cx.observe(&filter, |_, _, cx| cx.notify());
         let mut dialog = Self {
             document,
             choices,
             selected,
             filter,
+            custom,
+            custom_error: None,
             preview: Vec::new(),
             preview_error: None,
             generation: 0,
@@ -173,6 +190,7 @@ impl EncodingDialog {
         self._preview_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
+                    smol::Timer::after(std::time::Duration::from_millis(120)).await;
                     engine.preview_names(&path, password.as_ref(), encoding, 5)
                 })
                 .await;
@@ -193,11 +211,45 @@ impl EncodingDialog {
     fn apply(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let encoding = self.choices[self.selected].encoding();
         if let Some(document) = self.document.upgrade() {
-            document.update(cx, |document, cx| {
-                document.set_name_encoding(encoding, cx);
+            let accepted = document.update(cx, |document, cx| {
+                document.set_name_encoding(encoding, cx)
             });
+            if accepted {
+                window.remove_window();
+            }
+        } else {
+            window.remove_window();
         }
-        window.remove_window();
+    }
+
+    fn use_custom(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.custom.read(cx).text().trim().to_string();
+        let digits = raw
+            .strip_prefix("cp")
+            .or_else(|| raw.strip_prefix("CP"))
+            .unwrap_or(&raw);
+        let code_page = digits
+            .parse::<u32>()
+            .ok()
+            .and_then(CodePage::new);
+        let Some(code_page) = code_page else {
+            self.custom_error = Some("请输入有效的代码页数字".into());
+            cx.notify();
+            return;
+        };
+        if !bit7z_rs::code_page_is_valid(code_page) {
+            self.custom_error = Some("该代码页在当前系统不可用".into());
+            cx.notify();
+            return;
+        }
+        if let Some(document) = self.document.upgrade() {
+            let accepted = document.update(cx, |document, cx| {
+                document.set_name_encoding(NameEncoding::code_page(code_page), cx)
+            });
+            if accepted {
+                window.remove_window();
+            }
+        }
     }
 
     fn render_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -271,6 +323,17 @@ impl Render for EncodingDialog {
                     .overflow_y_scroll()
                     .children(rows),
             )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(self.custom.clone())
+                    .child(
+                        Button::new("encoding-custom", "使用代码页")
+                            .on_click(cx.listener(Self::use_custom)),
+                    ),
+            )
+            .children(self.custom_error.clone().map(Caption::new))
             .child(Caption::new("预览"))
             .child(v_flex().gap_1().children(preview))
             .child(
@@ -287,5 +350,40 @@ impl Render for EncodingDialog {
                             .on_click(cx.listener(Self::apply)),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bit7z_rs::DecodingSource;
+
+    fn decoding(applied: NameEncoding, code_page: Option<CodePage>) -> NameDecoding {
+        NameDecoding {
+            applied,
+            code_page,
+            source: DecodingSource::Detected { confident: true },
+            supported: true,
+            fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn detected_code_page_is_pinned_and_selected() {
+        let (choices, selected) = build_choices(Some(&decoding(
+            NameEncoding::code_page(CodePage(936)),
+            Some(CodePage(936)),
+        )));
+        assert_eq!(selected, 2);
+        assert_eq!(choices[0], DialogChoice::Auto);
+        assert_eq!(choices[1], DialogChoice::Default);
+        assert_eq!(choices[2], DialogChoice::CodePage(CodePage(936)));
+    }
+
+    #[test]
+    fn no_decoding_selects_auto() {
+        let (choices, selected) = build_choices(None);
+        assert_eq!(selected, 0);
+        assert_eq!(choices[0], DialogChoice::Auto);
     }
 }

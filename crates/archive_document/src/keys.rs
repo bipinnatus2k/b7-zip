@@ -4,7 +4,7 @@
 //! in the `state` group (application state, hidden from the settings panel).
 
 pub mod archives {
-    use bit7z_rs::{CodePage, NameEncoding};
+    use bit7z_rs::NameEncoding;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -12,13 +12,6 @@ pub mod archives {
         #[default]
         Auto,
         System,
-        Utf8,
-        Gbk,
-        Big5,
-        ShiftJis,
-        EucKr,
-        Windows1252,
-        Cp437,
     }
 
     settings::impl_kv_string_enum!(NameEncodingChoice);
@@ -28,13 +21,6 @@ pub mod archives {
             match self {
                 Self::Auto => NameEncoding::Auto,
                 Self::System => NameEncoding::Default,
-                Self::Utf8 => NameEncoding::code_page(CodePage::UTF_8),
-                Self::Gbk => NameEncoding::code_page(CodePage::GBK),
-                Self::Big5 => NameEncoding::code_page(CodePage::BIG5),
-                Self::ShiftJis => NameEncoding::code_page(CodePage::SHIFT_JIS),
-                Self::EucKr => NameEncoding::code_page(CodePage::EUC_KR),
-                Self::Windows1252 => NameEncoding::code_page(CodePage::WINDOWS_1252),
-                Self::Cp437 => NameEncoding::code_page(CodePage(437)),
             }
         }
     }
@@ -43,7 +29,7 @@ pub mod archives {
         /// 压缩文件
         pub group archives, label = "压缩文件" {
             /// 打开归档时的文件名编码；auto = 自动检测。
-            #[variants("auto", "system", "utf8", "gbk", "big5", "shift_jis", "euc_kr", "windows1252", "cp437")]
+            #[variants("auto", "system")]
             pub name_encoding: NameEncodingChoice = NameEncodingChoice::Auto,
         }
     }
@@ -83,7 +69,7 @@ pub mod archives_state {
         }
     }
 
-    const MAX_OVERRIDES: usize = 64;
+    pub(super) const MAX_OVERRIDES: usize = 64;
 
     fn normalize_path(path: &Path) -> String {
         path.to_string_lossy().to_lowercase()
@@ -131,21 +117,32 @@ pub mod archives_state {
         let now = now_unix();
         settings::update(cx, |store| {
             let mut overrides = store.get(&settings().name_encoding_overrides).0;
-            overrides.retain(|entry| entry.path != key);
-            overrides.push(NameEncodingOverride {
-                path: key,
-                fingerprint: fingerprint.0,
-                encoding,
-                last_used_unix: now,
-            });
-            if overrides.len() > MAX_OVERRIDES {
-                overrides.sort_by_key(|entry| entry.last_used_unix);
-                let excess = overrides.len() - MAX_OVERRIDES;
-                overrides.drain(..excess);
-            }
+            upsert_override(&mut overrides, key, fingerprint.0, encoding, now);
             store.set(&settings().name_encoding_overrides, Json(overrides));
         });
     }
+
+
+pub(super) fn upsert_override(
+    overrides: &mut Vec<NameEncodingOverride>,
+    key: String,
+    fingerprint: u32,
+    encoding: NameEncoding,
+    now: i64,
+) {
+    overrides.retain(|entry| entry.path != key);
+    overrides.push(NameEncodingOverride {
+        path: key,
+        fingerprint,
+        encoding,
+        last_used_unix: now,
+    });
+    if overrides.len() > MAX_OVERRIDES {
+        overrides.sort_by_key(|entry| entry.last_used_unix);
+        let excess = overrides.len() - MAX_OVERRIDES;
+        overrides.drain(..excess);
+    }
+}
 
     /// Drops an override (explicit "auto" or a stale fingerprint).
     pub fn forget(path: &Path, cx: &mut gpui::App) {
@@ -161,5 +158,49 @@ pub mod archives_state {
                 store.set(&settings().name_encoding_overrides, Json(overrides));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::archives::NameEncodingChoice;
+    use super::archives_state::*;
+    use bit7z_rs::NameEncoding;
+
+    #[test]
+    fn choice_maps_to_the_two_global_policies() {
+        assert_eq!(
+            NameEncodingChoice::Auto.to_name_encoding(),
+            NameEncoding::Auto
+        );
+        assert_eq!(
+            NameEncodingChoice::System.to_name_encoding(),
+            NameEncoding::Default
+        );
+    }
+
+    #[test]
+    fn overrides_are_deduped_and_capped() {
+        let mut overrides = Vec::new();
+        for index in 0..(MAX_OVERRIDES + 5) {
+            upsert_override(
+                &mut overrides,
+                format!("c:/{index}.zip"),
+                index as u32,
+                NameEncoding::Default,
+                index as i64,
+            );
+        }
+        assert_eq!(overrides.len(), MAX_OVERRIDES);
+
+        upsert_override(
+            &mut overrides,
+            "c:/0.zip".into(),
+            0,
+            NameEncoding::Default,
+            999,
+        );
+        assert_eq!(overrides.len(), MAX_OVERRIDES);
+        assert_eq!(overrides.last().unwrap().path, "c:/0.zip");
     }
 }

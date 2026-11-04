@@ -442,25 +442,30 @@ impl ArchiveDocument {
         &mut self,
         encoding: NameEncoding,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let DocumentState::Ready { session, .. } = &self.state else {
-            return;
+            return false;
         };
         if self.blank {
-            return;
+            return false;
         }
-        if session
+        let dirty = session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .has_changes()
-        {
+            .has_changes();
+        if dirty || !self.pending_commits.is_empty() {
+            let body = if !self.pending_commits.is_empty() {
+                "提交正在进行，等它结束后再切换编码。"
+            } else {
+                "当前归档有未保存的修改，请先提交或放弃后再切换编码。"
+            };
             self.announce_toast(
                 Toast::new("编码未更改")
-                    .body("当前归档有未保存的修改，请先提交或放弃后再切换编码。")
+                    .body(body)
                     .severity(Severity::Warning),
                 cx,
             );
-            return;
+            return false;
         }
         let password = session
             .lock()
@@ -496,6 +501,7 @@ impl ArchiveDocument {
             .ok();
         })
         .detach();
+        true
     }
 
     pub fn status_summary(&self, _cx: &App) -> SharedString {
@@ -537,6 +543,7 @@ impl ArchiveDocument {
         // subscriptions; dirty tracking restarts with the new session.
         self._subscriptions.clear();
         self.dirty_seen = false;
+        self.name_decoding = None;
         // The retry's session is a new one: whatever the old attempt
         // registered leaves the registry with it.
         self.deregister_session();
@@ -553,7 +560,10 @@ impl ArchiveDocument {
                     Ok(Some(fingerprint)) if fingerprint.0 == entry.fingerprint => {
                         policy = entry.encoding;
                     }
-                    _ => stale_override = true,
+                    Ok(_) => stale_override = true,
+                    // An I/O error says nothing about the archive's names;
+                    // keep the override rather than dropping a valid choice.
+                    Err(_) => {}
                 }
             }
             let result = ArchiveSession::open(

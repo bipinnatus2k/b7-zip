@@ -838,6 +838,14 @@ extern "C" void bit7z_writer_set_password(void* writer_ptr, const char* password
         bit7z::tstring(password ? password : ""));
 }
 
+// Update-mode writers re-read existing names while copying unchanged
+// entries; keep that side on the same code page as the session.
+extern "C" inline void bit7z_writer_set_code_page(void* writer_ptr, uint32_t code_page) {
+    try {
+        static_cast<bit7z::BitArchiveWriter*>(writer_ptr)->setFormatProperty(L"cp", code_page);
+    } catch (...) { /* no panic may cross the C boundary */ }
+}
+
 extern "C" void bit7z_writer_set_update_mode(void* writer_ptr, int mode) {
     auto modeEnum = bit7z::UpdateMode::None;
     if (mode == 1) modeEnum = bit7z::UpdateMode::Append;
@@ -1037,7 +1045,9 @@ extern "C" int32_t bit7z_editor_apply(void* editor_ptr) {
 // existing names uses the same code page (the update-mode out archive is
 // the same 7-Zip handler object as the input).
 extern "C" inline void bit7z_editor_set_code_page(void* editor_ptr, uint32_t code_page) {
-    static_cast<bit7z::BitArchiveEditor*>(editor_ptr)->setFormatProperty(L"cp", code_page);
+    try {
+        static_cast<bit7z::BitArchiveEditor*>(editor_ptr)->setFormatProperty(L"cp", code_page);
+    } catch (...) { /* no panic may cross the C boundary */ }
 }
 
 // ===== Callback-based extract (supports per-file overwrite, progress, cancel) =====

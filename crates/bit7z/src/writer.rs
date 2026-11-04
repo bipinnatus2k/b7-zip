@@ -2,6 +2,7 @@
 use bit7z_ffi::{bit7z_writer_add_files, bit7z_writer_add_items, bit7z_writer_close, bit7z_writer_compress_to_cb, bit7z_writer_create, bit7z_writer_open, bit7z_writer_set_threads};
 use password::Password;
 use crate::handle::BitArchiveHandle;
+use name_encoding::CodePage;
 use crate::library::Bit7zLibrary;
 
 // ============================================================================
@@ -178,6 +179,14 @@ impl ArchiveWriter {
             bit7z_ffi::bit7z_writer_set_password(self.raw.as_ptr(), c_pw.as_ptr());
         }
         Ok(())
+    }
+
+    /// Update-mode writers re-read existing names while copying unchanged
+    /// entries; keep that side on the session's code page.
+    pub fn set_code_page(&self, code_page: CodePage) {
+        unsafe {
+            bit7z_ffi::bit7z_writer_set_code_page(self.raw.as_ptr(), code_page.value());
+        }
     }
 
     pub fn set_update_mode(&self, mode: UpdateMode) {

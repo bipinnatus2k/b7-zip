@@ -14,7 +14,7 @@ use crate::engine::{
 use crate::library::Bit7zLibrary;
 use crate::reader::ArchiveReader;
 use crate::writer::{ArchiveWriter, WriterFormat};
-use name_encoding::{ChoiceTarget, NameEncoding, NameFingerprint};
+use name_encoding::{ChoiceTarget, CodePage, DecodingStrategy, NameEncoding, NameFingerprint};
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -364,38 +364,57 @@ impl ArchiveEngine for Bit7zEngine {
                 NameEncoding::Auto => match &inspection {
                     Some(inspection) => {
                         let fingerprint = Some(inspection.fingerprint);
-                        match inspection.detection {
-                            Some(detection) => match detection.target {
-                                ChoiceTarget::CodePage(cp) if supported => {
-                                    if reader.set_code_page(cp) {
-                                        (
-                                            NameEncoding::code_page(cp),
-                                            Some(cp),
-                                            DecodingSource::Detected {
-                                                confident: detection.confident,
-                                            },
-                                            fingerprint,
-                                        )
-                                    } else {
-                                        (
-                                            NameEncoding::Default,
-                                            None,
-                                            DecodingSource::Unavailable,
-                                            fingerprint,
-                                        )
+                        match inspection.strategy {
+                            DecodingStrategy::CodePage => match inspection.detection {
+                                Some(detection) => match detection.target {
+                                    ChoiceTarget::CodePage(cp) if supported => {
+                                        if reader.set_code_page(cp) {
+                                            (
+                                                NameEncoding::code_page(cp),
+                                                Some(cp),
+                                                DecodingSource::Detected {
+                                                    confident: detection.confident,
+                                                },
+                                                fingerprint,
+                                            )
+                                        } else {
+                                            (
+                                                NameEncoding::Default,
+                                                None,
+                                                DecodingSource::Unavailable,
+                                                fingerprint,
+                                            )
+                                        }
                                     }
-                                }
-                                _ => (
+                                    _ => (
+                                        NameEncoding::Default,
+                                        None,
+                                        DecodingSource::Unavailable,
+                                        fingerprint,
+                                    ),
+                                },
+                                None => (
                                     NameEncoding::Default,
                                     None,
-                                    DecodingSource::Unavailable,
+                                    DecodingSource::FormatDefined,
                                     fingerprint,
                                 ),
                             },
-                            None => (
+                            DecodingStrategy::FormatDefined => (
                                 NameEncoding::Default,
                                 None,
                                 DecodingSource::FormatDefined,
+                                fingerprint,
+                            ),
+                            DecodingStrategy::HostDecoder => {
+                                return Err(ArchiveError::UnsupportedOperation(
+                                    "host-side name decoding is not implemented".into(),
+                                ));
+                            }
+                            _ => (
+                                NameEncoding::Default,
+                                None,
+                                DecodingSource::Unavailable,
                                 fingerprint,
                             ),
                         }
@@ -948,6 +967,12 @@ impl ArchiveEngine for Bit7zEngine {
             let writer = ArchiveWriter::open(&lib, &path_str, format, password)
                 .map_err(ArchiveError::Engine)?;
             writer.set_update_mode(crate::writer::UpdateMode::Update);
+            // Only ZIP (v1) accepts `cp`; `inspect` is the format gate.
+            if name_encoding::inspect(path).ok().flatten().is_some()
+                && let Some(code_page) = resolve_code_page(path, name_encoding)
+            {
+                writer.set_code_page(code_page);
+            }
             for op in ops {
                 match op {
                     EngineOp::Add {
@@ -993,6 +1018,22 @@ impl ArchiveEngine for Bit7zEngine {
 }
 
 
+fn resolve_code_page(path: &Path, encoding: NameEncoding) -> Option<CodePage> {
+    match encoding {
+        NameEncoding::Default => None,
+        NameEncoding::CodePage { code_page } => Some(code_page),
+        NameEncoding::Auto => {
+            let inspection = name_encoding::inspect(path).ok().flatten()?;
+            let detection = inspection.detection?;
+            match detection.target {
+                ChoiceTarget::CodePage(code_page) => Some(code_page),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn apply_name_encoding(
     path: &Path,
     reader: &ArchiveReader,
@@ -1008,10 +1049,20 @@ fn apply_name_encoding(
             let Some(inspection) = name_encoding::inspect(path).ok().flatten() else {
                 return Ok(());
             };
-            if let Some(detection) = inspection.detection
-                && let ChoiceTarget::CodePage(cp) = detection.target
-            {
-                let _ = reader.set_code_page(cp);
+            match inspection.strategy {
+                DecodingStrategy::HostDecoder => {
+                    return Err(ArchiveError::UnsupportedOperation(
+                        "host-side name decoding is not implemented".into(),
+                    ));
+                }
+                DecodingStrategy::CodePage => {
+                    if let Some(detection) = inspection.detection
+                        && let ChoiceTarget::CodePage(cp) = detection.target
+                    {
+                        let _ = reader.set_code_page(cp);
+                    }
+                }
+                _ => {}
             }
             Ok(())
         }
