@@ -309,6 +309,8 @@ impl ArchiveDocument {
 
 ## 实施记录（2026-11-04）
 
+- 实施 commit：`5f459d4a`（M1-M3）、`4e4b0769`（review 修正）。
+
 - `crates/name_encoding`：ZIP 中央目录读取（ZIP64/SFX/权威标志/0x7075）、`chardetng` 检测、WHATWG → Windows 代码页映射、全量目录与 CRC32 指纹；12 个单元测试。
 - `crates/bit7z`：`NameEncoding`/`ArchiveListing`/`NameDecoding`；FFI `set_code_page`、`paths_at`、`name_encoding_supported`、`editor_set_code_page`、`writer_set_code_page`、`system_code_pages`、`is_valid_code_page`；`list`/`preview_names`/`name_fingerprint`；extract/test/update 传播（editor 与 update-mode writer 都设 cp）。集成测试覆盖 GBK 旧 ZIP 的检测、解压落盘、删除后名字保持、以及 add 时未改动名字不被二次转码。
 - `session`/`task`/`executor`/`cli`：会话内固定编码；JobSpec v3 携带编码；runner 全链路传入；CLI `--encoding`。
