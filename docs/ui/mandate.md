@@ -76,7 +76,7 @@ review 侧检查清单见 [docs/agents/ui-review-checklist.md](../agents/ui-revi
 
 **第二组件来源（ely）** `[2026-10-31 接入，细则待所有者复核]`：`ely_core`（elygpui.com，MIT，锁 gpui-pre 0.3.10）接入为与 gpui_kit 并存的第二组件库——组合资产源 `ely Assets::before(Chained(kit, app))`（`crates/assets::Chained`）、app/executor 双 `init`（ely 主题明暗跟随各二进制既有 gpui_kit 模式）、`AppHost` 根 `FocusScope` 接线（`crates/workspace/src/app_host.rs`）。取用规则：默认仍 gpui_kit，ely 在其明显更合用的能力域（表单、弹层、表格变体等）按案取用；**同一控件内不得混拼两家族**；ely 组件读 ely 主题 token，两库明暗模式必须同步切换。
 
-**主题桥** `[2026-11-04 实现]`：以 **gpui-kit 为唯一真源**，由 `crates/appearance` 向 ely 单向投影调色板（`ely::Theme::set_palette`）与明暗模式；明暗偏好、浅色/深色主题名持久化在 `appearance.*` 设置键，设置面板与标题栏菜单都只经设置存储写入，再由 store 观察者统一应用。**禁止反向投影或双向回写**（双全局互写会随后刷新顺序抖动）；调研与映射依据见 `docs/research/2026-11-04-ely-gpui-kit-theme-bridge.md` §4–§5。
+**主题桥** `[2026-11-04 实现]`：以 **gpui-kit 为唯一真源**，由 `crates/appearance` 向 ely 单向投影调色板（`ely::Theme::set_palette`）与明暗模式；明暗偏好、浅色/深色主题名持久化在 `appearance.*` 设置键，设置面板与标题栏菜单都只经设置存储写入，再由 store 观察者统一应用。**禁止反向投影或双向回写**（双全局互写会随后刷新顺序抖动）；调研与映射依据见 `docs/research/2026-11-04-ely-gpui-kit-theme-bridge.md` §4–§5。主题切换面板（查看→外观→切换主题…）按 gallery 的做法在 Command 弹层内**实时预览**：高亮即应用、Esc 还原、Enter 提交；预览期间设置观察者暂停，只有提交才写 store。
 
 ## 4. 本地偏差登记表
 

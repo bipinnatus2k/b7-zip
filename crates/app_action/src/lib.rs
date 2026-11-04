@@ -84,6 +84,8 @@ actions!(
         NewFolder,
         /// Opens a fresh main window (tabbed shell) regardless of mode.
         NewWindow,
+        /// Opens the theme palette, previewing themes as the highlight moves.
+        SelectTheme,
         /// Follows the OS appearance (appearance.mode = system).
         UseSystemMode,
         /// Switches to the light theme.

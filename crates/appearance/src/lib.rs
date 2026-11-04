@@ -17,12 +17,15 @@
 //!   mode preference is [`AppearanceMode::System`]. Detach or keep the
 //!   returned [`Subscription`].
 //! - [`light_theme_names`] / [`dark_theme_names`]: the theme picker's options.
+//! - [`begin_preview`] / [`preview_theme`] / [`cancel_preview`] /
+//!   [`commit_preview`]: the live preview a theme palette drives. Preview
+//!   applications read settings but never write them; only the commit does.
 //!
 //! All state lives in the settings store (`appearance.mode`,
 //! `appearance.light`, `appearance.dark`); every write — the settings panel,
-//! the title-bar menu's [`UseLightMode`] family — goes through the store, and
-//! the store observer applies the result. That keeps one code path for
-//! applying and one source of truth for persistence.
+//! the title-bar menu's [`UseLightMode`] family, the palette's commit — goes
+//! through the store, and the store observer applies the result. That keeps
+//! one code path for applying and one source of truth for persistence.
 
 mod keys;
 mod palette;
@@ -33,7 +36,7 @@ use std::rc::Rc;
 use app_action::{UseDarkMode, UseLightMode, UseSystemMode};
 use gpui::{App, Global, SharedString, Subscription, Window, WindowAppearance};
 use gpui_kit::component::{Theme as KitTheme, ThemeColor, ThemeConfig, ThemeMode};
-use settings::SettingsStore;
+use settings::{KvValue, SettingsStore};
 
 pub use keys::AppearanceMode;
 
@@ -41,6 +44,10 @@ pub use keys::AppearanceMode;
 /// to render registry dropdowns instead of free-text fields.
 pub const LIGHT_THEME_KEY: &str = "appearance.light";
 pub const DARK_THEME_KEY: &str = "appearance.dark";
+
+/// The mode key, written on commit when the picked theme's mode differs from
+/// what the preference currently resolves to.
+const MODE_KEY: &str = "appearance.mode";
 
 /// Registers the embedded theme catalogue and applies the stored selection.
 ///
@@ -96,6 +103,134 @@ fn set_preference(mode: AppearanceMode, cx: &mut App) {
     keys::settings().mode.set(mode, cx);
 }
 
+/// Starts a live preview session. The palette calls this as it opens; until
+/// the session ends, the settings observer leaves the screen alone and
+/// [`preview_theme`] is the only thing that moves the theme.
+pub fn begin_preview(cx: &mut App) {
+    cx.set_global(Previewing(true));
+}
+
+/// Applies `name` to both component families without persisting anything.
+/// Outside a preview session this is a no-op, so a stray palette callback
+/// cannot change the committed theme.
+pub fn preview_theme(cx: &mut App, name: &str) {
+    if !previewing(cx) {
+        return;
+    }
+    let Some(config) = themes::config(cx, name) else {
+        return;
+    };
+    let mode = config.mode;
+    let (mut light, mut dark) = configured_pair(cx);
+    if mode.is_dark() {
+        dark = config;
+    } else {
+        light = config;
+    }
+
+    let selection = AppliedSelection {
+        mode,
+        light: light.name.clone(),
+        dark: dark.name.clone(),
+    };
+    if cx
+        .try_global::<Applied>()
+        .is_some_and(|applied| applied.0 == selection)
+    {
+        return;
+    }
+    apply(cx, mode, light, dark);
+    cx.set_global(Applied(selection));
+}
+
+/// Ends the session and restores the stored selection — the palette's
+/// cancel/Escape path. A no-op when the session already ended (the dialog's
+/// close callback fires again after a commit).
+pub fn cancel_preview(cx: &mut App) {
+    if !take_previewing(cx) {
+        return;
+    }
+    apply_selection(cx, None);
+}
+
+/// Ends the session and persists `name`: its mode's slot, plus the mode
+/// preference when the picked theme's mode is not what the preference
+/// currently resolves to. The screen already shows the previewed theme, so
+/// the store observer usually finds nothing left to apply.
+pub fn commit_preview(cx: &mut App, name: &str) {
+    if !take_previewing(cx) {
+        return;
+    }
+
+    let Some(config) = themes::config(cx, name) else {
+        apply_selection(cx, None);
+        return;
+    };
+    if cx.try_global::<SettingsStore>().is_none() {
+        return;
+    }
+
+    let slot = if config.mode.is_dark() {
+        DARK_THEME_KEY
+    } else {
+        LIGHT_THEME_KEY
+    };
+    let switch_mode =
+        resolve_mode(keys::settings().mode.get(cx), cx.window_appearance()) != config.mode;
+
+    settings::update(cx, |store| {
+        if let Err(error) = store.set_at(slot, KvValue::String(name.to_string())) {
+            log::warn!("appearance: cannot persist theme: {error}");
+        }
+        if switch_mode {
+            let mode = if config.mode.is_dark() {
+                "dark"
+            } else {
+                "light"
+            };
+            if let Err(error) = store.set_at(MODE_KEY, KvValue::String(mode.to_string())) {
+                log::warn!("appearance: cannot persist mode: {error}");
+            }
+        }
+    });
+}
+
+/// The committed light/dark pair: the settings selection, or the globals when
+/// no store is installed (tests).
+fn configured_pair(cx: &App) -> (Rc<ThemeConfig>, Rc<ThemeConfig>) {
+    match cx.try_global::<SettingsStore>() {
+        Some(_) => {
+            let settings = keys::settings();
+            (
+                resolve_config(cx, &settings.light.get(cx), ThemeMode::Light),
+                resolve_config(cx, &settings.dark.get(cx), ThemeMode::Dark),
+            )
+        }
+        None => {
+            let theme = KitTheme::global(cx);
+            (theme.light_theme.clone(), theme.dark_theme.clone())
+        }
+    }
+}
+
+/// Whether a preview session is open. The settings observer checks this so a
+/// write made elsewhere during a preview does not fight the highlighted theme.
+struct Previewing(bool);
+
+impl Global for Previewing {}
+
+fn previewing(cx: &App) -> bool {
+    cx.try_global::<Previewing>().is_some_and(|state| state.0)
+}
+
+fn take_previewing(cx: &mut App) -> bool {
+    let was_previewing = previewing(cx);
+    if was_previewing {
+        cx.set_global(Previewing(false));
+    }
+    was_previewing
+}
+
 /// What the last application installed, so unrelated settings writes and
 /// repeated appearance callbacks do not re-run the theme (and its fades).
 #[derive(Clone, PartialEq, Eq)]
@@ -110,6 +245,10 @@ struct Applied(AppliedSelection);
 impl Global for Applied {}
 
 fn apply_selection(cx: &mut App, appearance: Option<WindowAppearance>) {
+    // A preview owns the screen until it ends; see `begin_preview`.
+    if previewing(cx) {
+        return;
+    }
     if cx.try_global::<SettingsStore>().is_none() {
         return;
     }
@@ -263,10 +402,9 @@ mod tests {
         );
     }
 
-    /// The settings store is the only write path: changing the keys must move
-    /// the gpui-kit theme and the ely projection together.
-    #[gpui::test]
-    async fn stored_selection_drives_both_component_libraries(cx: &mut TestAppContext) {
+    /// Boots the two component libraries and the appearance layer over an
+    /// empty in-memory settings store.
+    fn boot(cx: &mut TestAppContext) {
         cx.update(|cx| {
             settings::init_with_backend(
                 std::sync::Arc::new(settings::MemBackend::new(Default::default())),
@@ -276,7 +414,11 @@ mod tests {
             ely_core::init_for_tests(cx);
             super::init(cx);
         });
+    }
 
+    /// Stores a committed light/dark pair and a mode preference, then lets the
+    /// store observer settle.
+    fn store_theme_pair(cx: &mut TestAppContext, mode: &str) {
         cx.update(|cx| {
             settings::update(cx, |store| {
                 store
@@ -286,11 +428,19 @@ mod tests {
                     .set_at("appearance.dark", serde_json::json!("Ayu Dark"))
                     .unwrap();
                 store
-                    .set_at("appearance.mode", serde_json::json!("dark"))
+                    .set_at("appearance.mode", serde_json::json!(mode))
                     .unwrap();
             });
         });
         cx.run_until_parked();
+    }
+
+    /// The settings store is the only write path: changing the keys must move
+    /// the gpui-kit theme and the ely projection together.
+    #[gpui::test]
+    async fn stored_selection_drives_both_component_libraries(cx: &mut TestAppContext) {
+        boot(cx);
+        store_theme_pair(cx, "dark");
 
         cx.read(|cx| {
             let kit = cx.theme();
@@ -337,6 +487,111 @@ mod tests {
         cx.read(|cx| {
             assert_eq!(cx.theme().theme_name().to_string(), "Ayu Dark");
             assert_eq!(super::mode(cx), AppearanceMode::Dark);
+        });
+    }
+
+    /// While the palette is open the highlight owns the screen; closing it
+    /// without a commit puts the stored selection back and persists nothing.
+    #[gpui::test]
+    async fn preview_follows_the_highlight_and_cancel_restores(cx: &mut TestAppContext) {
+        boot(cx);
+        store_theme_pair(cx, "light");
+
+        // A preview outside a session is inert.
+        cx.update(|cx| super::preview_theme(cx, "Gruvbox Dark"));
+        cx.run_until_parked();
+        cx.read(|cx| assert_eq!(cx.theme().theme_name().to_string(), "Ayu Light"));
+
+        cx.update(|cx| {
+            super::begin_preview(cx);
+            super::preview_theme(cx, "Gruvbox Dark");
+        });
+        cx.run_until_parked();
+
+        cx.read(|cx| {
+            let kit = cx.theme();
+            assert_eq!(kit.theme_name().to_string(), "Gruvbox Dark");
+            assert!(kit.is_dark());
+            let ely = ely_core::theme::ActiveTheme::theme(cx);
+            assert_eq!(ely.mode(), ely_core::theme::Mode::Dark);
+            assert_eq!(ely.colors.bg, kit.background);
+            // The preview never touched the store.
+            assert_eq!(
+                settings::global(cx).value_at("appearance.dark"),
+                Some(serde_json::json!("Ayu Dark"))
+            );
+        });
+
+        cx.update(super::cancel_preview);
+        cx.run_until_parked();
+
+        cx.read(|cx| {
+            let kit = cx.theme();
+            assert_eq!(kit.theme_name().to_string(), "Ayu Light");
+            assert!(!kit.is_dark());
+            assert_eq!(
+                ely_core::theme::ActiveTheme::theme(cx).mode(),
+                ely_core::theme::Mode::Light
+            );
+        });
+    }
+
+    /// Confirming the palette persists the highlighted theme and keeps it on
+    /// screen; the dialog's later close callback must not revert it.
+    #[gpui::test]
+    async fn commit_persists_the_previewed_theme(cx: &mut TestAppContext) {
+        boot(cx);
+        store_theme_pair(cx, "light");
+
+        cx.update(|cx| {
+            super::begin_preview(cx);
+            super::preview_theme(cx, "Gruvbox Dark");
+            super::commit_preview(cx, "Gruvbox Dark");
+        });
+        cx.run_until_parked();
+
+        cx.read(|cx| {
+            assert_eq!(
+                settings::global(cx).value_at("appearance.dark"),
+                Some(serde_json::json!("Gruvbox Dark"))
+            );
+            // The picked theme is dark, so the light preference had to move.
+            assert_eq!(
+                settings::global(cx).value_at("appearance.mode"),
+                Some(serde_json::json!("dark"))
+            );
+            let kit = cx.theme();
+            assert_eq!(kit.theme_name().to_string(), "Gruvbox Dark");
+            assert!(kit.is_dark());
+        });
+
+        cx.update(super::cancel_preview);
+        cx.run_until_parked();
+        cx.read(|cx| assert_eq!(cx.theme().theme_name().to_string(), "Gruvbox Dark"));
+    }
+
+    /// Picking a theme whose mode the preference already resolves to keeps
+    /// that preference (system-following survives), only the slot is written.
+    #[gpui::test]
+    async fn committing_a_matching_theme_keeps_the_mode_preference(cx: &mut TestAppContext) {
+        boot(cx);
+        cx.update(|cx| cx.set_window_appearance(Some(WindowAppearance::Light)));
+
+        cx.update(|cx| {
+            super::begin_preview(cx);
+            super::preview_theme(cx, "Ayu Light");
+            super::commit_preview(cx, "Ayu Light");
+        });
+        cx.run_until_parked();
+
+        cx.read(|cx| {
+            assert_eq!(
+                settings::global(cx).value_at("appearance.light"),
+                Some(serde_json::json!("Ayu Light"))
+            );
+            assert_eq!(settings::global(cx).value_at("appearance.mode"), None);
+            assert_eq!(super::mode(cx), AppearanceMode::System);
+            assert_eq!(cx.theme().theme_name().to_string(), "Ayu Light");
         });
     }
 }

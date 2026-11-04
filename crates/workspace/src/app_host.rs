@@ -410,6 +410,7 @@ impl Render for AppHost {
                     .on_action(cx.listener(Self::show_about))
                     .on_action(cx.listener(Self::show_new_archive))
                     .on_action(cx.listener(Self::open_workspace_document))
+                    .on_action(cx.listener(Self::select_theme))
                     .child(self.title_bar.clone())
                     .child(div().flex_shrink_0().border_b_1().child(toolbar))
                     .child(div().flex_1().min_h_0().child(self.workspace.clone()))
@@ -446,6 +447,17 @@ impl AppHost {
             cx.new(|cx| Root::new(view, window, cx))
         })
         .log_err();
+    }
+
+    /// Opens the theme palette (查看 → 外观 → 切换主题…): highlighting a theme
+    /// previews it live, Enter commits, Escape restores.
+    fn select_theme(
+        &mut self,
+        _: &app_action::SelectTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::components::theme_palette::open(window, cx);
     }
 
     /// The workspace-mode blank document (P8「工作区模式」, ADR-0004 DL4):

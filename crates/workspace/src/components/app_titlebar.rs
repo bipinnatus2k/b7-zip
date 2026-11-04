@@ -87,21 +87,23 @@ impl AppTitleBar {
             .menu("右侧面板", Box::new(workspace_core::dock::ToggleRightDock))
             .separator()
             .submenu("外观", window, cx, move |menu, _, _| {
-                menu.menu_with_check(
-                    "跟随系统",
-                    mode == appearance::AppearanceMode::System,
-                    Box::new(UseSystemMode),
-                )
-                .menu_with_check(
-                    "浅色",
-                    mode == appearance::AppearanceMode::Light,
-                    Box::new(UseLightMode),
-                )
-                .menu_with_check(
-                    "深色",
-                    mode == appearance::AppearanceMode::Dark,
-                    Box::new(UseDarkMode),
-                )
+                menu.menu("切换主题…", Box::new(app_action::SelectTheme))
+                    .separator()
+                    .menu_with_check(
+                        "跟随系统",
+                        mode == appearance::AppearanceMode::System,
+                        Box::new(UseSystemMode),
+                    )
+                    .menu_with_check(
+                        "浅色",
+                        mode == appearance::AppearanceMode::Light,
+                        Box::new(UseLightMode),
+                    )
+                    .menu_with_check(
+                        "深色",
+                        mode == appearance::AppearanceMode::Dark,
+                        Box::new(UseDarkMode),
+                    )
             })
             .separator()
             .menu("设置", Box::new(ToggleSettings))

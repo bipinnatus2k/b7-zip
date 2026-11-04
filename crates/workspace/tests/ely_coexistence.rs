@@ -3,11 +3,18 @@
 //! ely's Tab binding steps real focus inside the assembled shell. This is
 //! the local counterpart of upstream's `compat/kit` integration suite.
 
-use gpui::{FocusHandle, TestAppContext, VisualTestContext};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::{AppContext as _, FocusHandle, TestAppContext, VisualTestContext};
 use workspace::app_host::AppHost;
 use workspace::windowing::WindowShape;
 
 /// Boots both libraries the way `app` does, then opens the real shell.
+///
+/// The production windows go through `gpui_kit::open_window`, which wraps the
+/// view in gpui-kit's `Root`; the test build does the same so the dialog layer
+/// (the theme palette's host) exists here too.
 fn build_host(cx: &mut TestAppContext) -> (gpui::Entity<AppHost>, &mut VisualTestContext) {
     cx.update(|cx| {
         // The shell's chrome reads the settings store; tests install an
@@ -31,8 +38,23 @@ fn build_host(cx: &mut TestAppContext) -> (gpui::Entity<AppHost>, &mut VisualTes
         ely_core::init_for_tests(cx);
         // App runs light; ely's mode follows the same knob.
         ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Light, cx);
+        appearance::init(cx);
     });
-    cx.add_window_view(|window, cx| AppHost::new(WindowShape::Main, None, window, cx))
+
+    let host_slot: Rc<RefCell<Option<gpui::Entity<AppHost>>>> = Rc::new(RefCell::new(None));
+    let slot = host_slot.clone();
+    let (_root, window_cx) = cx.add_window_view(move |window, cx| {
+        let host = cx.new(|cx| AppHost::new(WindowShape::Main, None, window, cx));
+        *slot.borrow_mut() = Some(host.clone());
+        gpui_kit::component::Root::new(host, window, cx)
+    });
+    (
+        host_slot
+            .borrow_mut()
+            .take()
+            .expect("the build closure ran"),
+        window_cx,
+    )
 }
 
 fn draw(window_cx: &mut VisualTestContext) {
@@ -47,6 +69,22 @@ async fn the_shell_draws_under_both_libraries(cx: &mut TestAppContext) {
     // One draw crosses both stacks: ely's FocusScope root, gpui_kit's
     // TitleBar/StatusBar/Tab strip, and the welcome tab.
     draw(window_cx);
+}
+
+#[gpui::test]
+async fn the_theme_palette_opens_with_focus(cx: &mut TestAppContext) {
+    let (_host, window_cx) = build_host(cx);
+    draw(window_cx);
+    // 查看 → 外观 → 切换主题…: the hosted palette claims focus and draws.
+    window_cx.dispatch_action(app_action::SelectTheme);
+    window_cx.run_until_parked();
+    window_cx.update(|window, cx| {
+        assert!(
+            window.focused(cx).is_some(),
+            "the theme palette takes focus when it opens"
+        );
+        window.draw(cx).clear(cx);
+    });
 }
 
 #[gpui::test]
