@@ -589,6 +589,19 @@ fn legacy_gbk_zip_detects_extracts_and_rewrites() {
         "preview: {preview:?}"
     );
 
+    let wrong_preview = engine
+        .preview_names(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(65001)),
+            5,
+        )
+        .expect("wrong-cp preview");
+    assert_ne!(
+        preview, wrong_preview,
+        "preview must follow the selected code page"
+    );
+
     let first = engine
         .name_fingerprint(&archive)
         .expect("fingerprint")
@@ -658,4 +671,57 @@ fn legacy_gbk_zip_detects_extracts_and_rewrites() {
         after_add_names.contains(&"新增文件.txt"),
         "new name missing after add: {after_add_names:?}"
     );
+}
+
+
+#[test]
+fn preview_samples_legacy_entries_in_a_mixed_zip() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut entries: Vec<(Vec<u8>, bool)> = (0..5)
+        .map(|index| (format!("已标记-{index}.txt").into_bytes(), true))
+        .collect();
+    for name in [
+        "中文文件一.txt",
+        "中文文件二.txt",
+        "项目计划说明.pdf",
+        "第一季度报告.xlsx",
+        "目录中的资料.doc",
+    ] {
+        entries.push((gbk(name), false));
+    }
+    let archive = dir.path().join("mixed.zip");
+    std::fs::write(&archive, legacy_zip_bytes(&entries)).unwrap();
+
+    let preview = engine
+        .preview_names(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+            5,
+        )
+        .expect("preview 936");
+    assert!(
+        preview.iter().any(|name| name.contains("中文")),
+        "preview should sample the legacy entries: {preview:?}"
+    );
+    assert!(
+        !preview.iter().any(|name| name.contains("已标记")),
+        "authoritative entries are not useful preview samples: {preview:?}"
+    );
+
+    let wrong = engine
+        .preview_names(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(65001)),
+            5,
+        )
+        .expect("preview 65001");
+    assert_ne!(preview, wrong, "legacy preview must follow the code page");
 }

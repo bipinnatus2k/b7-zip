@@ -127,6 +127,10 @@ pub struct Inspection {
     pub detection: Option<Detection>,
     pub fingerprint: NameFingerprint,
     pub strategy: DecodingStrategy,
+    /// Indices of names a forced code page can actually change (raw,
+    /// non-authoritative, non-ASCII). Capped at 64; empty means the
+    /// selector has nothing to do for this archive.
+    pub legacy_indices: Vec<u32>,
 }
 
 /// Errors produced while reading a format's filename directory.
@@ -148,10 +152,18 @@ static FORMATS: &[&dyn NameFormat] = &[&ZIP_FORMAT];
 pub fn inspect(path: &Path) -> Result<Option<Inspection>, InspectError> {
     for format in FORMATS {
         if let Some(catalog) = format.inspect(path)? {
+            let legacy_indices = catalog
+                .names
+                .iter()
+                .filter(|name| !name.authoritative && name.bytes.iter().any(|b| !b.is_ascii()))
+                .map(|name| name.index)
+                .take(64)
+                .collect();
             return Ok(Some(Inspection {
                 detection: detect::detect(&catalog),
                 fingerprint: catalog.fingerprint,
                 strategy: catalog.strategy,
+                legacy_indices,
             }));
         }
     }

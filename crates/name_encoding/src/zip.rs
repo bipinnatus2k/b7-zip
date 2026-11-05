@@ -494,4 +494,22 @@ mod tests {
         assert_eq!(indices, vec![0, 1, 2]);
         assert_eq!(catalog.entry_count, 3);
     }
+    #[test]
+    fn legacy_indices_skip_authoritative_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.zip");
+        std::fs::write(
+            &path,
+            zip_bytes(&[
+                (b"first.txt".to_vec(), true),
+                (gbk("中文文件.txt"), false),
+                (b"second.txt".to_vec(), true),
+                (gbk("资料目录"), false),
+            ]),
+        )
+        .unwrap();
+        let inspection = inspect(&path).unwrap().expect("zip");
+        assert_eq!(inspection.legacy_indices, vec![1, 3]);
+    }
+
 }

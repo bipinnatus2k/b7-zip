@@ -201,10 +201,11 @@ impl EncodingDialog {
             return;
         };
         let encoding = self.choices[self.selected].encoding();
+        let delay = std::time::Duration::from_millis(120);
         self._preview_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
             let result = cx
                 .background_spawn(async move {
-                    smol::Timer::after(std::time::Duration::from_millis(120)).await;
                     engine.preview_names(&path, password.as_ref(), encoding, 5)
                 })
                 .await;
@@ -398,5 +399,186 @@ mod tests {
         let (choices, selected) = build_choices(None);
         assert_eq!(selected, 0);
         assert_eq!(choices[0], DialogChoice::Auto);
+    }
+}
+
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use bit7z_rs::{
+        ArchiveEngine, ArchiveError, ArchiveListing, CompressOptions, DecodingSource, EngineOp,
+        ExtractOptions, NameDecoding, NameEncoding, TestOptions, TestResult,
+    };
+    use gpui::TestAppContext;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    struct PreviewEngine;
+
+    impl ArchiveEngine for PreviewEngine {
+        fn list(
+            &self,
+            _: &Path,
+            _: Option<&password::Password>,
+            _: NameEncoding,
+        ) -> Result<ArchiveListing, ArchiveError> {
+            Ok(ArchiveListing {
+                entries: Vec::new(),
+                decoding: Some(NameDecoding {
+                    applied: NameEncoding::Default,
+                    code_page: None,
+                    source: DecodingSource::FormatDefined,
+                    supported: true,
+                    fingerprint: None,
+                }),
+            })
+        }
+
+        fn preview_names(
+            &self,
+            _: &Path,
+            _: Option<&password::Password>,
+            encoding: NameEncoding,
+            _: usize,
+        ) -> Result<Vec<String>, ArchiveError> {
+            Ok(vec![format!("{encoding:?}")])
+        }
+
+        fn archive_comment(
+            &self,
+            _: &Path,
+            _: Option<&password::Password>,
+        ) -> Result<Option<String>, ArchiveError> {
+            Ok(None)
+        }
+
+        fn extract(
+            &self,
+            _: &Path,
+            _: &[u32],
+            _: &Path,
+            _: Option<&password::Password>,
+            _: &ExtractOptions,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn extract_to_buffer(
+            &self,
+            _: &Path,
+            _: u32,
+            _: Option<&password::Password>,
+        ) -> Result<Vec<u8>, ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn test(
+            &self,
+            _: &Path,
+            _: Option<&password::Password>,
+        ) -> Result<TestResult, ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn test_with_options(
+            &self,
+            _: &Path,
+            _: Option<&password::Password>,
+            _: &TestOptions,
+        ) -> Result<TestResult, ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn compress(
+            &self,
+            _: &[PathBuf],
+            _: &Path,
+            _: &CompressOptions,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn update(
+            &self,
+            _: &Path,
+            _: &[EngineOp],
+            _: Option<&password::Password>,
+            _: NameEncoding,
+        ) -> Result<(), ArchiveError> {
+            Err(ArchiveError::UnsupportedOperation("mock".into()))
+        }
+
+        fn is_encrypted(&self, _: &Path) -> Result<bool, ArchiveError> {
+            Ok(false)
+        }
+
+        fn is_header_encrypted(&self, _: &Path) -> Result<bool, ArchiveError> {
+            Ok(false)
+        }
+    }
+
+    #[gpui::test]
+    async fn selecting_a_choice_refreshes_the_preview(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ely_core::init_for_tests(cx);
+            ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Light, cx);
+        });
+        let engine: Arc<dyn ArchiveEngine> = Arc::new(PreviewEngine);
+        let document = cx.update(|cx| {
+            ArchiveDocument::open_with_encoding(
+                PathBuf::from("C:/encoding-preview.zip"),
+                engine.clone(),
+                NameEncoding::Auto,
+                cx,
+            )
+        });
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if cx.update(|cx| document.read(cx).explorer().is_some()) {
+                break;
+            }
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(10));
+        }
+
+        let preview = Some((
+            engine.clone(),
+            PathBuf::from("C:/encoding-preview.zip"),
+            None,
+        ));
+        let (dialog, window_cx) = cx.add_window_view(|window, cx| {
+            EncodingDialog::new(document.downgrade(), None, preview.clone(), window, cx)
+        });
+        window_cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        window_cx.run_until_parked();
+        let initial = window_cx.update(|_, cx| dialog.read(cx).preview.clone());
+        assert!(!initial.is_empty(), "initial preview should load");
+
+        let target = window_cx.update(|_, cx| {
+            dialog
+                .read(cx)
+                .choices
+                .iter()
+                .position(|choice| {
+                    matches!(choice, DialogChoice::CodePage(CodePage(65001)))
+                })
+                .expect("the catalog contains UTF-8")
+        });
+        window_cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| dialog.select(target, cx));
+        });
+        window_cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        window_cx.run_until_parked();
+        let updated = window_cx.update(|_, cx| dialog.read(cx).preview.clone());
+        assert_ne!(initial, updated, "preview must follow the selected code page");
+        assert!(
+            updated.iter().any(|name| name.contains("65001")),
+            "updated: {updated:?}"
+        );
     }
 }

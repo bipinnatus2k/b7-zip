@@ -494,11 +494,7 @@ impl ArchiveEngine for Bit7zEngine {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let inspection = if matches!(encoding, NameEncoding::Auto) {
-            name_encoding::inspect(path).ok().flatten()
-        } else {
-            None
-        };
+        let inspection = name_encoding::inspect(path).ok().flatten();
         self.with_reader(path, password, |reader| {
             let supported = reader.name_encoding_supported();
             match encoding {
@@ -526,8 +522,14 @@ impl ArchiveEngine for Bit7zEngine {
                 }
             }
 
-            let count = reader.item_count().min(200);
-            let indices: Vec<u32> = (0..count).collect();
+            let indices: Vec<u32> = inspection
+                .as_ref()
+                .map(|inspection| inspection.legacy_indices.clone())
+                .filter(|indices| !indices.is_empty())
+                .unwrap_or_else(|| {
+                    let count = reader.item_count().min(200);
+                    (0..count).collect()
+                });
             let names = reader.paths_at(&indices);
             let mut preview: Vec<String> = names
                 .iter()

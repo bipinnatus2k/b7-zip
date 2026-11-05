@@ -388,7 +388,10 @@ impl ArchiveDocument {
     pub(crate) fn encoding_label(&self) -> Option<SharedString> {
         self.name_decoding
             .as_ref()
-            .filter(|decoding| decoding.supported)
+            .filter(|decoding| {
+                decoding.supported
+                    && !matches!(decoding.source, DecodingSource::FormatDefined)
+            })
             .map(|decoding| decoding_label(decoding).into())
     }
 
