@@ -33,7 +33,13 @@ impl ArchiveEngine for NestedMockEngine {
         Ok(vec![
             ArchiveEntryBuilder::new(0, "src/main.rs", "src/main.rs").build(),
             ArchiveEntryBuilder::new(1, "src/lib.rs", "src/lib.rs").build(),
-            ArchiveEntryBuilder::new(2, "pkg/readme.md", "pkg/readme.md").build(),
+            // Two levels below src: ui holds deep/, so both are pending
+            // folder rows in the tree.
+            ArchiveEntryBuilder::new(2, "src/ui/pane.rs", "src/ui/pane.rs").build(),
+            ArchiveEntryBuilder::new(3, "src/ui/deep/hold.txt", "src/ui/deep/hold.txt")
+                .build(),
+            // pkg also carries a sub-directory, so its row keeps a chevron.
+            ArchiveEntryBuilder::new(4, "pkg/notes/todo.md", "pkg/notes/todo.md").build(),
         ])
     }
 
@@ -226,6 +232,32 @@ async fn the_files_panel_draws_the_active_document_tree(cx: &mut TestAppContext)
     );
     // The explorer starts at the root.
     assert_eq!(current_path(&host, window_cx), "");
+}
+
+#[gpui::test]
+async fn the_tree_starts_collapsed_and_expanding_loads_rows(cx: &mut TestAppContext) {
+    let (host, window_cx) = build_host(cx);
+    mirror_ready(&host, window_cx);
+    // Collapsed: the pending sub-directory is not drawn yet.
+    assert!(chevron_bounds(window_cx, "src/ui").is_none());
+    // Toggling its chevron opens the row: ely asks for the children
+    // (on_load), the panel materializes them from its snapshot, and the
+    // deeper pending folder row appears.
+    let slot = chevron_bounds(window_cx, "src").expect("src's row is drawn");
+    window_cx.simulate_mouse_down(slot.center(), gpui::MouseButton::Left, Modifiers::none());
+    window_cx.run_until_parked();
+    draw(window_cx);
+    assert!(
+        chevron_bounds(window_cx, "src/ui").is_some(),
+        "src's children materialize on its first expand"
+    );
+    // The freshly loaded rows drive the table like any other.
+    pick_row(window_cx, "src/ui");
+    assert_eq!(
+        current_path(&host, window_cx),
+        "src/ui",
+        "a row under a just-loaded folder navigates the table"
+    );
 }
 
 #[gpui::test]

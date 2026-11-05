@@ -32,7 +32,6 @@ settings_leaf.workspace = true
 settings.workspace = true
 task.workspace = true
 ui.workspace = true
-vfs.workspace = true
 workspace_core.workspace = true
 workspace_zed.workspace = true
 

@@ -10268,7 +10268,6 @@ dependencies = [
  "settings_leaf",
  "task",
  "ui",
- "vfs",
  "workspace_core",
  "workspace_zed",
 ]

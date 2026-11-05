@@ -1,9 +1,9 @@
-//! The left dock's files panel: a mirror of the active archive document's
-//! working tree — structure, empty folders, and a letter on every entry
-//! with a pending change — with the tree's selections driving the
-//! document's file table (a folder row opens into it, a file opened with
-//! Enter or a double press shows its folder). Name-and-folder filter on
-//! top, like the placeholder had.
+//! The left dock's folder tree for the active archive document:
+//! directory-only navigation (the file table carries the files), collapsed
+//! until the user opens a folder — the first expand asks for its children
+//! through ely's `on_load`, and the panel materializes that subtree from
+//! the revision-keyed snapshot it already holds. Pending-change letters
+//! fold up from the hidden files, so a folder still shows the change dot.
 //!
 //! Data comes through the document's tree snapshot; the panel follows the
 //! active tab the way the status summary does (active-item downcast) and
@@ -15,14 +15,14 @@ use ely_core::data_display::Tone;
 use ely_core::feedback::EmptyState;
 use ely_core::forms::{SearchInput, TextInput};
 use ely_core::lists::{Tree, TreeNode};
-use ely_core::primitives::{IconName, IconTheme, icon_theme};
+use ely_core::primitives::IconName;
 use ely_core::theme::ControlSize;
 use gpui::{
     Action, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, Pixels, Render, SharedString, Styled, Subscription, WeakEntity, Window, div,
     px,
 };
-use vfs::DirtyState;
+use std::collections::HashSet;
 use workspace_core::panel::{DockPosition, Panel, PanelEvent};
 use workspace_core::workspace::{Event as WorkspaceEvent, Workspace};
 
@@ -48,6 +48,10 @@ pub struct FilesPanel {
     /// The tree rows picked in the last on_select, given back to the tree
     /// so its highlight survives re-renders.
     picked: Vec<SharedString>,
+    /// Folders whose children have been materialized after the user first
+    /// opened them (ely asks once per pending node, panel supplies the rows
+    /// from its snapshot). Cleared on a document switch with the rest.
+    expanded: HashSet<SharedString>,
     /// The last built snapshot, keyed by (document id, overlay revision)
     /// so a revision-quiet series of frames reuses one walk.
     cache: Option<(gpui::EntityId, u64, ArchiveTreeSnapshot)>,
@@ -67,6 +71,7 @@ impl FilesPanel {
             _document_observer: None,
             _explorer_observer: None,
             picked: vec![],
+            expanded: HashSet::new(),
             cache: None,
         }
     }
@@ -96,10 +101,11 @@ impl FilesPanel {
         if self.tracked_document != document_id {
             self.tracked = document.clone();
             self.tracked_document = document_id;
-            // A different document is a different tree: its pick state and
-            // snapshot reset; the observer (which dies with the entity it
-            // observed) re-attaches.
+            // A different document is a different tree: its pick state,
+            // expansion and snapshot reset; the observer (which dies with
+            // the entity it observed) re-attaches.
             self.picked = vec![];
+            self.expanded = HashSet::new();
             self.cache = None;
             self._document_observer = document
                 .as_ref()
@@ -145,102 +151,116 @@ impl FilesPanel {
     }
 }
 
+/// What the tree has to draw in this frame, as owned values (the cached
+/// snapshot must not outlive the frame).
+enum TreeRows {
+    /// No document snapshot to mirror (opening or failed).
+    NoMirror,
+    /// The mirror exists but holds no folders — nothing to navigate.
+    NoFolders,
+    Rows(Vec<TreeNode>, Vec<SharedString>),
+}
+
+impl FilesPanel {
+    /// Builds the tree's rows and open list for `query`, refreshing the
+    /// cached snapshot when its revision moved. The expansion set rides
+    /// along as a copy — the snapshot borrow must not reach back into the
+    /// panel.
+    fn tree_rows(
+        &mut self,
+        document: &Entity<ArchiveDocument>,
+        query: &str,
+        cx: &App,
+    ) -> TreeRows {
+        let expanded = self.expanded.clone();
+        let Some(snapshot) = self.snapshot(document, cx) else {
+            return TreeRows::NoMirror;
+        };
+        let mut open = Vec::new();
+        let nodes: Vec<TreeNode> = snapshot
+            .entries
+            .iter()
+            .filter_map(|entry| rows_walk(entry, query, &expanded, &mut open))
+            .collect();
+        if nodes.is_empty() {
+            return TreeRows::NoFolders;
+        }
+        let opened = if query.is_empty() { vec![] } else { open };
+        TreeRows::Rows(nodes, opened)
+    }
+}
+
 /// Whether a name matches the filter query; empty matches everything.
 fn matches(name: &str, query: &str) -> bool {
     query.is_empty() || name.to_lowercase().contains(&query.to_lowercase())
 }
 
-/// Builds ely tree nodes from the snapshot with the query applied: rows
-/// whose name matches, plus the folders that hold them, which the tree
-/// then opens. With an empty query the tree's open list is just the
-/// top-level folders — ely reseeds its fold state only on a different
-/// list, so the user's folds survive content edits under unchanged
-/// top-level folders.
-fn rows(
-    entries: &[ArchiveTreeNode],
+/// Builds one node's row with the query applied: directories only — files
+/// never render (the file table carries them) — and folders whose children
+/// are not yet loaded come out [`TreeNode::pending`], so ely asks for them
+/// (`on_load`) the first time the user opens the row. The panel
+/// materializes them from the revision-keyed snapshot; the source tree is
+/// already in memory, "loading" is only deferring row construction.
+///
+/// With an empty query the open list is empty (everything collapsed at
+/// first) and — because ely reseeds its fold state only on a different
+/// list — the user's own folds survive afterwards. A folder that would
+/// render nothing under it (no sub-directories) is a terminal row without
+/// a chevron instead of a pending one. Filtering materializes everything:
+/// matched folders (and the ones holding them) open through the open list.
+fn rows_walk(
+    entry: &ArchiveTreeNode,
     query: &str,
-    icons: &IconTheme,
-) -> (Vec<TreeNode>, Vec<SharedString>) {
-    fn walk(
-        entry: &ArchiveTreeNode,
-        query: &str,
-        icons: &IconTheme,
-        open: &mut Vec<SharedString>,
-    ) -> Option<TreeNode> {
-        if entry.is_directory {
-            let children: Vec<TreeNode> = entry
-                .children
-                .iter()
-                .filter_map(|child| walk(child, query, icons, open))
-                .collect();
-            if children.is_empty() && !matches(&entry.name, query) {
-                return None;
-            }
-            // Under a filter ely reseeds the fold state anyway; the folders
-            // that hold matches all open.
-            if !query.is_empty() {
-                open.push(entry.path.clone().into());
-            }
-            let node = TreeNode::new(entry.path.clone(), entry.name.clone())
-                .icon(IconName::Folder)
-                .children(children);
-            // The dot: the folder itself, or something under it, is pending.
-            if entry.has_changes() {
-                Some(node.note("•").tone(Tone::Warning))
-            } else {
-                Some(node)
-            }
+    expanded: &HashSet<SharedString>,
+    open: &mut Vec<SharedString>,
+) -> Option<TreeNode> {
+    fn with_change_dot(node: TreeNode, folder: &ArchiveTreeNode) -> TreeNode {
+        // The dot: the folder itself, or any (hidden) file under it, is
+        // pending.
+        if folder.has_changes() {
+            node.note("•").tone(Tone::Warning)
         } else {
-            if !matches(&entry.name, query) {
-                return None;
-            }
-            let node = TreeNode::new(entry.path.clone(), entry.name.clone())
-                .icon(icons.file(&entry.name));
-            match entry.dirty {
-                None => Some(node),
-                Some(dirty_state) => Some(match dirty_state {
-                    DirtyState::Added => node.note("A").tone(Tone::Success),
-                    DirtyState::Modified => node.note("M").tone(Tone::Warning),
-                    DirtyState::Renamed => node.note("R").tone(Tone::Info),
-                    // Deleted entries have left the working view; the map
-                    // keeps the letter for completeness.
-                    DirtyState::Deleted => node.note("D").tone(Tone::Danger),
-                }),
-            }
+            node
         }
     }
-    let mut open = Vec::new();
-    let nodes: Vec<TreeNode> = entries
-        .iter()
-        .filter_map(|entry| walk(entry, query, icons, &mut open))
-        .collect();
-    let opened = if query.is_empty() {
-        // Top-level folders start open; deeper ones the user expands.
-        entries
-            .iter()
-            .filter(|entry| entry.is_directory)
-            .map(|entry| entry.path.clone().into())
-            .collect::<Vec<SharedString>>()
-    } else {
-        open
-    };
-    (nodes, opened)
-}
 
-/// Recursively looks `path` up in the snapshot (folders own their subtree
-/// only at `/` boundaries).
-fn node_at<'a>(entries: &'a [ArchiveTreeNode], path: &str) -> Option<&'a ArchiveTreeNode> {
-    entries.iter().find_map(|entry| {
-        if entry.path == path {
-            Some(entry)
-        } else if entry.is_directory
-            && path.starts_with(entry.path.as_str())
-            && path.as_bytes().get(entry.path.len()) == Some(&b'/')
-        {
-            node_at(&entry.children, path)
-        } else {
-            None
+    if !entry.is_directory {
+        // Files never render — the table carries them.
+        return None;
+    }
+    // No load needed to prove a folder empty: it has no sub-directories.
+    let has_subdirectories = entry.children.iter().any(|child| child.is_directory);
+    let loaded = expanded.contains(entry.path.as_str()) || !query.is_empty();
+    if !loaded {
+        if !matches(&entry.name, query) {
+            return None;
         }
+        let node = TreeNode::new(entry.path.clone(), entry.name.clone())
+            .icon(IconName::Folder);
+        return Some(if has_subdirectories {
+            with_change_dot(node.pending(), entry)
+        } else {
+            with_change_dot(node, entry)
+        });
+    }
+    let children: Vec<TreeNode> = entry
+        .children
+        .iter()
+        .filter_map(|child| rows_walk(child, query, expanded, open))
+        .collect();
+    if children.is_empty() && !matches(&entry.name, query) {
+        return None;
+    }
+    // Under a filter ely reseeds the fold state anyway; the folders
+    // that hold matches all open.
+    if !query.is_empty() {
+        open.push(entry.path.clone().into());
+    }
+    let node = TreeNode::new(entry.path.clone(), entry.name.clone()).icon(IconName::Folder);
+    Some(if children.is_empty() {
+        with_change_dot(node, entry)
+    } else {
+        with_change_dot(node.children(children), entry)
     })
 }
 
@@ -275,24 +295,6 @@ impl Render for FilesPanel {
         let Some(document) = self.tracked.clone() else {
             return placeholder();
         };
-        let Some(snapshot) = self.snapshot(&document, cx) else {
-            return placeholder();
-        };
-        if snapshot.entries.is_empty() {
-            // A real archive with no entries (or a fresh workspace): the
-            // tree exists, the rows do not yet.
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .child(
-                    EmptyState::new("files-panel-none", IconName::Folder, "暂无条目")
-                        .body("添加条目后，这里显示条目树。"),
-                )
-                .into_any_element();
-        }
         // Per-document element ids: the tree's fold state, nav cursor and
         // rename editor all key off it — switching documents switches keys,
         // and nothing carries over by accident.
@@ -301,72 +303,93 @@ impl Render for FilesPanel {
             TextInput::new(window, cx).label_key("lists.filter_files")
         });
         let query = filter.read(cx).text().trim().to_string();
-        let icons = icon_theme(cx);
-        let (nodes, opened) = rows(&snapshot.entries, &query, icons);
-        let picked = self.picked.clone();
-        let tree = Tree::new((panel_id.clone(), "tree"), nodes)
-            .open(opened)
-            .selected(picked)
-            .flex_1()
-            .min_h_0()
-            .on_select({
-                let this = cx.weak_entity();
-                move |keys, _window, cx| {
-                    let Some(panel) = this.upgrade() else {
-                        return;
-                    };
-                    panel.update(cx, |panel, cx| {
-                        panel.picked = keys.to_vec();
-                        // A single folder pick opens it in the table (one
-                        // click — no double press, like the breadcrumb).
-                        if let [path] = keys {
-                            let is_folder = panel
-                                .cache
-                                .as_ref()
-                                .and_then(|(_, _, snapshot)| node_at(&snapshot.entries, path))
-                                .is_some_and(|node| node.is_directory);
-                            if is_folder && let Some(document) = panel.tracked.clone() {
-                                document.update(cx, |document, cx| {
-                                    document.navigate_explorer(path, cx);
-                                });
-                            }
+        match self.tree_rows(&document, &query, cx) {
+            TreeRows::NoMirror => placeholder(),
+            TreeRows::NoFolders => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(
+                    EmptyState::new("files-panel-none", IconName::Folder, "暂无目录")
+                        .body("此归档没有文件夹。"),
+                )
+                .into_any_element(),
+            TreeRows::Rows(nodes, opened) => {
+                let picked = self.picked.clone();
+                let tree = Tree::new((panel_id.clone(), "tree"), nodes)
+                    .open(opened)
+                    .selected(picked)
+                    .flex_1()
+                    .min_h_0()
+                    .on_select({
+                        let this = cx.weak_entity();
+                        move |keys, _window, cx| {
+                            let Some(panel) = this.upgrade() else {
+                                return;
+                            };
+                            panel.update(cx, |panel, cx| {
+                                panel.picked = keys.to_vec();
+                                // A single folder pick opens it in the table
+                                // (one click — no double press, like the
+                                // breadcrumb).
+                                if let [path] = keys
+                                    && let Some(document) = panel.tracked.clone()
+                                {
+                                    document.update(cx, |document, cx| {
+                                        document.navigate_explorer(path, cx);
+                                    });
+                                }
+                                cx.notify();
+                            });
                         }
-                        cx.notify();
-                    });
-                }
-            })
-            .on_activate({
-                let this = cx.weak_entity();
-                move |key, _window, cx| {
-                    let Some(panel) = this.upgrade() else {
-                        return;
-                    };
-                    panel.update(cx, |panel, cx| {
-                        // Files activate with Enter or a double press: show
-                        // the file's folder in the table.
-                        let parent = key
-                            .rfind('/')
-                            .map(|index| &key[..index])
-                            .unwrap_or_default();
-                        if let Some(document) = panel.tracked.clone() {
-                            document.update(cx, |document, cx| {
-                                document.navigate_explorer(parent, cx);
+                    })
+                    .on_load({
+                        let this = cx.weak_entity();
+                        move |key, _window, cx| {
+                            let Some(panel) = this.upgrade() else {
+                                return;
+                            };
+                            panel.update(cx, |panel, cx| {
+                                // First expand of a pending folder: the
+                                // snapshot has its rows already — mark it
+                                // materialized and repaint.
+                                panel.expanded.insert(key.clone());
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .on_activate({
+                        let this = cx.weak_entity();
+                        move |key, _window, cx| {
+                            let Some(panel) = this.upgrade() else {
+                                return;
+                            };
+                            panel.update(cx, |panel, cx| {
+                                // Enter / double press opens the folder row in
+                                // the table (there are no file rows).
+                                if let Some(document) = panel.tracked.clone() {
+                                    document.update(cx, |document, cx| {
+                                        document.navigate_explorer(key, cx);
+                                    });
+                                }
                             });
                         }
                     });
-                }
-            });
-        // The dock renders the panel as a cached subtree rooted at the
-        // dock's own bounds, so the root fixes its own size; flex_1 alone
-        // would collapse to content height.
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(SearchInput::new((panel_id, "search"), &filter).size(ControlSize::Sm))
-            .child(tree)
-            .into_any_element()
+                // The dock renders the panel as a cached subtree rooted at the
+                // dock's own bounds, so the root fixes its own size; flex_1
+                // alone would collapse to content height.
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(SearchInput::new((panel_id, "search"), &filter).size(ControlSize::Sm))
+                    .child(tree)
+                    .into_any_element()
+            }
+        }
     }
 }
 
