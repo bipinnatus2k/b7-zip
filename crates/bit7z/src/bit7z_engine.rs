@@ -50,17 +50,22 @@ impl Bit7zEngine {
         f: impl FnOnce(&ArchiveReader) -> Result<T, ArchiveError>,
     ) -> Result<T, ArchiveError> {
         let lib = self.lib.lock().unwrap();
-        let reader = ArchiveReader::open(&lib, &path_to_cstring(path)?, password).map_err(
-            |_| match password {
-                // A supplied password that still cannot open the archive is
-                // the header-decryption failure the manager wants to treat as
-                // a retryable wrong password. (7-Zip reports no distinct code
-                // here — a null handle is all it gives.)
-                Some(_) => ArchiveError::WrongPassword,
-                // Without a password, an open failure is genuinely unreadable.
-                None => ArchiveError::OpenFailed(path.display().to_string()),
-            },
-        )?;
+        let path_str = path_to_cstring(path)?;
+        let reader = ArchiveReader::open(&lib, &path_str, password).map_err(|_| match password {
+            // A supplied password that still cannot open the archive is
+            // the header-decryption failure the manager wants to treat as
+            // a retryable wrong password. (7-Zip reports no distinct code
+            // here — a null handle is all it gives.)
+            Some(_) => ArchiveError::WrongPassword,
+            // Without a password the same null handle also covers the
+            // header-encrypted archive: the header itself cannot be
+            // decrypted, so nothing can open. Probe the header flag and
+            // surface the retryable password signal; a genuinely broken
+            // file keeps the plain open failure (the probe returns false
+            // for unreadable files).
+            None if lib.is_header_encrypted(&path_str) => ArchiveError::WrongPassword,
+            None => ArchiveError::OpenFailed(path.display().to_string()),
+        })?;
         let result = f(&reader);
         drop(reader);
         result

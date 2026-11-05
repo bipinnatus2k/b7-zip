@@ -247,6 +247,38 @@ fn password_protected_roundtrip() {
 }
 
 #[test]
+fn header_encrypted_open_without_password_classifies_wrong_password() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("secret.txt");
+    std::fs::write(&src, "top secret").unwrap();
+    let archive = dir.path().join("secret-header.7z");
+    let mut options = CompressOptions::default();
+    options.password = Some("hunter2".into());
+    options.encrypt_headers = true;
+    engine
+        .compress(&[src], &archive, &options)
+        .expect("compress");
+
+    // Opening without a password must surface the password signal, not a
+    // generic open failure: the document layer offers the password retry
+    // only on WrongPassword (ADR-0004 决定 2, Q5).
+    let error = engine
+        .list(&archive, None)
+        .err()
+        .expect("list without password must fail");
+    assert!(
+        matches!(error, bit7z_rs::ArchiveError::WrongPassword),
+        "got: {error:?}"
+    );
+}
+
+#[test]
 fn content_encrypted_extract_without_password_classifies_wrong_password() {
     let _engine_guard = engine_lock();
     let _process_guard = engine_process_lock();
