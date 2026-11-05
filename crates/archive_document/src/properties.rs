@@ -10,7 +10,6 @@ use gpui::{
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
-use password::Password;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -41,10 +40,10 @@ fn seen(value: &str) -> SharedString {
 /// itself, plus the engine's one-shot encryption reads.
 pub(crate) fn archive_rows(
     archive: &PathBuf,
-    entry_count: usize,
     engine: &Arc<dyn bit7z_rs::ArchiveEngine>,
-    password: Option<&Password>,
+    brief: (usize, bool),
 ) -> Vec<(SharedString, SharedString)> {
+    let (entry_count, has_password) = brief;
     let flag = |value: Result<bool, _>| match value {
         Ok(true) => "是".to_string(),
         _ => "-".to_string(),
@@ -60,12 +59,13 @@ pub(crate) fn archive_rows(
             "文件名加密".into(),
             flag(engine.is_header_encrypted(archive)).into(),
         ),
-        // The password is never echoed, only whether one is being used.
+        // The password never crosses this seam, only whether one exists.
         (
             "打开密码".into(),
-            match password {
-                Some(_) => "已保存（不显示）".into(),
-                None => "-".into(),
+            if has_password {
+                "已保存（不显示）".into()
+            } else {
+                "-".into()
             },
         ),
     ]
@@ -163,21 +163,12 @@ pub(crate) fn open(document: &mut crate::ArchiveDocument, cx: &mut App) {
             cx.new(|_| PropertiesPage::new(title, rows))
         }
         None => {
+            // Nothing selected: the archive-level page. Every fact comes
+            // through the document's readers — the session never leaves.
             let archive = document.archive_path().to_path_buf();
-            let engine = document.engine.clone();
-            let (entry_count, password) = document
-                .session()
-                .map(|session| {
-                    let session = session
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    (
-                        session.overlay().working().nodes().len(),
-                        session.password().cloned(),
-                    )
-                })
-                .unwrap_or((0, None));
-            let rows = archive_rows(&archive, entry_count, &engine, password.as_ref());
+            let engine = document.engine_handle();
+            let brief = document.archive_brief(cx).unwrap_or((0, false));
+            let rows = archive_rows(&archive, &engine, brief);
             let name = crate::display_name(&archive);
             cx.new(move |_| PropertiesPage::new(name, rows))
         }

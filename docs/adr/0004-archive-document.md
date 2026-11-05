@@ -48,6 +48,10 @@
 4. DL1 落地后删除 MockArchiveItem ✓（连同面向 mock 的 ArchiveToolbarItem 占位段一并退役）
 5. 密码重试 = **独立窗口密码对话框**（推翻内联推荐；Failed 态保留再唤起按钮）
 
+## 裁决记录（2026-11-05 评审复查）
+
+**组件间访问边界 = 所有者信封**：视图组件可以读文档的公开读取器、或经文档公开方法发意图；不许 (d) 拿文档内嵌的 explorer 实体直接驱动（DL2 面包屑/上级原为 `explorer().update()` 直调）、(e) 直写文档字段（预览条 ✕ 曾 `document.preview = None`）、(f) 自锁文档内部的 session（变更列表/属性页曾自持锁取数）。整改后：`ArchiveDocument` 暴露 `navigate_to`/`navigate_up`/`current_dir_path`（面包屑数据）、`change_rows`（面板只读）、`close_preview`（意图）、`archive_brief`（属性页取条目数+是否有密码的布尔——顺带把密码值从索引缝撤掉，只留布尔）；toolbar/dialog/panel 全部改走这层。保留的观察通道：视图观察文档或其子实体收刷新新闻不算读写；侧栏 FilesPanel 观察 explorer（watcher 刷新只 notify explorer 的现状）如需收敛，由文档在刷新时补 `cx.notify` 转发——另行裁决。
+
 ## 后果
 
 - AppHost 的文档接缝只剩身份匹配与挂载；壳不再含归档语义。

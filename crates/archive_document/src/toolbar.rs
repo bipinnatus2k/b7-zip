@@ -68,17 +68,13 @@ impl Render for DocumentToolbarItem {
         let Some(document) = self.document.as_ref().and_then(|weak| weak.upgrade()) else {
             return div().into_any_element();
         };
-        let Some(explorer) = document.read(cx).explorer().cloned() else {
-            // Loading/Failed documents carry no path to show yet.
-            return div().into_any_element();
-        };
         let document_read = document.read(cx);
         let root_label: SharedString = if document_read.is_blank() {
             "新建工作区".into()
         } else {
             display_name_of(document_read.archive_path())
         };
-        let current = explorer.read(cx).current_path().to_string();
+        let current = document.read(cx).current_dir_path(cx);
 
         let mut crumbs = vec![Crumb::new("", root_label)];
         let mut walked = String::new();
@@ -92,14 +88,13 @@ impl Render for DocumentToolbarItem {
         }
 
         let navigate_up = {
-            let explorer = explorer.clone();
+            let document = document.clone();
             IconButton::new("document-navigate-up", IconName::ArrowUp)
                 .tooltip("上一级")
                 .on_click(move |_, _, cx| {
-                    explorer.update(cx, |explorer, cx| explorer.navigate_up(cx));
+                    document.update(cx, |document, cx| document.navigate_up(cx));
                 })
         };
-        let select = explorer.clone();
         let has_comment = document.read(cx).comment().value().is_some();
 
         let blank = document_read.is_blank();
@@ -117,7 +112,7 @@ impl Render for DocumentToolbarItem {
         });
         let export = blank.then(|| {
             let document = document.clone();
-            Button::new("toolbar-export", "导出…").on_click(move |_, window, cx| {
+            Button::new("toolbar-export", "导出…").on_click(move |_, _, cx| {
                 document.update(cx, |document, cx| document.submit_export(cx));
             })
         });
@@ -136,12 +131,13 @@ impl Render for DocumentToolbarItem {
             })
         });
 
+        let select_document = document.clone();
         h_flex()
             .justify_between()
             .child(h_flex().gap_1().items_center().child(navigate_up).child(
                 Breadcrumb::new("document-breadcrumb", crumbs).on_select(
                     move |_level, value: &SharedString, _, cx| {
-                        select.update(cx, |explorer, cx| explorer.navigate(value, cx));
+                        select_document.update(cx, |document, cx| document.navigate_to(value, cx));
                     },
                 ),
             ))

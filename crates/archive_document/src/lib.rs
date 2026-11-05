@@ -414,12 +414,6 @@ impl ArchiveDocument {
         }));
     }
 
-    async fn spawn_blank(
-        engine: Arc<dyn bit7z_rs::ArchiveEngine>,
-    ) -> Result<ArchiveSession, session::SessionError> {
-        ArchiveSession::open_blank(session::next_archive_id(), engine)
-    }
-
     /// Kicks a blank workspace-mode document's session creation off in the
     /// background, mirroring the open path.
     fn start_open_blank(&mut self, cx: &mut Context<Self>) {
@@ -1193,6 +1187,81 @@ impl ArchiveDocument {
             DocumentState::Ready { explorer, .. } => explorer.read(cx).selected_rows(cx),
             _ => Vec::new(),
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Owner-only internals. These intents and readers are how other
+    // components (toolbar, panels, dialogs) touch the document: through
+    // the document's own face, never through its nested entities or
+    // fields — one component never drives another's children (review
+    // ruling 2026-11-05).
+    // -----------------------------------------------------------------
+
+    /// Navigation intent: the document drives its own explorer; other
+    /// components never hold the explorer entity.
+    pub fn navigate_to(&mut self, path: &str, cx: &mut Context<Self>) {
+        let DocumentState::Ready { explorer, .. } = &self.state else {
+            return;
+        };
+        let explorer = explorer.clone();
+        explorer.update(cx, |explorer, cx| explorer.navigate(path, cx));
+    }
+
+    /// The navigate-up intent, routed the same one hop.
+    pub fn navigate_up(&mut self, cx: &mut Context<Self>) {
+        let DocumentState::Ready { explorer, .. } = &self.state else {
+            return;
+        };
+        let explorer = explorer.clone();
+        explorer.update(cx, |explorer, cx| explorer.navigate_up(cx));
+    }
+
+    /// The current directory's archive path (the breadcrumb data); empty
+    /// while the document is not browsable.
+    pub fn current_dir_path(&self, cx: &App) -> String {
+        match &self.state {
+            DocumentState::Ready { explorer, .. } => explorer.read(cx).current_path().to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// The change list's rows (reader: the panel never locks the session
+    /// itself). Empty while the document is not browsable.
+    pub fn change_rows(&self, _cx: &App) -> Vec<session::ChangeEntry> {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            return Vec::new();
+        };
+        session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .changes()
+    }
+
+    /// The archive-level brief the properties page shows: entry count and
+    /// whether a password rides the session — the password itself never
+    /// crosses (红线). `None` before the document is ready.
+    pub fn archive_brief(&self, _cx: &App) -> Option<(usize, bool)> {
+        let session = self
+            .session()?
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Some((
+            session.overlay().working().nodes().len(),
+            session.password().is_some(),
+        ))
+    }
+
+    /// The engine handle for same-crate surfaces that build one-shot
+    /// queries (the properties page); the document remains its owner.
+    pub(crate) fn engine_handle(&self) -> Arc<dyn bit7z_rs::ArchiveEngine> {
+        self.engine.clone()
+    }
+
+    /// The close-preview intent (the strip's ✕ button); the strip never
+    /// writes the document's fields.
+    pub(crate) fn close_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview = None;
+        cx.notify();
     }
 
     /// The archive-level comment's load state (the toolbar reads it).
@@ -2476,8 +2545,11 @@ mod tests {
                 // it must still appear in the mirror, with its intermediates.
                 document.create_folder("docs/notes", cx);
                 let snapshot = document.tree_snapshot().expect("ready document");
-                let names: Vec<&str> =
-                    snapshot.entries.iter().map(|entry| entry.name.as_str()).collect();
+                let names: Vec<&str> = snapshot
+                    .entries
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect();
                 assert_eq!(
                     names,
                     vec!["docs", "a.txt", "b.txt"],
@@ -2514,8 +2586,11 @@ mod tests {
                     session.delete_entry("b.txt");
                 }
                 let snapshot = document.tree_snapshot().expect("ready document");
-                let names: Vec<&str> =
-                    snapshot.entries.iter().map(|entry| entry.name.as_str()).collect();
+                let names: Vec<&str> = snapshot
+                    .entries
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect();
                 // The deleted file left the working view (its row lives in
                 // the change list); the folder survives under its new name.
                 assert_eq!(names, vec!["box", "z-up.txt"]);

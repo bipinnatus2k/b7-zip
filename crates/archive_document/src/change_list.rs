@@ -43,22 +43,12 @@ impl ChangeListPanel {
         }
     }
 
-    /// The change rows while the document is open.
+    /// The change rows while the document is open — through the document's
+    /// reader, so the panel never locks the session itself.
     pub(crate) fn rows(&self, cx: &App) -> Vec<ChangeEntry> {
         self.document
             .upgrade()
-            .map(|document| {
-                let document = document.read(cx);
-                document
-                    .session()
-                    .map(|session| {
-                        session
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .changes()
-                    })
-                    .unwrap_or_default()
-            })
+            .map(|document| document.read(cx).change_rows(cx))
             .unwrap_or_default()
     }
 

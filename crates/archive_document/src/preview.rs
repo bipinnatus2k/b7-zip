@@ -200,11 +200,8 @@ pub(crate) fn strip(cur: &Preview, this: WeakEntity<ArchiveDocument>) -> AnyElem
     let close = ely_core::buttons::IconButton::new("preview-close", IconName::X)
         .tooltip("关闭预览")
         .on_click(move |_, _, cx| {
-            this.update(cx, |document, cx| {
-                document.preview = None;
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |document, cx| document.close_preview(cx))
+                .ok();
         });
     v_flex()
         .h(px(220.))
