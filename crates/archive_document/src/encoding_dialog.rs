@@ -348,7 +348,7 @@ impl Render for EncodingDialog {
                     ),
             )
             .children(self.custom_error.clone().map(Caption::new))
-            .child(Caption::new("预览"))
+            .child(Caption::new("文件名预览（选中条目名的显示效果）"))
             .child(v_flex().gap_1().children(preview))
             .child(
                 h_flex()
