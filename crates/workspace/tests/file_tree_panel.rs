@@ -214,23 +214,31 @@ fn pick_row(window_cx: &mut VisualTestContext, path: &str) {
     draw(window_cx);
 }
 
+/// Expands the archive's root row so its pending top-level folders appear.
+fn expand_root(window_cx: &mut VisualTestContext) {
+    let slot = chevron_bounds(window_cx, "\u{0}root").expect("the root row is drawn");
+    window_cx.simulate_mouse_down(slot.center(), gpui::MouseButton::Left, Modifiers::none());
+    window_cx.run_until_parked();
+    draw(window_cx);
+}
+
 #[gpui::test]
 async fn the_files_panel_draws_the_active_document_tree(cx: &mut TestAppContext) {
     let (host, window_cx) = build_host(cx);
     draw(window_cx);
-    // Nothing mirrored: no tree rows at all.
+    // Nothing mirrored: not even the root row.
     assert!(chevron_bounds(window_cx, "pkg").is_none());
     mirror_ready(&host, window_cx);
-    // Folders mirror first at every level (the table's own order).
+    // The archive's own row stands above everything.
     assert!(
-        chevron_bounds(window_cx, "pkg").is_some(),
-        "the pkg folder row is drawn in the dock"
+        chevron_bounds(window_cx, "\u{0}root").is_some(),
+        "the archive's root row is drawn in the dock"
     );
+    // Collapsed: its folders aren't on the list yet.
     assert!(
-        chevron_bounds(window_cx, "src").is_some(),
-        "the src folder row is drawn in the dock"
+        chevron_bounds(window_cx, "pkg").is_none(),
+        "top-level folders stay hidden until the root expands"
     );
-    // The explorer starts at the root.
     assert_eq!(current_path(&host, window_cx), "");
 }
 
@@ -238,6 +246,7 @@ async fn the_files_panel_draws_the_active_document_tree(cx: &mut TestAppContext)
 async fn the_tree_starts_collapsed_and_expanding_loads_rows(cx: &mut TestAppContext) {
     let (host, window_cx) = build_host(cx);
     mirror_ready(&host, window_cx);
+    expand_root(window_cx);
     // Collapsed: the pending sub-directory is not drawn yet.
     assert!(chevron_bounds(window_cx, "src/ui").is_none());
     // Toggling its chevron opens the row: ely asks for the children
@@ -264,6 +273,7 @@ async fn the_tree_starts_collapsed_and_expanding_loads_rows(cx: &mut TestAppCont
 async fn picking_a_folder_row_drives_the_file_table(cx: &mut TestAppContext) {
     let (host, window_cx) = build_host(cx);
     mirror_ready(&host, window_cx);
+    expand_root(window_cx);
     pick_row(window_cx, "pkg");
     assert_eq!(
         current_path(&host, window_cx),
@@ -273,5 +283,24 @@ async fn picking_a_folder_row_drives_the_file_table(cx: &mut TestAppContext) {
     // The tree keeps driving across navigations (no stuck source).
     pick_row(window_cx, "src");
     assert_eq!(current_path(&host, window_cx), "src");
+}
+
+#[gpui::test]
+async fn the_root_row_navigates_back_to_the_archive_root(cx: &mut TestAppContext) {
+    let (host, window_cx) = build_host(cx);
+    mirror_ready(&host, window_cx);
+    expand_root(window_cx);
+    pick_row(window_cx, "pkg");
+    assert_eq!(current_path(&host, window_cx), "pkg");
+    // The root row is a pick like any folder's, and stands for the root
+    // path: picking it returns the table to the archive root. (Enter on a
+    // folder row folds the tree instead — ely's activation semantics — so
+    // the pick is the way to navigate.)
+    pick_row(window_cx, "\u{0}root");
+    assert_eq!(
+        current_path(&host, window_cx),
+        "",
+        "the root row stands for the archive root"
+    );
 }
 

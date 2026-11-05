@@ -23,10 +23,26 @@ use gpui::{
     px,
 };
 use std::collections::HashSet;
+use workspace_core::item::Item as _;
 use workspace_core::panel::{DockPosition, Panel, PanelEvent};
 use workspace_core::workspace::{Event as WorkspaceEvent, Workspace};
 
 use archive_document::{ArchiveDocument, ArchiveTreeNode, ArchiveTreeSnapshot};
+
+/// The root row's key, standing for the archive itself: paths cannot
+/// contain U+0000, and an empty key would be dropped by the tree's pick
+/// guard (it ignores empty keys, which are its Loading-row placeholders).
+const ARCHIVE_ROOT_KEY: &str = "\u{0}root";
+
+/// A tree row's key as the explorer's path: the root row maps to the root
+/// path, anything else names itself.
+fn archive_path_of(key: &str) -> &str {
+    if key == ARCHIVE_ROOT_KEY {
+        ""
+    } else {
+        key
+    }
+}
 
 pub struct FilesPanel {
     focus_handle: FocusHandle,
@@ -156,8 +172,6 @@ impl FilesPanel {
 enum TreeRows {
     /// No document snapshot to mirror (opening or failed).
     NoMirror,
-    /// The mirror exists but holds no folders — nothing to navigate.
-    NoFolders,
     Rows(Vec<TreeNode>, Vec<SharedString>),
 }
 
@@ -177,22 +191,60 @@ impl FilesPanel {
             return TreeRows::NoMirror;
         };
         let mut open = Vec::new();
-        let nodes: Vec<TreeNode> = snapshot
-            .entries
-            .iter()
-            .filter_map(|entry| rows_walk(entry, query, &expanded, &mut open))
-            .collect();
-        if nodes.is_empty() {
-            return TreeRows::NoFolders;
-        }
+        let root_label = document.read(cx).tab_content_text(0, cx);
+        let root = root_row(&snapshot.entries, root_label, query, &expanded, &mut open);
         let opened = if query.is_empty() { vec![] } else { open };
-        TreeRows::Rows(nodes, opened)
+        TreeRows::Rows(vec![root], opened)
     }
 }
 
 /// Whether a name matches the filter query; empty matches everything.
 fn matches(name: &str, query: &str) -> bool {
     query.is_empty() || name.to_lowercase().contains(&query.to_lowercase())
+}
+
+/// Quiet text at the row's end when the folder (or anything under it) is
+/// pending.
+fn with_change_dot(node: TreeNode, changed: bool) -> TreeNode {
+    if changed {
+        node.note("•").tone(Tone::Warning)
+    } else {
+        node
+    }
+}
+
+/// The archive's own row, standing above every top-level folder. Its label
+/// is the document's (the tab name), its key the sentinel, and its dot
+/// rolls up over the whole archive — collapsed and pending like any other
+/// folder, expanding reveals the top level.
+fn root_row(
+    entries: &[ArchiveTreeNode],
+    label: SharedString,
+    query: &str,
+    expanded: &HashSet<SharedString>,
+    open: &mut Vec<SharedString>,
+) -> TreeNode {
+    let changed = entries.iter().any(ArchiveTreeNode::has_changes);
+    let loaded = expanded.contains(ARCHIVE_ROOT_KEY) || !query.is_empty();
+    let base = TreeNode::new(ARCHIVE_ROOT_KEY, label).icon(IconName::Folder);
+    if !loaded {
+        // No load needed to prove the archive folder-less.
+        if entries.is_empty() {
+            return with_change_dot(base, changed);
+        }
+        return with_change_dot(base.pending(), changed);
+    }
+    if !query.is_empty() {
+        open.push(ARCHIVE_ROOT_KEY.into());
+    }
+    let children: Vec<TreeNode> = entries
+        .iter()
+        .filter_map(|entry| rows_walk(entry, query, expanded, open))
+        .collect();
+    if children.is_empty() {
+        return with_change_dot(base, changed);
+    }
+    with_change_dot(base.children(children), changed)
 }
 
 /// Builds one node's row with the query applied: directories only — files
@@ -214,15 +266,7 @@ fn rows_walk(
     expanded: &HashSet<SharedString>,
     open: &mut Vec<SharedString>,
 ) -> Option<TreeNode> {
-    fn with_change_dot(node: TreeNode, folder: &ArchiveTreeNode) -> TreeNode {
-        // The dot: the folder itself, or any (hidden) file under it, is
-        // pending.
-        if folder.has_changes() {
-            node.note("•").tone(Tone::Warning)
-        } else {
-            node
-        }
-    }
+    let changed = entry.has_changes();
 
     if !entry.is_directory {
         // Files never render — the table carries them.
@@ -238,9 +282,9 @@ fn rows_walk(
         let node = TreeNode::new(entry.path.clone(), entry.name.clone())
             .icon(IconName::Folder);
         return Some(if has_subdirectories {
-            with_change_dot(node.pending(), entry)
+            with_change_dot(node.pending(), changed)
         } else {
-            with_change_dot(node, entry)
+            with_change_dot(node, changed)
         });
     }
     let children: Vec<TreeNode> = entry
@@ -258,9 +302,9 @@ fn rows_walk(
     }
     let node = TreeNode::new(entry.path.clone(), entry.name.clone()).icon(IconName::Folder);
     Some(if children.is_empty() {
-        with_change_dot(node, entry)
+        with_change_dot(node, changed)
     } else {
-        with_change_dot(node.children(children), entry)
+        with_change_dot(node.children(children), changed)
     })
 }
 
@@ -305,17 +349,6 @@ impl Render for FilesPanel {
         let query = filter.read(cx).text().trim().to_string();
         match self.tree_rows(&document, &query, cx) {
             TreeRows::NoMirror => placeholder(),
-            TreeRows::NoFolders => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .child(
-                    EmptyState::new("files-panel-none", IconName::Folder, "暂无目录")
-                        .body("此归档没有文件夹。"),
-                )
-                .into_any_element(),
             TreeRows::Rows(nodes, opened) => {
                 let picked = self.picked.clone();
                 let tree = Tree::new((panel_id.clone(), "tree"), nodes)
@@ -334,9 +367,11 @@ impl Render for FilesPanel {
                                 // A single folder pick opens it in the table
                                 // (one click — no double press, like the
                                 // breadcrumb).
-                                if let [path] = keys
+                                // The root row maps to the root path.
+                                if let [key] = keys
                                     && let Some(document) = panel.tracked.clone()
                                 {
+                                    let path = archive_path_of(key);
                                     document.update(cx, |document, cx| {
                                         document.navigate_explorer(path, cx);
                                     });
@@ -370,8 +405,9 @@ impl Render for FilesPanel {
                                 // Enter / double press opens the folder row in
                                 // the table (there are no file rows).
                                 if let Some(document) = panel.tracked.clone() {
+                                    let path = archive_path_of(key);
                                     document.update(cx, |document, cx| {
-                                        document.navigate_explorer(key, cx);
+                                        document.navigate_explorer(path, cx);
                                     });
                                 }
                             });
