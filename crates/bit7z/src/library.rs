@@ -10,9 +10,11 @@ pub struct Bit7zLibrary {
 }
 
 // SAFETY: Library wraps a raw FFI handle to a C++ bit7z library instance.
-// The underlying C++ library is thread-safe for concurrent read operations.
-// All FFI calls go through the repository's Mutex-protected methods, ensuring
-// serialized access to mutable operations.
+// The C++ object is immutable after construction (the DLL handle and the
+// CreateObject function pointer; every archive reader/writer is created
+// fresh per operation from it), so it is shared by reference across
+// concurrent operations. Serialization happens per archive *file* at the
+// engine layer (`Bit7zEngine::path_lock`), not on the library object.
 unsafe impl Send for Bit7zLibrary {}
 unsafe impl Sync for Bit7zLibrary {}
 

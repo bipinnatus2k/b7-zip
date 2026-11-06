@@ -1,9 +1,15 @@
 //! The concrete [`ArchiveEngine`] implementation backed by the bit7z C++
 //! library (via the C FFI in `bit7z-ffi`).
 //!
-//! All FFI calls are serialized through an internal mutex: bit7z handles are
-//! not thread-safe, and the 7-Zip DLL is designed for single-threaded
-//! sequential access per handle. Strings are passed as UTF-8 (bit7z's
+//! Locking model: the loaded 7-Zip DLL object is immutable after
+//! construction and shared by reference across concurrent operations —
+//! every operation builds its own reader/writer objects from it. What is
+//! serialized is access *per archive file*: each operation takes the
+//! per-path lock of the archive it touches (`path_lock`), so two documents'
+//! tasks run in parallel while operations on the same file (e.g. an
+//! `update` rewriting it) queue behind each other. An operation parked
+//! inside the engine (e.g. an extraction awaiting an overwrite answer)
+//! holds only its own archive's lock. Strings are passed as UTF-8 (bit7z's
 //! default narrow-string mode converts to UTF-16 internally on Windows).
 
 use crate::editor::ArchiveEditor;
@@ -14,6 +20,7 @@ use crate::engine::{
 use crate::library::Bit7zLibrary;
 use crate::reader::ArchiveReader;
 use crate::writer::{ArchiveWriter, WriterFormat};
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,7 +29,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Engine implementation backed by the bit7z C++ library.
 pub struct Bit7zEngine {
-    lib: Mutex<Bit7zLibrary>,
+    lib: Bit7zLibrary,
+    /// Per-archive-path operation locks; see [`Bit7zEngine::path_lock`].
+    path_locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
 impl Bit7zEngine {
@@ -37,9 +46,35 @@ impl Bit7zEngine {
             None => Bit7zLibrary::open("")?,
         };
         Ok(Self {
-            lib: Mutex::new(lib),
+            lib,
+            path_locks: Mutex::new(HashMap::new()),
         })
     }
+
+    /// The per-archive-path lock for `path`: operations on the same archive
+    /// file serialize on it, while different archives get independent locks
+    /// and run concurrently. The key is canonicalized (verbatim `\\?\`
+    /// prefix stripped, case-folded) so different spellings of one file
+    /// share a lock. Entries without any in-flight user are pruned
+    /// opportunistically.
+    fn path_lock(&self, path: &Path) -> Arc<Mutex<()>> {
+        let key = lock_key(path);
+        let mut locks = self.path_locks.lock().unwrap();
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        locks.entry(key).or_default().clone()
+    }
+}
+
+/// Normalized lock-map key for an archive path: canonicalized when the file
+/// exists, lexically absolutized otherwise (a compress target that does not
+/// exist yet), `\\?\` prefix stripped, case-folded on Windows rules.
+fn lock_key(path: &Path) -> PathBuf {
+    let cleaned = std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf());
+    let cleaned = cleaned.to_string_lossy();
+    let stripped = cleaned.strip_prefix(r"\\?\").unwrap_or(&cleaned);
+    PathBuf::from(stripped.to_ascii_lowercase())
 }
 
 impl Bit7zEngine {
@@ -49,8 +84,9 @@ impl Bit7zEngine {
         password: Option<&password::Password>,
         f: impl FnOnce(&ArchiveReader) -> Result<T, ArchiveError>,
     ) -> Result<T, ArchiveError> {
-        let lib = self.lib.lock().unwrap();
-        let reader = ArchiveReader::open(&lib, &path_to_cstring(path)?, password).map_err(
+        let lock = self.path_lock(path);
+        let _guard = lock.lock().unwrap();
+        let reader = ArchiveReader::open(&self.lib, &path_to_cstring(path)?, password).map_err(
             |_| match password {
                 // A supplied password that still cannot open the archive is
                 // the header-decryption failure the manager wants to treat as
@@ -662,8 +698,9 @@ impl ArchiveEngine for Bit7zEngine {
         target: &Path,
         options: &CompressOptions,
     ) -> Result<(), ArchiveError> {
-        let lib = self.lib.lock().unwrap();
-        let writer = ArchiveWriter::create(&lib, options.format).map_err(ArchiveError::Engine)?;
+        let lock = self.path_lock(target);
+        let _guard = lock.lock().unwrap();
+        let writer = ArchiveWriter::create(&self.lib, options.format).map_err(ArchiveError::Engine)?;
         if options.threads > 0 {
             writer.set_threads(options.threads);
         }
@@ -680,8 +717,8 @@ impl ArchiveEngine for Bit7zEngine {
         if let Some(solid) = options.solid {
             writer.set_solid_mode(solid);
         }
-        if let Some(volume) = options.volume_size {
-            writer.set_volume_size(volume);
+        if let Some(size) = options.volume_size {
+            writer.set_volume_size(size);
         }
         if let Some(password) = &options.password {
             writer
@@ -747,8 +784,9 @@ impl ArchiveEngine for Bit7zEngine {
                 "refusing to create an empty archive".into(),
             ));
         }
-        let lib = self.lib.lock().unwrap();
-        let writer = ArchiveWriter::create(&lib, options.format).map_err(ArchiveError::Engine)?;
+        let lock = self.path_lock(target);
+        let _guard = lock.lock().unwrap();
+        let writer = ArchiveWriter::create(&self.lib, options.format).map_err(ArchiveError::Engine)?;
         if options.threads > 0 {
             writer.set_threads(options.threads);
         }
@@ -829,7 +867,8 @@ impl ArchiveEngine for Bit7zEngine {
         ops: &[EngineOp],
         password: Option<&password::Password>,
     ) -> Result<(), ArchiveError> {
-        let lib = self.lib.lock().unwrap();
+        let lock = self.path_lock(path);
+        let _guard = lock.lock().unwrap();
         let path_str = path_to_cstring(path)?;
         let format = writer_format_for_archive(path);
 
@@ -842,8 +881,9 @@ impl ArchiveEngine for Bit7zEngine {
             )
         });
         if has_structural {
-            let editor = ArchiveEditor::open(&lib, &path_str, format, password.map(|p| p.as_str()))
-                .map_err(ArchiveError::Engine)?;
+            let editor =
+                ArchiveEditor::open(&self.lib, &path_str, format, password.map(|p| p.as_str()))
+                    .map_err(ArchiveError::Engine)?;
             for op in ops {
                 match op {
                     EngineOp::Delete { archive_index } => {
@@ -877,7 +917,7 @@ impl ArchiveEngine for Bit7zEngine {
             .iter()
             .any(|op| matches!(op, EngineOp::Add { .. } | EngineOp::Modify { .. }));
         if has_content {
-            let writer = ArchiveWriter::open(&lib, &path_str, format, password)
+            let writer = ArchiveWriter::open(&self.lib, &path_str, format, password)
                 .map_err(ArchiveError::Engine)?;
             writer.set_update_mode(crate::writer::UpdateMode::Update);
             for op in ops {
@@ -912,15 +952,17 @@ impl ArchiveEngine for Bit7zEngine {
     }
 
     fn is_encrypted(&self, path: &Path) -> Result<bool, ArchiveError> {
-        let lib = self.lib.lock().unwrap();
+        let lock = self.path_lock(path);
+        let _guard = lock.lock().unwrap();
         let path_str = path_to_cstring(path)?;
-        Ok(lib.is_encrypted(&path_str))
+        Ok(self.lib.is_encrypted(&path_str))
     }
 
     fn is_header_encrypted(&self, path: &Path) -> Result<bool, ArchiveError> {
-        let lib = self.lib.lock().unwrap();
+        let lock = self.path_lock(path);
+        let _guard = lock.lock().unwrap();
         let path_str = path_to_cstring(path)?;
-        Ok(lib.is_header_encrypted(&path_str))
+        Ok(self.lib.is_header_encrypted(&path_str))
     }
 }
 

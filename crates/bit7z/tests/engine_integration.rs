@@ -6,11 +6,13 @@
 use bit7z_rs::{ArchiveEngine, Bit7zEngine, CompressOptions, WriterFormat};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// The bit7z C++ layer is single-threaded across *all* engine instances,
-/// and `cargo test --workspace` runs the integration-test binaries of
-/// different crates as separate processes. Hold a cross-process file lock
-/// (plus the in-process mutex for same-binary parallelism) for the whole
-/// body of every engine-using test.
+/// The engine serializes operations per archive file and runs different
+/// archives concurrently (see `engine_concurrency.rs` for the contract);
+/// `cargo test --workspace` still runs the integration-test binaries of
+/// different crates as separate processes, so hold a cross-process file
+/// lock (plus the in-process mutex for same-binary parallelism) for the
+/// whole body of every engine-using test — belt-and-braces so the many
+/// test binaries never interleave real engine work with each other.
 fn engine_lock() -> Arc<Mutex<()>> {
     static LOCK: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
     LOCK.get_or_init(|| Arc::new(Mutex::new(()))).clone()

@@ -110,6 +110,6 @@
 
 - M1 落地后 `ArchiveService` 首次携带真实引擎；GUI 提交链路（JobService→TaskRunner→引擎）就绪待 M2 消费。
 - P8 时代的 ProgressPanel/系统通知实现未随新壳迁移；以 JobsPanel + ely toast 替代其角色，旧代码按惯例保留待清理裁决。
-- 多个作业并行提交时引擎 Mutex 排队串行执行，两个 Job 实体可能同时显示 Running——已知现实，总进度按字节聚合仍平滑。
+- ~~多个作业并行提交时引擎 Mutex 排队串行执行，两个 Job 实体可能同时显示 Running——已知现实，总进度按字节聚合仍平滑。~~（2026-11-06 修订：引擎已改为**按归档路径加锁**——不同归档的任务真正并行，同归档操作仍串行；原"跨引擎实例单线程"判断被并发契约测试证伪为过度保守。见 `crates/bit7z/tests/engine_concurrency.rs`。两个 Job 实体可能同时显示 Running，总进度按字节聚合仍平滑。）
 - executor/CLI/shell 扩展继续走 job 文件跨进程契约，不经过本接缝；边界不变。
 - 2026-09-22 记忆中"Extract 竖切先行"的定案由本 ADR 决定 5 取代。
