@@ -85,7 +85,7 @@ review 侧检查清单见 [docs/agents/ui-review-checklist.md](../agents/ui-revi
 | # | 领域 | 上游条款（摘要） | 本项目裁决 | 性质 |
 |---|---|---|---|---|
 | D1 | dock | 上游强制其 base/dock + DockArea/PanelRegistry 体系 | dock 相关条款整体对他仓有效；本项目按硬规矩 6 用 vendored zed dock（`crates/thirdparties/gpui-workspace`），整体豁免 | 硬冲突 |
-| D2 | 开窗入口 | 所有窗口必须经 `gpui_kit::open_window` | 主流程合规；`app/src/main.rs` 致命错误路径的裸 `cx.open_window`（`gpui::Empty`，init 之前、无 styled 组件）登记为**已豁免例外** | 例外登记 |
+| D2 | 开窗入口 | 所有窗口必须经 `gpui_kit::open_window` | **2026-11-12 修订（ADR-0007）**：app 主窗口经 workspace open flow；每个二进制的外壳主窗口可手动 `cx.open_window`（须自建 gpui-kit base root 与主题；executor 登记为首个）；**一切子窗口**（对话框、设置、关于、hosted 面板）必须走项目 hosted 缝（`cx.open_hosted*`，内部经 `gpui_kit::open_window`）；例外仅：app 致命错误路径、各二进制外壳主窗口。设置窗口按此改走 `open_hosted_with`（P1） | 例外登记 |
 | D3 | 裸色值 | 应用代码禁 raw hex/rgb/hsla，只准 `cx.theme()` | crates/ui 自有 token 层豁免（硬规矩 7）；其余 UI crate 强制 `cx.theme()`；现存违规见第 5 节 R8 | 结构豁免 + 违规登记 |
 | D4 | px/rem | 布局走 rem 系 helper，直接 `px(...)` 算 finding | 同 D3 划界：crates/ui 暂不受 rem 纪律管辖（将来对齐时再议）；workspace 侧新布局优先 rem helper | 结构豁免 |
 | D5 | feature 模板 | 每个能力域配 model/services/views 边界 | 豁免——本项目硬规矩 1（MVI、拒 ViewModel）与 4（session/task/enginePort 三层、无服务门面）优先；上游"services"词汇不移植 | 豁免 |
@@ -126,11 +126,13 @@ review 侧检查清单见 [docs/agents/ui-review-checklist.md](../agents/ui-revi
 
 ### R7 Sizable 未采用
 
-crates/ui 组件为 ad-hoc 尺寸参数（`icon/mod.rs:24`），workspace 侧散布 `.size(px(14.))`（`status_items.rs:52,87`、`workspace_core/src/pane.rs:2161,2179`）。
+crates/ui 组件为 ad-hoc 尺寸参数（`icon/mod.rs:24`），workspace 侧散布 `.size(px(14.))`（`status_items.rs:52,87`；`workspace_core/src/pane.rs:2161,2179` **2026-11 已修复**）。2026-11 审计新增 `file_operation.rs:225` 的 `Icon::size(px(20.))`，按 §5 R10 P1 处理。
 
 ### R8 裸色值（约 8 处）
 
 `workspace_core/src/dock.rs:49-50`、`pane_group.rs:40-44`（常量组）、`workspace/src/components/settings_panel.rs:228`（遮罩 `hsla(...,0.4)`）、`welcome.rs:205`（hover）、`explorer/src/explorer.rs:776,823`（token 派生 alpha，半合规）、`ui/src/traits/styled_ext.rs:92-117`（debug 彩虹色——建议 `cfg` 或移除）。
+
+2026-11 复核：`settings_panel.rs:228` 与 `welcome.rs:205` 两处登记点已随改动消失；`explorer.rs` 两处现为 `:794,841`；新增 `workspace_zed/src/workspace_zed.rs:248-249` 裸 `rgb()`（未接线）登记于 R10。
 
 ### R9 测试缺口（约 13 模块）
 
@@ -140,6 +142,50 @@ crates/ui：`empty_state` `responsive` `stack` `icon/*` `appshell`；workspace/c
 
 - **F1**：`crates/ui` 自有 `Icon`/`IconData`（`components/icon/`）当前**零消费者**，实际全部走 `gpui_kit::component::Icon`。处置待定（可能并入或保留为 staging）——按 AGENTS.md"勿擅删未用代码"规则，**未经所有者确认不得删除**。
 - **F2**：`Signal`（reactive-signals）直存组件结构并在渲染路径读取（`dataview.rs:68`、`table_view.rs:462+`、`explorer.rs:74`）。现状登记；若上游机制文档与 gpui-state-management skill 对 Entity/Signal 混用给出新结论，按第 6 节裁决更新。
+
+### R10 2026-11-11 全量审计（新增，按批次）
+
+2026-11-11 全仓审计（AGENTS.md + 本文 + 双指南 + checklist）的新发现；详情与文件行号见 `.scratch/standards-audit/2026-11-11-standards-audit.md`。按修复批次登记：
+
+**P0 安全 / 契约**
+
+- 引擎锁键只做 ASCII 大小写折叠、且不识别 `\\?\UNC\`（`bit7z/src/bit7z_engine.rs:71-78`）：非 ASCII 归档名可并发读写同一文件。
+- zip-slip 清洗在 `bit7z_engine.rs:330-345` 复制了 `temp::sanitize_relative`；`format_detector/src/validators/zip.rs:88-92` 另有第三份判据。
+- `explorer-menu/src/lib.rs:494-499` 的 `GetCanonicalName` 未 `catch_unwind`（COM panic 可终止 Explorer）。
+- `app_services/src/jobs.rs:134-137` 把 `try_recv` 的 `Disconnected` 当空事件：worker panic 后作业永久 `Running`。
+
+**P1 规则族**
+
+- G1：`ui/src/traits/windows.rs:291-299`（render 内经 `use_keyed_state` 建焦点订阅）、`workspace_core/src/workspace.rs:1884-1907`（prepaint 改写 dock 尺寸）。
+- G3：`archive_document/src/lib.rs:235-245,697-705`（`pending_commits` / `_commit_subscriptions` 双写）。
+- ADR-0004 决定 6：`begin_commit` 无 pending 去重（`archive_document/src/lib.rs:641-707`）。
+- G9：`archive_document/src/lib.rs:613-623`、`workspace/src/components/settings_panel.rs:228-242`、`workspace_core/src/layout.rs:281` / `item.rs:618` 只 `log::warn!`。
+- G10/G11：`archive_document/src/lib.rs:826-849` 在 UI 线程持 session 锁递归删文件。
+- G16：`ui/src/data/dataview.rs:88-98`、`workspace_core/src/notifications.rs:93-106`（同类 `dock.rs:405-445`、`toolbar.rs:131-147`）。
+- G12：`workspace_core/src/workspace.rs:1728,2300-2318` 等 spawn 结果丢弃且无注释。
+- D2：`workspace/src/app_host.rs:467` 设置窗口裸 `cx.open_window`（按修订 D2 应走 hosted 缝）。
+- 命名：9 个未登记 `Kind`（`DiffKind`/`LineKind`/`ArchiveHandleKind`/`FsEventKind`/`TaskErrorKind`/`AssetKind`/`AssistantKind`/`KvKind`/`InputKind`）+ 2 个 `Ctx`（`CallbackCtx`/`AutoRenameCtx`）；R1 的 2 处一并清零。
+- manifest：`crates/bit7z`、`ffi`、`etw_tracing`、`explorer-menu` 缺 `[lints] workspace = true`；`ffi` edition 2021；`Cargo.toml:117` 旧 `multi-workspace-core` 条目；依赖未收敛（`settings` futures、`sqlez` thread_local、`net` async-io、`etw_tracing` windows-core、`windows_resources` embed-resource、`checksum` sha2、`bit7z`/`checksum`/`format_detector` tempfile）。
+- 文案：文件表菜单/列标题、设置标题、托盘、executor、两套 shell 菜单为英文；入口缺 `…`；About 有占位链接与 Ely 署名（D13）。
+- D10：`archive_document/src/preview.rs:25-29`、`tree.rs:41-46`、`about_ui/src/lib.rs:8-10` 的 pub 字段。
+
+**P2 判断项**
+
+- 单实例转发缺失、两套 shell 菜单漂移、executor NUL 路径写错、appearance 绕过 typed `Key`、`f32` KvLeaf 超出 ADR 白名单、settings flush 吞错、预览每帧深拷贝、左栏 render 建树快照、`ItemEvent::Edit` 死消费者、`Toolbar.hidden` 死缓存等；详见审计报告 §3.2。
+
+### staging 代码登记（2026-11-11 裁决）
+
+“staging” = 尚未被生产路径消费、但保留待用的代码。**规范全量适用**（G1–G19、D3、D13 不得新增违规）；仅豁免“行为测试缺失”与“不得删除”两条；接线前必须先清掉其违规。
+
+| 代码 | 位置 | 状态 |
+|---|---|---|
+| `BufferSearchItem` / `PaneSearchBarCallbacks` | `crates/workspace_zed/src/workspace_zed.rs` | 未接线（workspace_core 无消费者） |
+| `EditorTabs` / `TabOverflowMenu` | `crates/ui/src/components/editor_tabs.rs` | ely 有等价实现，保留待裁决 |
+| `FileOperationProgress` | `crates/ui/src/components/file_operation.rs` | 同上 |
+| signals `Binding` / `Form` / hooks / validators | `crates/signals/src/` | 零消费者（仅 `Signal` 在用） |
+| `platform_title_bar` | `crates/platform_title_bar` | 零消费者 |
+| `command`、`clock`、`workspace_ui` | 对应目录 | 占位 / staging |
+| `workspace_core_example` | `crates/workspace_core_example` | 可运行 demo，非产品；D3/D4 不追溯 |
 
 ## 6. 与现有 gpui-* skill 的重叠对比（**待项目所有者判断**）
 
@@ -159,3 +205,106 @@ crates/ui：`empty_state` `responsive` `stack` `icon/*` `appshell`；workspace/c
 2. 副本中 `{{gpui_pre_version}}`（33 处）/`{{gpui_kit_version}}`（17 处）是上游网站构建期的模板变量，逐字副本未渲染；快照下分别指 0.3.7 / 0.7.1（见 README）。
 
 判断落定前的**工作默认**：重叠主题以现有 skill 为准（它们编码了 zed 模式 + 本项目约定）。
+
+## 7. GPUI 生命周期、状态与异步硬规矩（2026-11-09 裁决）
+
+> 来源与证据：`.scratch/gpui-pattern-audit/2026-11-09-gpui-pattern-review.md`（26 项审查、问题代码/最佳实践代码、测试记录）。本节是**权威条款**，报告是解释材料；与上游双指南冲突时按既有 D5/D9/D11 等本地裁决优先。
+>
+> 适用：`workspace`、`workspace_core`、`archive_document`、`explorer`、`crates/ui`、`app_services`、`dialogs`、`app` 的 GPUI 代码。vendored `dock`/`pane_group` 内部按框架内部处理；**新业务代码不得模仿**其 `Arc<Mutex<...>>` 布局状态。
+
+### 7.1 裁决摘要（Q1–Q7，2026-11-09）
+
+| # | 裁决 | 实施约束 |
+|---|---|---|
+| Q1 | 锁边界先做第二层：快照缓存 + IO 移出锁 | 不做 session actor；actor 列为未来候选 |
+| Q2 | ItemEvent 采用上游做法 | `Workspace` 的 `panes_by_item` + `ItemHandle::added_to_pane` 通用订阅 + `observe_release` 清理 |
+| Q3 | Workspace 广播 `ActiveItemChanged` | 同 pane 切 Tab 也发；AppHost 重绑 StatusBar；侧栏事件驱动 |
+| Q4 | 保留 `Signal` | 只作行快照 cell；写只走 `set`/`update`/`set_if_changed` |
+| Q5 | 预览“✕”关闭整个右侧 dock | 删除文档的 `close_preview` body 清理；`Panel::set_active(false)` 停止请求；body 保留 |
+| Q6 | 先 CI grep + review；dylint 后续 | 本轮只做 T3a；T3b 等代码文档完善后再上 |
+| Q7 | 预览承载面 = 右侧 dock 面板 | 新增 ADR-0006 取代 ADR-0004 的对应决定；0004 原文保留 |
+
+### 7.2 条款
+
+**G1（MUST）render 纯函数。**
+`impl Render::render` / `impl RenderOnce::render` 中禁止：`cx.new`、`cx.spawn`、`cx.defer*`、创建/替换 `Subscription`、触发业务 I/O（engine/fs/网络）、写模型字段。
+例外：组件内部帧缓存（`display_order`、`header_bounds` 等）可在 render/prepaint 更新，但不得创建实体/订阅/任务，且缓存键必须包含全部输入（含 `rem_size`）。
+
+**G2（MUST）派生状态在 reducer 里算，render 只读。**
+dirty/count/changes/tree/rows 等 UI 可见派生值，由 owner 在状态变更点一次性更新；禁止在 render 里 `lock()` 领域状态或遍历领域树。
+
+**G3（MUST）一块状态一个 owner。**
+禁止双写镜像（如列布局、`pending_commits` 与 `_commit_subscriptions`）。若必须镜像，提供原子替换 API（如 `replace_rows_and_selection`），禁止分两步写。
+
+**G4（MUST）变化检测用 revision/version，不用布尔影子。**
+禁止 `dirty_seen` 这类“派生布尔当变化检测”。内容变化统一看 `Overlay::revision()`/`Signal::version()`/generation；布尔只用于展示。
+
+**G19（MUST，Q4 A）`Signal` 只作行快照 cell，写入口唯一。**
+保留 `Signal<Vec<EntryRow>>` 作为 explorer 的行快照；业务代码只能经 `set`/`update`/`set_if_changed` 写，禁止 `signal.entity().update(...)` 绕过 version。`TableView` 的 order cache 继续以 `version()` 为键；行刷新优先 `set_if_changed`（`EntryRow` 补 `PartialEq`）。
+
+**G5（MUST）Global 只放服务/注册表/只读配置。**
+可变 UI 状态（焦点目标、debounce Task、预览会话）不得进 Global；注册表必须有 owner 生命周期清理（`on_window_closed`/`on_release`/guard Drop）。
+
+**G6（MUST，Q2 上游做法）Entity notify 不冒泡，事件由 owner 统一转发。**
+`ItemEvent` 的通用订阅放在 `Workspace` 的 `ItemHandle::added_to_pane`：`panes_by_item` 登记 item→pane，`cx.subscribe_in` 订阅，`observe_release` 清映射并 drop 订阅；收到 `UpdateTab` 后 pane `emit(ChangeItemTitle)` + `notify`。
+pane 的 active item 变化必须通过 `WorkspaceEvent::ActiveItemChanged` 到 shell；shell 的状态栏/侧栏必须显式重绑或订阅。`Item::to_item_events` 的每个变体必须有消费者；新增变体时同步接线并加回归测试。
+
+**G7（MUST）render 不创建实体/订阅/任务。**
+实体在生命周期钩子（`on_opened`、`Panel::set_active`、事件 handler）里创建；observer 在事件 handler 里换绑；异步加载由选择/可见性事件触发，不由帧触发。
+
+**G8（MUST）可重排内容的 ElementId 用领域 id。**
+Tab 用 tab id，列用 `Column::id`，行用 `NodeId`/行 key。禁止用显示索引（`ix`/`display`）作为 pin/close/row/header 的 id。
+
+**G9（MUST）错误是状态，不是日志。**
+异步失败必须进入模型的 `Failed/Errored` 状态并渲染；禁止只 `log::warn!`。一次性操作的拒绝也要有 toast/inline 文案。
+
+**G10（MUST）UI 线程不阻塞。**
+即使“一次性查询”，只要 engine/fs/网络调用可能阻塞（不可控时长），就必须 `background_spawn`；UI handler 只做：置 loading/禁用、发命令、等 channel。
+`prepare_commit` 的 stale re-list、`discard_change` 的 extract、属性页的 `is_encrypted` 都属于必须后台化的操作。快速内存读取/已缓存元数据不在此列。
+
+**G11（MUST）锁内不做慢操作。**
+任何 `Mutex` 保护的状态，持锁期间禁止 engine/fs/网络等不可控时长的调用；先 stage（锁外）后 apply（锁内短临界区）。
+新增 `lock()` 调用点必须在 review 中回答“持锁期间最慢的调用是什么”。存量 session 中尚未拆开的锁内 IO 按 §7.4 登记为债务，新代码不得新增。
+
+**G12（MUST）每个 Task 有归属。**
+`cx.spawn`/`background_spawn` 必须满足其一：被 await；存入字段（`_task`/`xxx_task`，overwrite 即取消）；`detach()` 且带注释，说明结果不落 UI 或走 channel，并有 generation/所有权保护。禁止“spawn 后丢弃结果”。
+
+**G13（MUST）异步落地带 generation/request-id。**
+每个会写当前状态的后台结果，必须能判断“是否还是最新请求”：`u64` generation + 落地比较、`AsyncResource`、或 overwrite-cancels（新任务覆盖旧任务）。
+
+**G14（MUST）后台闭包只持快照/纯数据。**
+`background_spawn` 的 future 必须 `Send`；不得捕获 `Entity`/`Context`/`&mut Window`。需要回前台时用 `WeakEntity + AsyncApp` 或 channel。
+
+**G15（SHOULD）前后台串联用前台 `cx.spawn`。**
+不要把前台 `Task` 塞进 `background_spawn` 只为了类型映射；前台 Task 在前台串接。
+
+**G16（MUST）订阅存 owner，循环订阅不 detach。**
+`Subscription` 必须存入 `_subscriptions`/`_observer`；每个 item/job 的订阅在完成时 `cx.defer` 回收；禁止在订阅自己的回调里同步 drop 自己。
+
+**G17（MUST）observer 要么重算缓存，要么 render 读活状态。**
+notify-only observer 只允许用于“render 每次读活状态”的组件；缓存了派生值的 observer 必须在回调里重算。
+
+**G18（SHOULD）事件粒度匹配消费者。**
+预览落地只发 `PreviewChanged`，不要复用 `StateChanged`；导航/结构变化才发 `StateChanged`。新增事件前先列消费者，避免死事件。
+
+### 7.3 强制与检查（Q6 A）
+
+- Review checklist：`docs/agents/ui-review-checklist.md` 的“状态、事件与异步”一节逐项过。
+- CI grep（启发式，命中即人工判断）：
+  - `impl Render` 函数体内出现 `.lock()`、`cx.new`、`cx.spawn`、`cx.defer`、`.detach()`；
+  - `Button::new((` 后跟含 `ix`/`display` 的元组；
+  - `background_spawn` 闭包捕获 `Entity`/`Context`。
+- dylint（T3b）暂缓；等代码与文档稳定后把上述模式固化为项目 lint。
+- 测试：事件接线/异步落地至少一个行为测试；定时器用 `advance_clock`；无限循环在测试编译下门掉；相关 crate 测试必须绿。
+
+### 7.4 存量债务与修复顺序
+
+审查时登记的 26 项见报告第 2 节。截至 2026-11-09（v0.4）已修复：P0-01（预览写回）、P3-06（`TOTAL_TABLE_WIDTH`）、P1-01/02/03（Q2 ItemEvent + Q3 ActiveItemChanged/StatusBar）、P1-05（revision 检测）、P1-06/07/08（提交/选择/导入落地）、P1-09（Q5 B 预览 ✕ 关 dock）、P1-04/10 基本完成（SessionSnapshot + ingest/commit/preview IO 移出锁 + 属性/放弃/准备后台化）、P2-01/02/03/06/07（部分）、P3-01/02/03/04/05/07/08。
+
+剩余：
+
+1. P2-05：`JobsPanel`/`JobsSegment` 的 service+per-job 观察逻辑抽象为共享 JobWatch（第三个消费者出现时）；
+2. P2-07：`TableView` 的列布局双写收敛（order_cache/resize-id/pinned 降级已修）；
+3. P1-04/10 尾巴：`ArchiveExplorer::refresh` 的 event-path session 锁、`discard_change` 锁内 IO。
+
+2026-11-11 全量审计复核：`prepare_commit` 的 stale re-list 与属性页 `is_encrypted` 已后台化（可勾销）；`ArchiveExplorer::refresh` 的 event-path session 锁与 `discard_change` 锁内 IO 仍在。§7 新发现的 G 规则违规登记于 §5 R10（P1）。

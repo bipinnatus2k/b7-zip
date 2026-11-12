@@ -80,11 +80,10 @@ engine (or to the filesystem by a commit).
 
 ### Cross-process job contract
 
-`executor`, `cli` and `shell` never talk directly to the engine. They
-exchange **job files** (`{version, id, spec}`, JSON) under the temp jobs
-directory. **Passwords never enter job files** – a spec only carries
-`password_hint`; the real secret is supplied out-of-band (CLI flag,
-dialog). See `crates/task/src/job.rs`.
+Jobs between processes travel as **job files** (`{version, id, spec}`, JSON)
+under the temp jobs directory. **Passwords never enter job files** – a spec
+only carries `password_hint`; the real secret is supplied out-of-band (CLI
+flag, dialog). See `crates/task/src/job.rs`.
 
 ### Shell extension
 

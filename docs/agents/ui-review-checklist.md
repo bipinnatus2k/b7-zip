@@ -34,6 +34,26 @@ UI 改动 review 时的检查项，与 [docs/ui/mandate.md](../ui/mandate.md) �
 - [ ] 模态/覆盖层没有绕开现有 modal_layer/toast_layer 另起炉灶（D6/D7；注意两者是将来迁移候选，新覆盖物优先放现有层）
 - [ ] 文案：入口按钮带 `…`；中文全角标点；按钮不加句号（D13 残留）
 
+## 状态、事件与异步（mandate §7 G1–G19）
+
+- [ ] `render` 里没有 `cx.new`/`cx.spawn`/`cx.defer`/创建订阅/业务 I/O/写模型字段；组件帧缓存有完整失效键（G1/G7）
+- [ ] UI 可见派生值由 owner 在 reducer 里更新；render 不 `lock()` 领域状态、不遍历领域树（G2）
+- [ ] `ItemEvent` 已接线（Q2：Workspace `panes_by_item` + `added_to_pane`）；`ActiveItemChanged` 已广播；状态栏/侧栏已重绑或订阅（G6）
+- [ ] 一块状态一个 owner；没有双写镜像，行/选择等替换是原子的（G3）
+- [ ] 变化检测用 revision/version/generation，不用 `dirty_seen` 之类布尔影子（G4）
+- [ ] `Signal` 写只走 `set`/`update`/`set_if_changed`，没有 `entity().update(...)` 绕过 version（G19）
+- [ ] Global 只放服务/注册表/只读配置；注册表有 `on_window_closed`/`on_release` 清理（G5）
+- [ ] 每个 `cx.spawn`/`background_spawn` 都被 await、存入字段或带注释地 detach；没有“spawn 后丢结果”（G12）
+- [ ] 异步落地有 generation/request-id/overwrite-cancels；旧结果不会覆盖新状态（G13）
+- [ ] 后台闭包只持快照/纯数据，没有捕获 Entity/Context/&mut Window（G14）
+- [ ] UI 线程没有同步 engine/fs/网络调用；锁内没有慢操作（G10/G11）
+- [ ] 订阅存入 owner；job/item 订阅完成时 `cx.defer` 回收；循环订阅没有 detach（G16）
+- [ ] observer 要么重算缓存，要么 render 读活状态；没有 notify-only 的缓存派生值（G17）
+- [ ] 可重排内容的 `ElementId` 来自领域 id，不是 `ix`/`display`（G8）
+- [ ] 错误进入模型并渲染，不只 log（G9）
+- [ ] 事件粒度匹配消费者；预览只发 `PreviewChanged`，导航/结构才发 `StateChanged`（G18）
+- [ ] 相关 crate 测试绿；timer/泵测试用 `advance_clock`；无限循环在测试编译下门掉（§7.3）
+
 ## 测试
 
 - [ ] crates/ui 新组件有 builder 测试，断言走 reader 方法/行为契约（D8）
