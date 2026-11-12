@@ -147,7 +147,7 @@ crates/ui：`empty_state` `responsive` `stack` `icon/*` `appshell`；workspace/c
 
 2026-11-11 全仓审计（AGENTS.md + 本文 + 双指南 + checklist）的新发现；详情与文件行号见 `.scratch/standards-audit/2026-11-11-standards-audit.md`。按修复批次登记：
 
-**P0 安全 / 契约**
+**P0 安全 / 契约（2026-11-12 已修）**
 
 - 引擎锁键只做 ASCII 大小写折叠、且不识别 `\\?\UNC\`（`bit7z/src/bit7z_engine.rs:71-78`）：非 ASCII 归档名可并发读写同一文件。
 - zip-slip 清洗在 `bit7z_engine.rs:330-345` 复制了 `temp::sanitize_relative`；`format_detector/src/validators/zip.rs:88-92` 另有第三份判据。

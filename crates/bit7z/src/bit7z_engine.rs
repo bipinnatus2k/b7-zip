@@ -67,14 +67,35 @@ impl Bit7zEngine {
 
 /// Normalized lock-map key for an archive path: canonicalized when the file
 /// exists, lexically absolutized otherwise (a compress target that does not
-/// exist yet), `\\?\` prefix stripped, case-folded on Windows rules.
+/// exist yet), verbatim prefixes stripped (including `\\?\UNC\`) and the
+/// whole path case-folded. The canonicalizer returns a verbatim path on
+/// Windows while the absolutize fallback does not, and NTFS compares names
+/// case-insensitively beyond ASCII, so both steps are part of the key.
 fn lock_key(path: &Path) -> PathBuf {
     let cleaned = std::fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
         .unwrap_or_else(|_| path.to_path_buf());
-    let cleaned = cleaned.to_string_lossy();
-    let stripped = cleaned.strip_prefix(r"\\?\").unwrap_or(&cleaned);
-    PathBuf::from(stripped.to_ascii_lowercase())
+    normalize_lock_key(&cleaned)
+}
+
+/// Strips the Windows verbatim prefix (turning `\\?\UNC\server\share` into
+/// `\\server\share`) and lowercases the whole path with Unicode simple case
+/// mapping (exotic NTFS upcase-only pairs are a known limit).
+fn normalize_lock_key(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let normalized = if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+        {
+            format!(r"\\{}", &rest[4..])
+        } else {
+            rest.to_string()
+        }
+    } else {
+        text.into_owned()
+    };
+    PathBuf::from(normalized.to_lowercase())
 }
 
 impl Bit7zEngine {
@@ -290,7 +311,7 @@ unsafe extern "C" fn auto_rename_trampoline(
         || -> Option<String> {
             let mut candidate = auto
                 .dest
-                .join(sanitize_archive_relative(Path::new(src.as_ref())));
+                .join(temp::sanitize_relative(Path::new(src.as_ref())));
             let original = candidate.clone();
             let mut counter = 1u32;
             while candidate.exists() && counter < 100_000 {
@@ -325,23 +346,6 @@ unsafe extern "C" fn auto_rename_trampoline(
         *out.add(bytes.len()) = 0;
     }
     0
-}
-
-/// Strip absolute/`..` components from an archive-relative path before
-/// joining it to an extraction root.
-fn sanitize_archive_relative(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::Normal(part) => out.push(part),
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            std::path::Component::RootDir | std::path::Component::Prefix(_) => {}
-        }
-    }
-    out
 }
 
 fn path_to_cstring(path: &Path) -> Result<String, ArchiveError> {
@@ -991,4 +995,43 @@ fn read_item_string(
     }
     let s = unsafe { CStr::from_ptr(buf.as_ptr() as *const _).to_string_lossy().into_owned() };
     (!s.is_empty()).then_some(s)
+}
+
+#[cfg(test)]
+mod lock_key_tests {
+    use super::{lock_key, normalize_lock_key};
+    use std::path::Path;
+
+    #[test]
+    fn verbatim_drive_prefix_and_case_fold_share_one_key() {
+        assert_eq!(
+            normalize_lock_key(Path::new(r"\\?\C:\Temp\Ärger.7z")),
+            normalize_lock_key(Path::new(r"c:\temp\ärger.7z"))
+        );
+    }
+
+    #[test]
+    fn verbatim_unc_prefix_shares_the_plain_unc_key() {
+        assert_eq!(
+            normalize_lock_key(Path::new(r"\\?\UNC\Server\Share\Ärger.7z")),
+            normalize_lock_key(Path::new(r"\\Server\Share\ärger.7z"))
+        );
+    }
+
+    #[test]
+    fn lock_key_folds_case_for_targets_that_do_not_exist_yet() {
+        let stem = format!("bit7z-lock-key-{}", std::process::id());
+        let a = std::env::temp_dir().join(stem.clone()).join("Ärger.7z");
+        let b = std::env::temp_dir().join(stem).join("ärger.7z");
+        assert_eq!(lock_key(&a), lock_key(&b));
+    }
+
+    #[test]
+    fn existing_file_spellings_share_one_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Ärger.7z");
+        std::fs::write(&path, b"x").unwrap();
+        let other_case = dir.path().join("ärger.7z");
+        assert_eq!(lock_key(&path), lock_key(&other_case));
+    }
 }

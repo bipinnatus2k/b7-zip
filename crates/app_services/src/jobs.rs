@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{SyncSender, TryRecvError};
 use std::time::Duration;
 
 use bit7z_rs::ArchiveEngine;
@@ -133,7 +133,24 @@ impl Job {
                             // before the mutable phase updates run.
                             let event = match job.handle.events().try_recv() {
                                 Ok(event) => event,
-                                Err(_) => break,
+                                Err(TryRecvError::Empty) => break,
+                                Err(TryRecvError::Disconnected) => {
+                                    // The worker died without a `Finished` event
+                                    // (panic or early return). Surface it as a
+                                    // failure instead of leaving the job Running.
+                                    if !finished {
+                                        job.apply_finished(
+                                            JobOutcome::classify(
+                                                false,
+                                                "作业线程异常退出".to_string(),
+                                                Some(TaskErrorKind::Other),
+                                            ),
+                                            cx,
+                                        );
+                                    }
+                                    finished = true;
+                                    break;
+                                }
                             };
                             match event {
                                 TaskEvent::Progress { processed, total } => {
@@ -254,6 +271,9 @@ impl Job {
     }
 
     fn apply_finished(&mut self, outcome: JobOutcome, cx: &mut Context<Self>) {
+        if matches!(self.phase, JobPhase::Finished(_)) {
+            return;
+        }
         self.phase = JobPhase::Finished(outcome.clone());
         cx.emit(JobEvent::Finished(outcome));
         cx.notify();

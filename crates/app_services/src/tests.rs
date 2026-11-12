@@ -8,10 +8,10 @@
 //!    aggregate exactly once, readable from anywhere (driven through
 //!    `install` with a fixed availability; a real DLL probe would make the
 //!    test machine-dependent).
-//! 4. `JobService`/`Job` submission contract (ADR-0003) — replay-driven
-//!    phase/progress/conflict transitions plus mock-engine integrations.
-//!    Every replay test ends by sending `Finished` so the job's polling pump
-//!    exits and `run_until_parked` terminates.
+//! 4. `JobService`/`Job` submission contract (ADR-0003/ADR-0011) — replay-driven
+//!    phase/progress/conflict transitions plus mock-engine integrations. Most
+//!    replay tests end by sending `Finished`; the disconnect test drops the
+//!    sender and expects the pump to synthesize a failure (ADR-0011).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -200,6 +200,25 @@ fn job_replays_progress_then_finishes(cx: &mut TestAppContext) {
             job.progress().file().map(|file| file.as_ref()),
             Some("docs/a.txt")
         );
+    });
+}
+
+#[gpui::test]
+fn disconnected_event_channel_fails_the_job(cx: &mut TestAppContext) {
+    let (tx, rx) = mpsc::channel::<TaskEvent>();
+    drop(tx);
+    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "断线作业".into(), cx)));
+
+    advance_until(cx, |cx| {
+        matches!(job.read(cx).phase(), JobPhase::Finished(_))
+    });
+
+    cx.update(|cx| match job.read(cx).phase() {
+        JobPhase::Finished(JobOutcome::Failed(kind, message)) => {
+            assert_eq!(*kind, TaskErrorKind::Other);
+            assert_eq!(message.as_ref(), "作业线程异常退出");
+        }
+        other => panic!("unexpected phase: {other:?}"),
     });
 }
 

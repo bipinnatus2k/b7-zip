@@ -411,6 +411,8 @@ impl IExplorerCommand_Impl for RootImpl_Impl {
     }
 
     fn GetCanonicalName(&self) -> windows_core::Result<GUID> {
+        // Constant data only: no host code runs here, so there is no panic
+        // path to contain (ADR-0008 covers methods that call host code).
         Ok(self.root.clsid)
     }
 
@@ -492,10 +494,15 @@ impl IExplorerCommand_Impl for ActionImpl_Impl {
     }
 
     fn GetCanonicalName(&self) -> windows_core::Result<GUID> {
-        self.action
-            .canonical_name()
-            .map(Ok)
-            .unwrap_or_else(|| Err(E_NOTIMPL.into()))
+        // `canonical_name` is host-provided code running inside Explorer; a
+        // panic here must become E_FAIL, not unwind across COM.
+        catch_unwind(AssertUnwindSafe(|| {
+            self.action
+                .canonical_name()
+                .map(Ok)
+                .unwrap_or_else(|| Err(E_NOTIMPL.into()))
+        }))
+        .unwrap_or_else(|_| Err(E_FAIL.into()))
     }
 
     fn GetState(
@@ -758,6 +765,26 @@ mod tests {
             }
         }
 
+        struct PanicCanonicalAction;
+
+        impl MenuAction for PanicCanonicalAction {
+            fn title(&self, _selection: Option<&Selection>) -> String {
+                "Panic".to_string()
+            }
+
+            fn canonical_name(&self) -> Option<GUID> {
+                panic!("host canonical_name panicked");
+            }
+
+            fn state(&self, _selection: Option<&Selection>) -> CommandState {
+                CommandState::Enabled
+            }
+
+            fn invoke(&self, _selection: Option<&Selection>) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
         fn sample_registration() -> Registration {
             let root = MenuRoot::new(
                 ROOT_CLSID,
@@ -813,6 +840,22 @@ mod tests {
                 unsafe { command.GetState(None, false) }.unwrap(),
                 ECS_DISABLED.0 as u32
             );
+        }
+
+        #[test]
+        fn canonical_name_containment_reports_e_fail_instead_of_unwinding() {
+            let registration = Registration::new(
+                Vec::new(),
+                vec![StandaloneCommand::new(
+                    CANONICAL_CLSID,
+                    Arc::new(PanicCanonicalAction),
+                )],
+            );
+            let factory = registration.factory_for(&CANONICAL_CLSID).unwrap();
+            let command = activate(&factory);
+
+            let result = unsafe { command.GetCanonicalName() };
+            assert_eq!(result.unwrap_err().code(), E_FAIL);
         }
 
         #[test]

@@ -9,7 +9,7 @@ use crate::validator::FormatValidator;
 ///
 /// Reads the End of Central Directory record (which lives at the end of the
 /// file), then validates central directory and local file header signatures
-/// and rejects path traversal in entry names.
+/// and rejects path traversal and absolute entry paths.
 pub struct ZipValidator;
 
 impl FormatValidator for ZipValidator {
@@ -86,9 +86,8 @@ impl FormatValidator for ZipValidator {
                 let mut name = vec![0u8; name_len as usize];
                 if read_exact_at(&mut file, pos + 46, &mut name).is_ok() {
                     let name_str = String::from_utf8_lossy(&name);
-                    let normalized = name_str.replace('\\', "/");
-                    if normalized.split('/').any(|part| part == "..") {
-                        errors.push(format!("path traversal detected in entry: {}", name_str));
+                    if !temp::is_safe_relative_str(&name_str) {
+                        errors.push(format!("unsafe entry path in archive entry: {name_str}"));
                     }
                 }
             }
@@ -146,4 +145,93 @@ impl FormatValidator for ZipValidator {
 fn read_exact_at(file: &mut File, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A minimal single-entry Zip: local header, central directory, EOCD.
+    fn zip_with_entry(name: &str) -> tempfile::NamedTempFile {
+        let mut data = Vec::new();
+        // Local file header.
+        data.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+        data.extend_from_slice(&[20, 0]); // version needed
+        data.extend_from_slice(&[0, 0]); // flags
+        data.extend_from_slice(&[0, 0]); // method
+        data.extend_from_slice(&[0, 0, 0, 0]); // time + date
+        data.extend_from_slice(&[0; 4]); // crc
+        data.extend_from_slice(&[0; 4]); // compressed size
+        data.extend_from_slice(&[0; 4]); // uncompressed size
+        data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        data.extend_from_slice(&[0, 0]); // extra length
+        data.extend_from_slice(name.as_bytes());
+
+        let local_size = data.len() as u32;
+
+        // Central directory header.
+        data.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+        data.extend_from_slice(&[20, 0]); // version made by
+        data.extend_from_slice(&[20, 0]); // version needed
+        data.extend_from_slice(&[0, 0]); // flags
+        data.extend_from_slice(&[0, 0]); // method
+        data.extend_from_slice(&[0, 0, 0, 0]); // time + date
+        data.extend_from_slice(&[0; 4]); // crc
+        data.extend_from_slice(&[0; 4]); // compressed size
+        data.extend_from_slice(&[0; 4]); // uncompressed size
+        data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        data.extend_from_slice(&[0, 0]); // extra length
+        data.extend_from_slice(&[0, 0]); // comment length
+        data.extend_from_slice(&[0, 0]); // disk start
+        data.extend_from_slice(&[0, 0]); // internal attrs
+        data.extend_from_slice(&[0; 4]); // external attrs
+        data.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+        data.extend_from_slice(name.as_bytes());
+
+        let cd_size = data.len() as u32 - local_size;
+
+        // End of central directory.
+        data.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+        data.extend_from_slice(&[0, 0]); // disk number
+        data.extend_from_slice(&[0, 0]); // cd start disk
+        data.extend_from_slice(&[1, 0]); // entries on this disk
+        data.extend_from_slice(&[1, 0]); // entries total
+        data.extend_from_slice(&cd_size.to_le_bytes());
+        data.extend_from_slice(&local_size.to_le_bytes());
+        data.extend_from_slice(&[0, 0]); // comment length
+
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(&data).unwrap();
+        file.flush().unwrap();
+        file
+    }
+
+    #[test]
+    fn rejects_entries_that_escape_the_extraction_root() {
+        let file = zip_with_entry("../evil.txt");
+        let errors = ZipValidator.validate(file.path()).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.contains("unsafe entry path")),
+            "expected an unsafe-path error, got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn accepts_entries_that_stay_inside_the_root() {
+        let file = zip_with_entry("docs/file.txt");
+        ZipValidator.validate(file.path()).unwrap();
+    }
+
+    #[test]
+    fn rejects_absolute_entry_paths() {
+        for name in ["/tmp/evil.txt", r"C:\Windows\evil.txt"] {
+            let file = zip_with_entry(name);
+            let errors = ZipValidator.validate(file.path()).unwrap_err();
+            assert!(
+                errors.iter().any(|error| error.contains("unsafe entry path")),
+                "expected an unsafe-path error for {name:?}, got {errors:?}"
+            );
+        }
+    }
 }

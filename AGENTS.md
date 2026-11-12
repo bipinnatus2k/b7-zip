@@ -168,9 +168,10 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # assembles dist/
   older executors reject the file cleanly.
 - Engine locking: 7-Zip access is serialized per archive path, not globally.
   `Bit7zEngine::path_lock` canonicalizes and case-folds the key (stripping the
-  `\\?\` prefix), so different archives run in parallel while operations on
-  the same file queue. An operation parked inside the engine (e.g. awaiting an
-  overwrite answer) holds only its own archive's lock.
+  `\\?\` prefix and mapping `\\?\UNC\` to `\\`), so different archives run in
+  parallel while operations on the same file queue. An operation parked inside
+  the engine (e.g. awaiting an overwrite answer) holds only its own archive's
+  lock.
 - No panics may cross FFI boundaries. The C++ bridge callbacks go through
   `ffi_callback_guard`, and the shell DLL exports are wrapped in
   `catch_unwind`; long operations run on background threads and report

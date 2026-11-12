@@ -164,6 +164,30 @@ pub fn sanitize_relative(path: &Path) -> PathBuf {
     out
 }
 
+/// True when `path` cannot escape an extraction root: every component is
+/// `Normal` or `CurDir` (no `..`, no root or prefix). This is the shared
+/// "safe archive entry" rule; [`sanitize_relative`] repairs violations while
+/// this reports them.
+pub fn is_safe_relative(path: &Path) -> bool {
+    path.components().all(|part| {
+        matches!(
+            part,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    })
+}
+
+/// [`is_safe_relative`] for archive entry names: accepts either separator and
+/// rejects root, drive-prefix and `..` components on every host platform.
+pub fn is_safe_relative_str(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    let drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    !normalized.starts_with('/')
+        && !drive_prefix
+        && normalized.split('/').all(|part| part != "..")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +273,25 @@ mod tests {
         let resolved = resolve_in_temp(Path::new("../../escape.txt"));
         assert!(resolved.starts_with(&dir_canon));
         assert!(resolved.ends_with("escape.txt"));
+    }
+
+    #[test]
+    fn relative_policy_rejects_escape_components() {
+        assert!(is_safe_relative(Path::new("a/b.txt")));
+        assert!(is_safe_relative(Path::new("./a/b.txt")));
+        assert!(!is_safe_relative(Path::new("../a")));
+        assert!(!is_safe_relative(Path::new("a/../../b")));
+        assert!(!is_safe_relative(Path::new("/a")));
+    }
+
+    #[test]
+    fn archive_entry_policy_treats_both_separators() {
+        assert!(is_safe_relative_str("dir\\file.txt"));
+        assert!(is_safe_relative_str("dir/file.txt"));
+        assert!(!is_safe_relative_str("..\\evil.txt"));
+        assert!(!is_safe_relative_str("dir/../../evil.txt"));
+        assert!(!is_safe_relative_str("/etc/passwd"));
+        assert!(!is_safe_relative_str("C:/Windows/system32"));
+        assert!(!is_safe_relative_str("C:\\Windows\\system32"));
     }
 }
