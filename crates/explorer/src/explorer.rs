@@ -7,6 +7,8 @@
 //! custom scrollbar, and handles external file drops, the shift-wheel pan,
 //! file-manager keys, and the row context menu.
 
+use std::fs::read;
+use std::ops::Deref;
 use crate::model::{
     self, ColumnKind, EntryRow, attr_string, natural_cmp, collect_indices, crc_string,
     format_size, rows_for_path, total_table_width,
@@ -19,10 +21,11 @@ use gpui::{
     Styled, WeakEntity, Window, div, hsla, point, px,
 };
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::{ActiveTheme, IconName};
 use reactive_signals::reactive::Signal;
 use session::ArchiveSession;
 use std::sync::{Arc, Mutex};
+use gpui_kit::assets::IconName::Proportions;
 use ui::components::Responsive;
 use ui::data::table_view::{
     Align, Column as TableColumn, SelectionMode, SortDir, TableView, TableViewEvent,
@@ -31,7 +34,6 @@ use ui::data::table_view::{
 gpui::actions!(
     explorer,
     [
-        SortByType,
         ClearSelection,
     ]
 );
@@ -41,6 +43,10 @@ gpui::actions!(
 #[derive(Clone, Debug, PartialEq, Eq, gpui::Action)]
 #[action(namespace = explorer, no_json)]
 pub struct ToggleColumn(pub ColumnKind);
+
+#[derive(Clone, Debug, PartialEq, Eq, gpui::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct SortBy(pub ColumnKind);
 
 /// Events forwarded to the host.
 #[derive(Debug, Clone)]
@@ -156,9 +162,6 @@ fn build_table_columns(
                 .text(|row| crc_string(row).into())
                 .sortable_by(model::dirs_first(|a, b| a.crc.cmp(&b.crc))),
             ColumnKind::Method => base.text(|row| row.method.clone().into()),
-            ColumnKind::Type => base
-                .text(|row| model::type_label(row).into())
-                .sortable_by(model::dirs_first(|a, b| a.type_key.cmp(&b.type_key))),
             ColumnKind::Created => base
                 .text(|row| row.created.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.created.cmp(&b.created))),
@@ -212,16 +215,36 @@ impl ArchiveExplorer {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("No entries")
+
                     })
                     .row_menu({
                         let rows = rows.clone();
-                        move |menu, source, _window, app| {
+                        move |menu, source, window, cx| {
                             let is_directory = rows
-                                .read(app)
+                                .read(cx)
                                 .get(source)
                                 .is_some_and(|row| row.is_directory);
-                            row_context_menu(is_directory, menu)
+                            menu.menu("Open", Box::new(app_action::OpenSelected))
+                                .separator()
+                                .menu("Rename", Box::new(app_action::RenameEntry))
+                                .menu("Delete", Box::new(app_action::DeleteSelected))
+                                .separator()
+                                .menu("Extract", Box::new(app_action::ExtractSelected))
+                                .menu("Copy full paths", Box::new(app_action::CopySelectedPaths))
+                                .when(!is_directory, |menu| {
+                                    menu.menu("Checksum", Box::new(app_action::ChecksumSelected))
+                                })
+                                .separator()
+                                .submenu("Sort", window, cx, |menu, _window, cx| {
+                                    menu
+                                        .menu("Type",Box::new(SortBy(ColumnKind::Extension)))
+                                        .menu("Size",Box::new(SortBy(ColumnKind::Size)))
+                                        .menu("Modified Date",Box::new(SortBy(ColumnKind::Modified)))
+                                        .menu("Created Date",Box::new(SortBy(ColumnKind::Created)))
+                                })
+                                .menu("Clear selection", Box::new(ClearSelection))
+                                .separator()
+                                .menu_with_icon("Properties", IconName::Info, Box::new(app_action::ShowProperties))
                         }
                     })
                     .header_menu({
@@ -389,7 +412,12 @@ impl ArchiveExplorer {
             let added = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut session = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let work_dir = {
+                        let session = session
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        session.work_dir().to_path_buf()
+                    };
                     let mut added = 0usize;
                     for file in files {
                         let Some(name) = file.file_name() else {
@@ -400,7 +428,18 @@ impl ArchiveExplorer {
                         } else {
                             format!("{current}/{}", name.to_string_lossy())
                         };
-                        if session.ingest_file(&file, &rel).is_ok() {
+                        // Copy outside the session lock; only the overlay
+                        // update takes it.
+                        let Ok(staged) = session::stage_ingest(&work_dir, &file, &rel) else {
+                            continue;
+                        };
+                        let applied = {
+                            let mut session = session
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            session.ingest_staged(staged).is_ok()
+                        };
+                        if applied {
                             added += 1;
                         }
                     }
@@ -443,7 +482,7 @@ impl ArchiveExplorer {
                 .map(|(i, _)| i)
                 .collect()
         };
-        self.rows.set(cx, next);
+        self.rows.set_if_changed(cx, next);
         self.table
             .update(cx, |table, cx| table.set_selected(remapped, cx));
         cx.notify();
@@ -549,12 +588,12 @@ impl ArchiveExplorer {
     /// "Sort by type": surfaces the Type column (at its canonical slot right
     /// behind Name) when hidden, then sorts by it ascending — header clicks
     /// cycle direction from there.
-    fn on_sort_by_type(&mut self, _: &SortByType, _: &mut Window, cx: &mut Context<Self>) {
-        self.show_column(ColumnKind::Type);
+    fn on_sort(&mut self, action: &SortBy, _: &mut Window, cx: &mut Context<Self>) {
+        self.show_column(action.0);
         let defs = build_table_columns(&self.columns, self.name_width);
         self.table.update(cx, |table, cx| table.set_columns(defs, cx));
         self.table.update(cx, |table, cx| {
-            table.set_sorted(column_id(ColumnKind::Type), SortDir::Asc, cx);
+            table.set_sorted(column_id(action.0), SortDir::Asc, cx);
         });
         cx.notify();
     }
@@ -613,7 +652,7 @@ impl Render for ArchiveExplorer {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(Self::on_toggle_column))
-            .on_action(cx.listener(Self::on_sort_by_type))
+            .on_action(cx.listener(Self::on_sort))
             .on_action(cx.listener(Self::on_clear_selection))
             .drag_over::<ExternalPaths>(|el, _, _, cx| {
                 el.border_color(cx.theme().primary)
@@ -691,27 +730,6 @@ impl Render for ArchiveExplorer {
                 },
             )))
     }
-}
-
-/// The per-row context menu. Commands are plain actions: they bubble from the
-/// focused menu to the host panel, which resolves them against the current
-/// selection (the right-clicked row is part of it by then).
-fn row_context_menu(is_directory: bool, menu: PopupMenu) -> PopupMenu {
-    menu.menu("Open", Box::new(app_action::OpenSelected))
-        .separator()
-        .menu("Rename", Box::new(app_action::RenameEntry))
-        .menu("Delete", Box::new(app_action::DeleteSelected))
-        .separator()
-        .menu("Extract…", Box::new(app_action::ExtractSelected))
-        .menu("Copy full paths", Box::new(app_action::CopySelectedPaths))
-        .when(!is_directory, |menu| {
-            menu.menu("Checksum…", Box::new(app_action::ChecksumSelected))
-        })
-        .separator()
-        .menu("Properties", Box::new(app_action::ShowProperties))
-        .separator()
-        .menu("Sort by type", Box::new(SortByType))
-        .menu("Clear selection", Box::new(ClearSelection))
 }
 
 /// The header context menu: every data column with a check mark, toggling
