@@ -10918,7 +10918,3 @@ dependencies = [
  "syn 3.0.5",
  "winnow 1.0.4",
 ]
-
-[[patch.unused]]
-name = "zed-scap"
-version = "0.0.8-zed"

@@ -375,8 +375,13 @@ ignored = [
     "sea-orm-macros",
 ]
 
-[patch."https://github.com/zed-industries/scap"]
-zed-scap = { path = "crates/thirdparties/scap" }
+# The vendored scap copy under `crates/thirdparties/scap` is kept for reference
+# but the patch is temporarily disabled: the workspace resolves `zed-scap` from
+# crates.io today, and nothing depends on the git source. Re-enable only after
+# deliberately verifying the vendored copy builds and the lock/source checks
+# agree.
+#[patch."https://github.com/zed-industries/scap"]
+#zed-scap = { path = "crates/thirdparties/scap" }
 
 #[patch.crates-io]
 #gpui = { package = "gpui-pre", version = "0.3.4" }

@@ -39,7 +39,7 @@ mimalloc = { version = "0.1.52" }
 parking_lot.workspace = true
 password.workspace = true
 paths.workspace = true
-rayon = "1.12.0"
+rayon.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
