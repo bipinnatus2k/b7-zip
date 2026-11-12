@@ -8707,7 +8707,10 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-macros",
+ "gpui-pre-util",
+ "log",
  "reactive-signals",
+ "util",
 ]
 
 [[package]]

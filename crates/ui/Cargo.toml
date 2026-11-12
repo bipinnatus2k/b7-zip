@@ -16,7 +16,9 @@ gpui.workspace = true
 gpui_macros.workspace = true
 reactive-signals.workspace = true
 gpui-kit = { workspace = true }
-#gpui_util.workspace = true
+log.workspace = true
+gpui_util.workspace = true
+util.workspace = true
 #guise-ui.workspace = true
 #web_time.workspace = true
 
