@@ -1,20 +1,20 @@
-//! The document toolbar segment: navigate-up plus the archive path
-//! breadcrumb. It views the active tab and shows itself only while an
-//! archive document is front-and-center.
+//! The document toolbar segment: the archive document's action buttons.
+//! It views the active tab and shows itself only while an archive document
+//! is front-and-center. The navigate-up control and the path breadcrumb
+//! are not toolbar chrome anymore: they render as the document's own
+//! address bar row (`address_bar.rs`), below the tab strip, above the file
+//! browser.
 
-use crate::{ArchiveDocument, display_name as display_name_of};
-use ely_core::buttons::{Button, IconButton};
-use ely_core::navigation::{Breadcrumb, Crumb};
-use ely_core::primitives::IconName;
+use crate::ArchiveDocument;
+use ely_core::buttons::Button;
 use gpui::{
-    Context, EventEmitter, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity,
-    Window, div,
+    Context, EventEmitter, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
 };
 use gpui_kit::component::h_flex;
-use workspace_core::item::{Item, ItemHandle};
+use workspace_core::item::{Item as _, ItemHandle};
 use workspace_core::toolbar::{ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView};
 
-/// The breadcrumb and navigate-up control for the active archive document.
+/// The archive document's action buttons for the active tab.
 pub struct DocumentToolbarItem {
     document: Option<WeakEntity<ArchiveDocument>>,
     /// Live updates ride the document's notify (state changes and
@@ -68,36 +68,9 @@ impl Render for DocumentToolbarItem {
         let Some(document) = self.document.as_ref().and_then(|weak| weak.upgrade()) else {
             return div().into_any_element();
         };
-        let document_read = document.read(cx);
-        let root_label: SharedString = if document_read.is_blank() {
-            "新建工作区".into()
-        } else {
-            display_name_of(document_read.archive_path())
-        };
-        let current = document.read(cx).current_dir_path(cx);
 
-        let mut crumbs = vec![Crumb::new("", root_label)];
-        let mut walked = String::new();
-        for segment in current.split('/').filter(|segment| !segment.is_empty()) {
-            walked = if walked.is_empty() {
-                segment.to_string()
-            } else {
-                format!("{walked}/{segment}")
-            };
-            crumbs.push(Crumb::new(walked.clone(), segment));
-        }
-
-        let navigate_up = {
-            let document = document.clone();
-            IconButton::new("document-navigate-up", IconName::ArrowUp)
-                .tooltip("上一级")
-                .on_click(move |_, _, cx| {
-                    document.update(cx, |document, cx| document.navigate_up(cx));
-                })
-        };
         let has_comment = document.read(cx).comment().value().is_some();
-
-        let blank = document_read.is_blank();
+        let blank = document.read(cx).is_blank();
         let actions = (!blank).then(|| {
             let document = document.clone();
             Button::new("toolbar-extract", "解压…").on_click(move |_, window, cx| {
@@ -131,40 +104,28 @@ impl Render for DocumentToolbarItem {
             })
         });
 
-        let select_document = document.clone();
         h_flex()
-            .justify_between()
-            .child(h_flex().gap_1().items_center().child(navigate_up).child(
-                Breadcrumb::new("document-breadcrumb", crumbs).on_select(
-                    move |_level, value: &SharedString, _, cx| {
-                        select_document.update(cx, |document, cx| document.navigate_to(value, cx));
-                    },
-                ),
-            ))
-            .child(
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .children(actions)
-                    .children(test)
-                    .children(export)
-                    .child(properties)
-                    .children(comment)
-                    .children((!blank).then(|| {
-                        let document = document.clone();
-                        Button::new("toolbar-commit", "提交")
-                            .disabled(!document.read(cx).is_dirty(cx))
-                            .on_click(move |_, _, cx| {
-                                document.update(cx, |document, cx| document.submit_commit(cx));
-                            })
-                    }))
-                    .child({
-                        let document = document.clone();
-                        Button::new("toolbar-changes", "变更").on_click(move |_, window, cx| {
-                            super::change_list::open(document.downgrade(), window, cx);
-                        })
-                    }),
-            )
+            .gap_1()
+            .items_center()
+            .children(actions)
+            .children(test)
+            .children(export)
+            .child(properties)
+            .children(comment)
+            .children((!blank).then(|| {
+                let document = document.clone();
+                Button::new("toolbar-commit", "提交")
+                    .disabled(!document.read(cx).is_dirty(cx))
+                    .on_click(move |_, _, cx| {
+                        document.update(cx, |document, cx| document.submit_commit(cx));
+                    })
+            }))
+            .child({
+                let document = document.clone();
+                Button::new("toolbar-changes", "变更").on_click(move |_, window, cx| {
+                    super::change_list::open(document.downgrade(), window, cx);
+                })
+            })
             .into_any_element()
     }
 }

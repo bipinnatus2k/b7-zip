@@ -10,6 +10,7 @@ use gpui::{
 };
 use gpui_kit::component::v_flex;
 use gpui_util::ResultExt as _;
+use ui::traits::windows::HostedWindowExt;
 
 /// The comment's load state; only a row that carries a non-empty value
 /// renders the surface at all.
@@ -51,7 +52,7 @@ impl Render for CommentView {
 /// Opens the hosted comment viewer.
 pub(crate) fn open_viewer(comment: SharedString, cx: &mut App) {
     let view = cx.new(|_| CommentView { text: comment });
-    ely_core::shell::open_hosted("归档注释", size(px(420.0), px(300.0)), view, cx).log_err();
+    cx.open_hosted("归档注释", size(px(420.0), px(300.0)), view).log_err();
 }
 
 /// Kicks off the background comment read for a ready document. Blank
@@ -61,6 +62,8 @@ pub(crate) fn load_for(document: &mut ArchiveDocument, cx: &mut Context<ArchiveD
         return;
     }
     document.comment = CommentState::Loading;
+    document.comment_generation = document.comment_generation.wrapping_add(1);
+    let generation = document.comment_generation;
     let engine = document.engine.clone();
     let archive = document.archive_path().to_path_buf();
     let password;
@@ -81,6 +84,9 @@ pub(crate) fn load_for(document: &mut ArchiveDocument, cx: &mut Context<ArchiveD
     cx.spawn(async move |this, cx| {
         let loaded = raw.await;
         this.update(cx, |document, cx| {
+            if document.comment_generation != generation {
+                return; // a retry/reopen superseded this read
+            }
             document.comment = match loaded {
                 Ok(comment) => CommentState::Loaded(comment),
                 Err(error) => CommentState::Failed(error.to_string().into()),

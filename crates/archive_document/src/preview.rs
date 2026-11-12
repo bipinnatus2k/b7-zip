@@ -1,19 +1,14 @@
-//! The preview strip (hosted inside the document tab): the activated or
-//! selected file's image or text, extracted to memory through the engine
-//! port (the one-shot-query lane of the standing criteria). Caps follow the
-//! manager spec: pictures up to 5 MB, text up to 500 KB; a finished preview
-//! is kept in an LRU of ten so a selection dance doesn't re-extract.
+//! The preview pipeline (ADR-0004 DL4): the activated or selected file's
+//! image or text, extracted to memory through the engine port (the
+//! one-shot-query lane of the standing criteria). Caps follow the manager
+//! spec: pictures up to 5 MB, text up to 500 KB; a finished preview is kept
+//! in an LRU of ten so a selection dance doesn't re-extract.
+//!
+//! The pipeline lives here because it is the document's engine session at
+//! work; its display left the document for a workspace dock panel — the
+//! panel renders what this module classifies.
 
-use crate::ArchiveDocument;
-use ely_core::feedback::EmptyState;
-use ely_core::motion::ProgressBar;
-use ely_core::primitives::IconName;
-use ely_core::typography::Caption;
-use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, WeakEntity, div, img, px,
-};
-use gpui_kit::component::v_flex;
+use gpui::SharedString;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering as AtomicOrdering},
@@ -26,24 +21,26 @@ const IMAGE_LIMIT: usize = 5 * 1024 * 1024;
 /// Text previews top out here; bigger payloads stop at the image sniff.
 const TEXT_LIMIT: usize = 500 * 1024;
 
-/// The preview strip shows the file path plus this body.
+/// The preview shows the file path plus this state.
 #[derive(Clone, Debug)]
-pub(crate) struct Preview {
+pub struct Preview {
     pub path: String,
     pub step: PreviewStep,
 }
 
+/// What a preview says of itself. Public because the preview panel reads it.
 #[derive(Clone, Debug)]
-pub(crate) enum PreviewStep {
-    /// The buffer is in flight; the strip shows a spinner.
+pub enum PreviewStep {
+    /// The buffer is in flight; the panel shows a spinner.
     Loading,
     Body(PreviewBody),
     /// A reader-facing line instead of a body (too big, binary, unreadable).
     Message(String),
 }
 
+/// The preview's own payload.
 #[derive(Clone, Debug)]
-pub(crate) enum PreviewBody {
+pub enum PreviewBody {
     Image {
         format: gpui::ImageFormat,
         bytes: Arc<Vec<u8>>,
@@ -62,7 +59,7 @@ fn next_image_id() -> u64 {
 
 /// Turns a finished extraction (or its error) into the preview body. Pure —
 /// the input is the buffer thread's whole output.
-pub(crate) fn classify(buffer: Result<Vec<u8>, String>) -> PreviewStep {
+pub fn classify(buffer: Result<Vec<u8>, String>) -> PreviewStep {
     let Ok(bytes) = buffer else {
         return PreviewStep::Message(format!(
             "无法读取内容：{}",
@@ -138,84 +135,4 @@ impl PreviewCache {
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
-}
-
-/// The strip for the active preview. The close button hands the strip off
-/// onto the document; the body renders from the preview's own state.
-pub(crate) fn strip(cur: &Preview, this: WeakEntity<ArchiveDocument>) -> AnyElement {
-    let body = match &cur.step {
-        PreviewStep::Loading => Some(
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(Caption::new("正在加载预览…"))
-                .child(
-                    div()
-                        .w_48()
-                        .child(ProgressBar::indeterminate("preview-bar")),
-                )
-                .into_any_element(),
-        ),
-        PreviewStep::Message(message) => Some(
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .child(
-                    EmptyState::new("preview-message", IconName::FileImage, "无法预览")
-                        .body(message.clone()),
-                )
-                .into_any_element(),
-        ),
-        PreviewStep::Body(body) => Some(match body {
-            PreviewBody::Image { format, bytes, id } => {
-                let image = Arc::new(gpui::Image {
-                    format: *format,
-                    bytes: bytes.as_ref().clone(),
-                    id: *id,
-                });
-                div()
-                    .size_full()
-                    .overflow_hidden()
-                    .child(img(image).size_full().object_fit(gpui::ObjectFit::Contain))
-                    .into_any_element()
-            }
-            PreviewBody::Text { text } => {
-                let text = text.clone();
-                div()
-                    .id("preview-body")
-                    .overflow_y_scroll()
-                    .text_sm()
-                    .child(text)
-                    .into_any_element()
-            }
-        }),
-    };
-    // Every PreviewStep builds a body; `.into_any_element` on the Option
-    // stands in for an unreachable None.
-    let body = body.expect("resource: PreviewStep produces a body");
-    let this = this.clone();
-    let close = ely_core::buttons::IconButton::new("preview-close", IconName::X)
-        .tooltip("关闭预览")
-        .on_click(move |_, _, cx| {
-            this.update(cx, |document, cx| document.close_preview(cx))
-                .ok();
-        });
-    v_flex()
-        .h(px(220.))
-        .max_h(px(220.))
-        .border_t_1()
-        .p_3()
-        .gap_2()
-        .child(
-            gpui_kit::component::h_flex()
-                .justify_between()
-                .items_center()
-                .child(Caption::new(cur.path.clone()))
-                .child(close),
-        )
-        .child(body)
-        .into_any_element()
 }

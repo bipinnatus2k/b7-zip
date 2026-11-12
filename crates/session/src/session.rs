@@ -34,6 +34,38 @@ pub struct ChangeEntry {
     pub state: DirtyState,
 }
 
+/// A copied external file waiting to be applied to a session's working tree.
+/// Produce it with [`stage_ingest`] outside the session lock, then apply it
+/// with [`ArchiveSession::ingest_staged`] under a short lock.
+#[derive(Debug)]
+pub struct StagedIngest {
+    target: PathBuf,
+}
+
+impl StagedIngest {
+    pub fn target(&self) -> &Path {
+        &self.target
+    }
+}
+
+/// Copies `src` into `work_dir/rel_path` without touching the session state.
+/// Parent directories are created here so the apply step is state-only.
+pub fn stage_ingest(work_dir: &Path, src: &Path, rel_path: &str) -> Result<StagedIngest, String> {
+    let target = work_dir.join(temp::sanitize_relative(Path::new(rel_path)));
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    std::fs::copy(src, &target).map_err(|error| error.to_string())?;
+    Ok(StagedIngest { target })
+}
+
+/// Reads a file from a session working directory without the session lock.
+/// `rel_path` is archive-relative (forward slashes); the usual zip-slip
+/// sanitizing applies.
+pub fn read_work_file(work_dir: &Path, rel_path: &str) -> std::io::Result<Vec<u8>> {
+    std::fs::read(work_dir.join(temp::sanitize_relative(Path::new(rel_path))))
+}
+
 /// A live archive editing session.
 pub struct ArchiveSession {
     id: u64,
@@ -301,8 +333,37 @@ impl ArchiveSession {
     /// user added during the job's flight stay dirty) and re-lists to
     /// refresh entry indices.
     pub fn complete_commit(&mut self, committed: &Changeset) -> Result<(), SessionError> {
-        self.overlay.apply_committed(committed);
+        self.apply_committed(committed);
         self.refresh_archive_indices()
+    }
+
+    /// Folds a committed changeset without touching the engine. Callers that
+    /// need fresh indices run the re-list outside the session lock and then
+    /// feed it to [`ArchiveSession::reindex_from_entries`].
+    pub fn apply_committed(&mut self, committed: &Changeset) {
+        self.overlay.apply_committed(committed);
+    }
+
+    /// Applies an engine listing produced outside the session lock. A failed
+    /// re-list marks the indices stale so the next commit retries.
+    pub fn reindex_from_entries(&mut self, entries: &[bit7z_rs::ArchiveEntry]) {
+        let index_of: HashMap<String, u32> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.path.trim_end_matches('/').replace('\\', "/"),
+                    entry.index,
+                )
+            })
+            .collect();
+        self.overlay
+            .reindex_base(|path| index_of.get(path).copied());
+        self.stale_indices = false;
+    }
+
+    /// Whether the next commit must re-list before mapping engine ops.
+    pub fn needs_index_refresh(&self) -> bool {
+        self.stale_indices
     }
 
     /// Re-list the (rewritten) archive and stamp every base node with its
@@ -317,13 +378,7 @@ impl ArchiveSession {
                 return Err(SessionError::IndexRefreshFailed(err));
             }
         };
-        let index_of: HashMap<String, u32> = entries
-            .iter()
-            .map(|e| (e.path.trim_end_matches('/').replace('\\', "/"), e.index))
-            .collect();
-        self.overlay
-            .reindex_base(|path| index_of.get(path).copied());
-        self.stale_indices = false;
+        self.reindex_from_entries(&entries);
         Ok(())
     }
 
@@ -432,19 +487,23 @@ impl ArchiveSession {
     /// (forward slashes, archive-relative) and syncs it into the overlay as
     /// an unstaged addition/modification. Shared by the Add toolbar flow and
     /// external file drops.
+    ///
+    /// This convenience keeps the copy under the caller's lock; hot paths
+    /// should use [`stage_ingest`] outside the lock and
+    /// [`ArchiveSession::ingest_staged`] inside it.
     pub fn ingest_file(&mut self, src: &Path, rel_path: &str) -> Result<PathBuf, String> {
-        let target = self
-            .work_dir
-            .join(temp::sanitize_relative(Path::new(rel_path)));
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        std::fs::copy(src, &target).map_err(|e| e.to_string())?;
+        let staged = stage_ingest(&self.work_dir, src, rel_path)?;
+        self.ingest_staged(staged)
+    }
+
+    /// Applies a file already copied into the working directory to the
+    /// session overlay. The target must live under this session's work dir.
+    pub fn ingest_staged(&mut self, staged: StagedIngest) -> Result<PathBuf, String> {
         self.apply_event(&FsEvent {
             kind: FsEventKind::Create,
-            path: target.clone(),
+            path: staged.target.clone(),
         });
-        Ok(target)
+        Ok(staged.target)
     }
 
     /// The export manifest (workspace mode): every file under the working
@@ -475,10 +534,7 @@ impl ArchiveSession {
     /// surface for added-but-not-yet-committed files, the counterpart of
     /// `ingest_file`'s sanitize rules).
     pub fn read_uncommitted(&self, rel_path: &str) -> std::io::Result<Vec<u8>> {
-        std::fs::read(
-            self.work_dir
-                .join(temp::sanitize_relative(Path::new(rel_path))),
-        )
+        read_work_file(&self.work_dir, rel_path)
     }
 
     /// Creates an empty folder inside the work dir as a pending addition

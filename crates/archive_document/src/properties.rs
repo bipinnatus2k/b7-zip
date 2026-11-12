@@ -12,6 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use ui::traits::windows::HostedWindowExt;
 
 /// `n` bytes in the 1024 ladder, one decimal below GB.
 pub(crate) fn byte_string(n: u64) -> String {
@@ -37,28 +38,24 @@ fn seen(value: &str) -> SharedString {
 }
 
 /// The archive-level page: what the session knows about the container file
-/// itself, plus the engine's one-shot encryption reads.
+/// itself, plus the engine's one-shot encryption reads (resolved by the
+/// caller, off the UI thread).
 pub(crate) fn archive_rows(
     archive: &PathBuf,
-    engine: &Arc<dyn bit7z_rs::ArchiveEngine>,
     brief: (usize, bool),
+    encrypted: bool,
+    header_encrypted: bool,
 ) -> Vec<(SharedString, SharedString)> {
     let (entry_count, has_password) = brief;
-    let flag = |value: Result<bool, _>| match value {
-        Ok(true) => "是".to_string(),
-        _ => "-".to_string(),
-    };
+    let flag = |value: bool| if value { "是" } else { "-" };
     vec![
         (
             "归档文件".into(),
             SharedString::from(archive.display().to_string()),
         ),
         ("条目数".into(), entry_count.to_string().into()),
-        ("内容加密".into(), flag(engine.is_encrypted(archive)).into()),
-        (
-            "文件名加密".into(),
-            flag(engine.is_header_encrypted(archive)).into(),
-        ),
+        ("内容加密".into(), flag(encrypted).into()),
+        ("文件名加密".into(), flag(header_encrypted).into()),
         // The password never crosses this seam, only whether one exists.
         (
             "打开密码".into(),
@@ -129,27 +126,50 @@ fn kv_row(label: SharedString, value: SharedString) -> AnyElement {
 pub struct PropertiesPage {
     title: SharedString,
     rows: Vec<(SharedString, SharedString)>,
+    loading: bool,
 }
 
 impl PropertiesPage {
     pub(crate) fn new(title: SharedString, rows: Vec<(SharedString, SharedString)>) -> Self {
-        Self { title, rows }
+        Self {
+            title,
+            rows,
+            loading: false,
+        }
+    }
+
+    fn loading(title: SharedString) -> Self {
+        Self {
+            title,
+            rows: Vec::new(),
+            loading: true,
+        }
     }
 }
 
 impl Render for PropertiesPage {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self
-            .rows
-            .clone()
-            .into_iter()
-            .map(|(label, value)| kv_row(label, value));
+        let body: AnyElement = if self.loading {
+            div()
+                .text_sm()
+                .child("正在读取归档属性…")
+                .into_any_element()
+        } else {
+            v_flex()
+                .gap_2()
+                .children(
+                    self.rows
+                        .iter()
+                        .map(|(label, value)| kv_row(label.clone(), value.clone())),
+                )
+                .into_any_element()
+        };
         v_flex()
             .size_full()
             .p_4()
             .gap_2()
             .child(ely_core::typography::Caption::new(self.title.clone()))
-            .children(rows)
+            .child(body)
     }
 }
 
@@ -164,14 +184,37 @@ pub(crate) fn open(document: &mut crate::ArchiveDocument, cx: &mut App) {
         }
         None => {
             // Nothing selected: the archive-level page. Every fact comes
-            // through the document's readers — the session never leaves.
+            // through the document's readers — the session never leaves. The
+            // engine's encryption probes run in the background; the page
+            // starts on a loading row.
             let archive = document.archive_path().to_path_buf();
             let engine = document.engine_handle();
             let brief = document.archive_brief(cx).unwrap_or((0, false));
-            let rows = archive_rows(&archive, &engine, brief);
             let name = crate::display_name(&archive);
-            cx.new(move |_| PropertiesPage::new(name, rows))
+            let page = cx.new(|_| PropertiesPage::loading(name));
+            let page_for_task = page.downgrade();
+            cx.spawn(async move |cx| {
+                let rows = cx
+                    .background_spawn(async move {
+                        let encrypted = engine.is_encrypted(&archive).unwrap_or(false);
+                        let header_encrypted =
+                            engine.is_header_encrypted(&archive).unwrap_or(false);
+                        archive_rows(&archive, brief, encrypted, header_encrypted)
+                    })
+                    .await;
+                page_for_task
+                    .update(cx, |page, cx| {
+                        page.rows = rows;
+                        page.loading = false;
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            // One-shot query: the page is updated through its entity handle;
+            // closing the dialog makes the update a no-op.
+            .detach();
+            page
         }
     };
-    ely_core::shell::open_hosted("属性", gpui::size(px(520.0), px(560.0)), view, cx).log_err();
+    cx.open_hosted("属性", gpui::size(px(520.0), px(560.0)), view).log_err();
 }

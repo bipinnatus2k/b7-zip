@@ -8,9 +8,11 @@
 //! through session methods, long-running engine work goes through the jobs
 //! seam (ADR-0003), one-shot queries go straight to the engine port.
 
+mod address_bar;
 mod change_list;
 mod comment;
 mod input_dialogs;
+pub mod keys;
 mod password_dialog;
 mod preview;
 mod properties;
@@ -19,6 +21,9 @@ mod tree;
 
 pub use toolbar::DocumentToolbarItem;
 pub use tree::{ArchiveTreeNode, ArchiveTreeSnapshot};
+pub use preview::{Preview, PreviewBody, PreviewStep, classify};
+pub use explorer::explorer::{ArchiveExplorer, ExplorerEvent};
+pub use explorer::model::EntryRow;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -32,7 +37,6 @@ use ely_core::feedback::{EmptyState, Toast};
 use ely_core::motion::ProgressBar;
 use ely_core::primitives::{IconName, Severity};
 use ely_core::typography::Caption;
-use explorer::explorer::{ArchiveExplorer, ExplorerEvent};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
@@ -41,6 +45,7 @@ use gpui::{
 use gpui_kit::component::v_flex;
 use password::Password;
 use session::ArchiveSession;
+use settings::SettingsStore;
 use smol::channel;
 use task::TaskErrorKind;
 use vfs::Changeset;
@@ -104,7 +109,13 @@ pub(crate) fn display_name(path: &Path) -> SharedString {
 /// refreshes; there is nothing else to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentEvent {
+    /// A structural change (loading state, dirty flag, session swap).
     StateChanged,
+    /// The selected rows changed; the preview dock asks for the new target.
+    SelectionChanged,
+    /// The preview pipeline loaded or cleared a body — the preview dock reads
+    /// this instead of subscribing to the explorer directly.
+    PreviewChanged,
 }
 
 /// Why an archive could not be opened.
@@ -142,6 +153,30 @@ impl OpenFailure {
     }
 }
 
+/// The UI-facing projection of one session: plain values copied under the
+/// session lock at defined update points. Render and observers read this, never
+/// the mutex-guarded session itself.
+#[derive(Clone, Default)]
+struct SessionSnapshot {
+    revision: u64,
+    dirty: bool,
+    entry_count: usize,
+    has_password: bool,
+    changes: Vec<session::ChangeEntry>,
+}
+
+impl SessionSnapshot {
+    fn read(session: &ArchiveSession) -> Self {
+        Self {
+            revision: session.overlay().revision(),
+            dirty: session.has_changes(),
+            entry_count: session.overlay().working().nodes().len(),
+            has_password: session.password().is_some(),
+            changes: session.changes(),
+        }
+    }
+}
+
 enum DocumentState {
     Loading,
     Failed {
@@ -164,7 +199,9 @@ pub struct ArchiveDocument {
     blank: bool,
     pub(crate) engine: Arc<dyn bit7z_rs::ArchiveEngine>,
     state: DocumentState,
-    dirty_seen: bool,
+    /// The plain-value UI projection of the session; updated only on the UI
+    /// thread at session-change points.
+    session_snapshot: SessionSnapshot,
     /// The selected entries' archive indices; empty means nothing selected
     /// (extract then covers the whole archive).
     selection: Vec<u32>,
@@ -175,7 +212,8 @@ pub struct ArchiveDocument {
     /// The session id registered in `sessions` while a session lives here;
     /// cleared when the session is replaced by a retry or the document dies.
     registered_session: Option<session::SessionId>,
-    /// The preview strip's current body (ADR-0004 DL4); `None` hides it.
+    /// The current preview body (ADR-0004 DL4): the dock panel reads and
+    /// displays what this pipeline holds; `None` shows the panel empty.
     preview: Option<preview::Preview>,
     /// Finished previews, newest first; a repeated selection re-shows one
     /// instead of re-extracting.
@@ -183,6 +221,14 @@ pub struct ArchiveDocument {
     /// The archive-level comment's load state (read-only; the engine has
     /// no comment-write op).
     comment: comment::CommentState,
+    /// Invalidates an in-flight comment read when the session is retried or
+    /// replaced.
+    comment_generation: u64,
+    /// The address bar: navigate-up plus the archive path breadcrumb, an
+    /// independent row entity between the tab strip and the file browser.
+    /// Created at the first ready render because the constructor borrows
+    /// the entity itself.
+    address_bar: Option<Entity<address_bar::DocumentAddressBar>>,
     /// Increments per preview load; the landing callback only applies to
     /// the newest generation (stale loads land into the cache only).
     preview_generation: u64,
@@ -200,6 +246,9 @@ pub struct ArchiveDocument {
     focus: FocusHandle,
     /// The in-flight open; held so dropping the entity cancels it.
     _open_task: Option<Task<()>>,
+    /// The in-flight Add-files pick/ingest; holding it makes a second pick
+    /// (or entity drop) cancel the old one.
+    _ingest_task: Option<Task<()>>,
     /// The watcher pump; only spawned outside tests (an endless timer loop
     /// would hang `run_until_parked`), like session's own watcher driver.
     _poll: Option<Task<()>>,
@@ -241,7 +290,7 @@ impl ArchiveDocument {
                 blank: false,
                 engine,
                 state: DocumentState::Loading,
-                dirty_seen: false,
+                session_snapshot: Default::default(),
                 selection: Vec::new(),
                 sessions: sessions_registry(cx),
                 registered_session: None,
@@ -249,12 +298,15 @@ impl ArchiveDocument {
                 preview_cache: preview::PreviewCache::default(),
                 preview_generation: 0,
                 comment: comment::CommentState::Loading,
+                comment_generation: 0,
+                address_bar: None,
                 pending_commits: Vec::new(),
                 pending_exports: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 _export_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
+                _ingest_task: None,
                 _poll: None,
                 _subscriptions: Vec::new(),
             };
@@ -273,7 +325,7 @@ impl ArchiveDocument {
                 blank: true,
                 engine,
                 state: DocumentState::Loading,
-                dirty_seen: false,
+                session_snapshot: Default::default(),
                 selection: Vec::new(),
                 sessions: sessions_registry(cx),
                 registered_session: None,
@@ -281,12 +333,15 @@ impl ArchiveDocument {
                 preview_cache: preview::PreviewCache::default(),
                 preview_generation: 0,
                 comment: comment::CommentState::Loaded(None),
+                comment_generation: 0,
+                address_bar: None,
                 pending_commits: Vec::new(),
                 pending_exports: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 _export_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
+                _ingest_task: None,
                 _poll: None,
                 _subscriptions: Vec::new(),
             };
@@ -324,24 +379,33 @@ impl ArchiveDocument {
         }
     }
 
-    /// Reverts one change-list entry (the change list's 放弃 button).
+    /// Reverts one change-list entry (the change list's 放弃 button). The
+    /// session call re-extracts file content and may touch the engine, so it
+    /// runs on the background executor; the landing refreshes the document.
     pub(crate) fn discard_change(&mut self, id: vfs::NodeId, cx: &mut Context<Self>) {
-        let DocumentState::Ready {
-            session, explorer, ..
-        } = &self.state
-        else {
+        let DocumentState::Ready { session, .. } = &self.state else {
             return;
         };
-        let discarded = {
-            let mut session = session
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            session.discard_change(id).is_ok()
-        };
-        if discarded {
-            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
-            cx.notify();
-        }
+        let session = session.clone();
+        let document = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let discarded = cx
+                .background_spawn(async move {
+                    let mut session = session
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    session.discard_change(id).is_ok()
+                })
+                .await;
+            if discarded {
+                document
+                    .update(cx, |document, cx| document.after_session_change(cx))
+                    .ok();
+            }
+        })
+        // One-shot intent: the result lands through the weak handle, and a
+        // dropped document makes the update a normal no-op.
+        .detach();
     }
 
     /// The explorer entity while the document is open and browsable.
@@ -374,15 +438,8 @@ impl ArchiveDocument {
                 }
             }
             DocumentState::Failed { failure } => failure.text(),
-            DocumentState::Ready { session, .. } => {
-                let count = session
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .overlay()
-                    .working()
-                    .nodes()
-                    .len();
-                format!("{count} 个条目").into()
+            DocumentState::Ready { .. } => {
+                format!("{} 个条目", self.session_snapshot.entry_count).into()
             }
         }
     }
@@ -396,11 +453,15 @@ impl ArchiveDocument {
         // A retry abandons the previous attempt's explorer and its dead
         // subscriptions; dirty tracking restarts with the new session.
         self._subscriptions.clear();
-        self.dirty_seen = false;
+        self.session_snapshot = Default::default();
         // The retry's session is a new one: whatever the old attempt
         // registered leaves the registry with it.
         self.deregister_session();
         self.state = DocumentState::Loading;
+        // A retry is a new archive read: the old comment and any in-flight
+        // comment landing are invalid.
+        self.comment = comment::CommentState::Loading;
+        self.comment_generation = self.comment_generation.wrapping_add(1);
         self.transitioned(cx);
         let engine = self.engine.clone();
         let path = self.path.clone();
@@ -418,7 +479,7 @@ impl ArchiveDocument {
     /// background, mirroring the open path.
     fn start_open_blank(&mut self, cx: &mut Context<Self>) {
         self._subscriptions.clear();
-        self.dirty_seen = false;
+        self.session_snapshot = Default::default();
         self.deregister_session();
         self.state = DocumentState::Loading;
         self.transitioned(cx);
@@ -452,10 +513,21 @@ impl ArchiveDocument {
                 });
                 self._subscriptions
                     .push(cx.subscribe(&explorer, Self::on_explorer_event));
+                self.session_snapshot = {
+                    let session = session
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    SessionSnapshot::read(&session)
+                };
                 self.state = DocumentState::Ready {
                     session,
                     explorer: explorer.clone(),
                 };
+                // The address bar observes this document; create it at the
+                // lifecycle point, never in render.
+                let document = cx.entity();
+                self.address_bar =
+                    Some(cx.new(|cx| address_bar::DocumentAddressBar::new(document, cx)));
                 comment::load_for(self, cx);
                 self.spawn_watcher(cx);
             }
@@ -471,25 +543,45 @@ impl ArchiveDocument {
         self.transitioned(cx);
     }
 
-    /// Drives the session's watcher; a dirty-flag change repaints the
-    /// table through the explorer's refresh.
+    /// Drives the session's watcher; any revision change repaints the table
+    /// and notifies the document's surfaces.
     fn poll_session(&mut self, cx: &mut Context<Self>) {
-        let DocumentState::Ready { session, explorer } = &self.state else {
+        let DocumentState::Ready { session, .. } = &self.state else {
             return;
         };
-        let changed = {
+        let session = session.clone();
+        let revision = {
             let mut session = session
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             session.poll_events();
-            let dirty = session.has_changes();
-            let changed = dirty != self.dirty_seen;
-            self.dirty_seen = dirty;
-            changed
+            session.overlay().revision()
         };
-        if changed {
+        if revision == self.session_snapshot.revision {
+            return;
+        }
+        self.after_session_change(cx);
+    }
+
+    /// Publishes a session-content change: refresh the table, then announce
+    /// the structural change so the pane (tab strip), change list, tree and
+    /// status bar all repaint from the same fact.
+    fn after_session_change(&mut self, cx: &mut Context<Self>) {
+        let next = match &self.state {
+            DocumentState::Ready { session, .. } => {
+                let session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                SessionSnapshot::read(&session)
+            }
+            _ => return,
+        };
+        self.session_snapshot = next;
+        if let DocumentState::Ready { explorer, .. } = &self.state {
             explorer.update(cx, |explorer, cx| explorer.refresh(cx));
         }
+        cx.emit(DocumentEvent::StateChanged);
+        cx.notify();
     }
 
     /// Maps selected row positions onto archive entry indices; synthetic
@@ -556,6 +648,16 @@ impl ArchiveDocument {
         let DocumentState::Ready { session, .. } = &self.state else {
             return Ok(None);
         };
+        // A failed/cancelled rewrite leaves entry indices stale. Re-list in
+        // the background before preparing ops; the pane's save task awaits
+        // the returned channel either way.
+        let needs_refresh = session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .needs_index_refresh();
+        if needs_refresh {
+            return self.begin_commit_after_index_refresh(session.clone(), cx);
+        }
         let prepared = {
             let mut session = session
                 .lock()
@@ -602,6 +704,94 @@ impl ArchiveDocument {
             reply,
         });
         Ok(Some(answer))
+    }
+
+    /// Background half of [`Self::begin_commit`] when the session's entry
+    /// indices are stale: re-list the archive without the session lock, then
+    /// resume the normal commit flow.
+    fn begin_commit_after_index_refresh(
+        &mut self,
+        session: Arc<Mutex<ArchiveSession>>,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<Option<channel::Receiver<anyhow::Result<()>>>> {
+        let (reply, answer) = channel::bounded(1);
+        let engine = self.engine.clone();
+        let path = self.path.clone();
+        let this = cx.weak_entity();
+        cx.spawn(async move |this, cx| {
+            let listed = cx
+                .background_spawn(async move {
+                    let password = {
+                        let session = session
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        session.password().cloned()
+                    };
+                    engine.list(&path, password.as_ref())
+                })
+                .await;
+            this.update(cx, |document, cx| {
+                document.finish_index_refresh(listed, reply, cx)
+            })
+            .ok();
+        })
+        .detach();
+        Ok(Some(answer))
+    }
+
+    /// Lands the background re-list and continues the commit. On failure the
+    /// reply carries the reason; the indices stay stale for the next attempt.
+    fn finish_index_refresh(
+        &mut self,
+        listed: Result<Vec<bit7z_rs::ArchiveEntry>, bit7z_rs::ArchiveError>,
+        reply: channel::Sender<anyhow::Result<()>>,
+        cx: &mut Context<Self>,
+    ) {
+        let DocumentState::Ready { session, .. } = &self.state else {
+            let _ = reply.try_send(Err(anyhow::anyhow!("提交已取消：文档已关闭")));
+            return;
+        };
+        let refreshed = {
+            let mut session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match listed {
+                Ok(entries) => {
+                    session.reindex_from_entries(&entries);
+                    true
+                }
+                Err(error) => {
+                    session.mark_indices_stale();
+                    log::warn!("commit index refresh failed: {error}");
+                    false
+                }
+            }
+        };
+        if !refreshed {
+            let error = anyhow::anyhow!("提交准备失败：无法刷新归档索引");
+            self.refuse_commit_toast(&error, cx);
+            let _ = reply.try_send(Err(error));
+            return;
+        }
+
+        match self.begin_commit(cx) {
+            Ok(Some(answer)) => {
+                cx.spawn(async move |_, _| {
+                    let result = answer
+                        .recv()
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("提交任务不可达")));
+                    let _ = reply.send(result).await;
+                })
+                .detach();
+            }
+            Ok(None) => {
+                let _ = reply.try_send(Ok(()));
+            }
+            Err(error) => {
+                let _ = reply.try_send(Err(error));
+            }
+        }
     }
 
     /// The user-facing note when a commit is refused outright (ADR-0004
@@ -655,8 +845,7 @@ impl ArchiveDocument {
                 .count()
         };
         if changed > 0 {
-            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
-            cx.notify();
+            self.after_session_change(cx);
         }
     }
 
@@ -698,53 +887,65 @@ impl ArchiveDocument {
         };
         let current = explorer.read(cx).current_path().to_string();
         let session = session.clone();
+        let document = cx.weak_entity();
         let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
             prompt: None,
         });
-        window
-            .spawn(cx, async move |cx| {
-                let Ok(Ok(Some(paths))) = chosen.await else {
-                    return;
-                };
-                let added = cx
-                    .background_spawn(async move {
-                        let mut session = session
+        self._ingest_task = Some(window.spawn(cx, async move |cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let added = cx
+                .background_spawn(async move {
+                    let work_dir = {
+                        let session = session
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let mut added = 0usize;
-                        for path in paths {
-                            let Some(name) = path.file_name() else {
-                                continue;
-                            };
-                            let rel = if current.is_empty() {
-                                name.to_string_lossy().to_string()
-                            } else {
-                                format!("{current}/{}", name.to_string_lossy())
-                            };
-                            if session.ingest_file(&path, &rel).is_ok() {
-                                added += 1;
-                            }
+                        session.work_dir().to_path_buf()
+                    };
+                    let mut added = 0usize;
+                    for path in paths {
+                        let Some(name) = path.file_name() else {
+                            continue;
+                        };
+                        let rel = if current.is_empty() {
+                            name.to_string_lossy().to_string()
+                        } else {
+                            format!("{current}/{}", name.to_string_lossy())
+                        };
+                        // Copy outside the session lock; only the overlay
+                        // update takes it.
+                        let Ok(staged) = session::stage_ingest(&work_dir, &path, &rel) else {
+                            continue;
+                        };
+                        let applied = {
+                            let mut session = session
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            session.ingest_staged(staged).is_ok()
+                        };
+                        if applied {
+                            added += 1;
                         }
-                        added
-                    })
-                    .await;
-                let _ = cx.update(|_, _| {
-                    let _ = added;
-                });
-            })
-            .detach();
+                    }
+                    added
+                })
+                .await;
+            if added > 0 {
+                document
+                    .update(cx, |document, cx| document.after_session_change(cx))
+                    .ok();
+            }
+        }));
     }
 
     /// The session-side effects of one rename/folder commit entry, shared by
     /// the dialogs: the session edits and the explorer repaints.
     pub(crate) fn rename_entry(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        let DocumentState::Ready {
-            session, explorer, ..
-        } = &self.state
-        else {
+        let DocumentState::Ready { session, .. } = &self.state else {
             return;
         };
         let done = {
@@ -754,16 +955,12 @@ impl ArchiveDocument {
             session.rename_entry(from, to).is_ok()
         };
         if done {
-            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
-            cx.notify();
+            self.after_session_change(cx);
         }
     }
 
     pub(crate) fn create_folder(&mut self, rel_path: &str, cx: &mut Context<Self>) {
-        let DocumentState::Ready {
-            session, explorer, ..
-        } = &self.state
-        else {
+        let DocumentState::Ready { session, .. } = &self.state else {
             return;
         };
         let done = {
@@ -773,8 +970,7 @@ impl ArchiveDocument {
             session.create_folder(rel_path).is_ok()
         };
         if done {
-            explorer.update(cx, |explorer, cx| explorer.refresh(cx));
-            cx.notify();
+            self.after_session_change(cx);
         }
     }
 
@@ -1004,17 +1200,59 @@ impl ArchiveDocument {
                     return;
                 };
                 let session = session.clone();
+                let engine = self.engine.clone();
                 let reply = pending.reply;
-                cx.background_spawn(async move {
-                    let folded = {
-                        let mut session = session
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        session.complete_commit(&pending.changeset)
-                    };
+                let changeset = pending.changeset;
+                cx.spawn(async move |this, cx| {
+                    let folded = cx
+                        .background_spawn(async move {
+                            // Fold under a short lock; the engine re-list runs
+                            // outside it so UI readers never wait on archive IO.
+                            {
+                                let mut session = session
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                session.apply_committed(&changeset);
+                            }
+                            let (archive, password) = {
+                                let session = session
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                (
+                                    session.archive_path().to_path_buf(),
+                                    session.password().cloned(),
+                                )
+                            };
+                            let listed = engine.list(&archive, password.as_ref());
+                            match listed {
+                                Ok(entries) => {
+                                    let mut session = session
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                    session.reindex_from_entries(&entries);
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    let mut session = session
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                    session.mark_indices_stale();
+                                    Err(session::SessionError::IndexRefreshFailed(error))
+                                }
+                            }
+                        })
+                        .await;
+                    let folded_ok = folded.is_ok();
                     let _ = reply
                         .send(folded.map_err(|error| anyhow::anyhow!("提交收尾失败：{error}")))
                         .await;
+                    if folded_ok {
+                        // Detached one-shot: the reply already carries the
+                        // pane's answer; this hop only refreshes the document's
+                        // own surfaces. Dropping the entity is a normal no-op.
+                        this.update(cx, |document, cx| document.after_session_change(cx))
+                            .ok();
+                    }
                 })
                 .detach();
             }
@@ -1148,23 +1386,18 @@ impl ArchiveDocument {
                 if row_is_directory {
                     let row = row.expect("directory checked");
                     explorer.update(cx, |explorer, cx| explorer.navigate(&row.path, cx));
-                } else if let Some(row) = row {
-                    self.show_preview(row, cx);
                 }
+                // A file activation no longer previews inside the document:
+                // the workspace's preview panel rides these events itself
+                // and asks here when it is on duty.
             }
             ExplorerEvent::SelectionChanged(selected) => {
                 let rows = explorer.read(cx).rows(cx);
-                self.selection = Self::track_selection(rows, selected);
-                // The preview follows the selection's first file row when
-                // there is one (DL4); directory-only selections leave the
-                // strip alone.
-                if let Some(index) = selected
-                    .iter()
-                    .copied()
-                    .find(|index| rows.get(*index).is_some_and(|row| !row.is_directory))
-                    && let Some(row) = rows.get(index).cloned()
-                {
-                    self.show_preview(row, cx);
+                let next = Self::track_selection(rows, selected);
+                if next != self.selection {
+                    self.selection = next;
+                    cx.emit(DocumentEvent::SelectionChanged);
+                    cx.notify();
                 }
             }
             ExplorerEvent::Command(command) => match command {
@@ -1180,9 +1413,10 @@ impl ArchiveDocument {
         }
     }
 
-    /// The selected rows while the document is browsable (the properties
-    /// surface picks its target from here).
-    pub(crate) fn selection_rows(&self, cx: &App) -> Vec<explorer::model::EntryRow> {
+    /// The selected rows while the document is browsable: the properties
+    /// surface and the preview panel pick their targets from here. Empty
+    /// while the document is not ready.
+    pub fn selection_rows(&self, cx: &App) -> Vec<explorer::model::EntryRow> {
         match &self.state {
             DocumentState::Ready { explorer, .. } => explorer.read(cx).selected_rows(cx),
             _ => Vec::new(),
@@ -1228,26 +1462,22 @@ impl ArchiveDocument {
     /// The change list's rows (reader: the panel never locks the session
     /// itself). Empty while the document is not browsable.
     pub fn change_rows(&self, _cx: &App) -> Vec<session::ChangeEntry> {
-        let DocumentState::Ready { session, .. } = &self.state else {
+        if !matches!(self.state, DocumentState::Ready { .. }) {
             return Vec::new();
-        };
-        session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .changes()
+        }
+        self.session_snapshot.changes.clone()
     }
 
     /// The archive-level brief the properties page shows: entry count and
     /// whether a password rides the session — the password itself never
     /// crosses (红线). `None` before the document is ready.
     pub fn archive_brief(&self, _cx: &App) -> Option<(usize, bool)> {
-        let session = self
-            .session()?
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !matches!(self.state, DocumentState::Ready { .. }) {
+            return None;
+        }
         Some((
-            session.overlay().working().nodes().len(),
-            session.password().is_some(),
+            self.session_snapshot.entry_count,
+            self.session_snapshot.has_password,
         ))
     }
 
@@ -1257,11 +1487,10 @@ impl ArchiveDocument {
         self.engine.clone()
     }
 
-    /// The close-preview intent (the strip's ✕ button); the strip never
-    /// writes the document's fields.
-    pub(crate) fn close_preview(&mut self, cx: &mut Context<Self>) {
-        self.preview = None;
-        cx.notify();
+    /// The current preview body the dock panel renders; `None` before the
+    /// first request.
+    pub fn preview(&self) -> Option<&preview::Preview> {
+        self.preview.as_ref()
     }
 
     /// The archive-level comment's load state (the toolbar reads it).
@@ -1277,14 +1506,16 @@ impl ArchiveDocument {
     }
 
     // -----------------------------------------------------------------
-    // Preview strip (ADR-0004 DL4): selection/activation shows the file's
-    // picture or text extracted to memory through the engine port.
+    // Preview pipeline (ADR-0004 DL4): the workspace's preview panel asks
+    // here on selection changes (when its dock is open); the document owns
+    // the engine/session side — extraction through the engine port, the
+    // newest-generation-wins race, and the finished-preview LRU.
     // -----------------------------------------------------------------
 
-    /// Shows the row's preview. A repeat request over the same entry is a
+    /// Loads the row's preview. A repeat request over the same entry is a
     /// no-op; a known entry comes from the LRU; a new one loads in the
-    /// background (the newest load wins the strip).
-    pub(crate) fn show_preview(&mut self, row: explorer::model::EntryRow, cx: &mut Context<Self>) {
+    /// background (the newest load wins the pipeline).
+    pub fn show_preview(&mut self, row: explorer::model::EntryRow, cx: &mut Context<Self>) {
         if row.is_directory || row.path.is_empty() {
             return;
         }
@@ -1296,6 +1527,7 @@ impl ArchiveDocument {
         }
         if let Some(hit) = self.preview_cache.hit(&row.path) {
             self.preview = Some(hit);
+            cx.emit(DocumentEvent::PreviewChanged);
             cx.notify();
             return;
         }
@@ -1305,6 +1537,7 @@ impl ArchiveDocument {
                 path: row.path.clone(),
                 step: preview::PreviewStep::Message("文件超过 5 MB，不进行预览。".into()),
             });
+            cx.emit(DocumentEvent::PreviewChanged);
             cx.notify();
             return;
         }
@@ -1313,6 +1546,8 @@ impl ArchiveDocument {
             step: preview::PreviewStep::Loading,
         });
         self.preview_generation += 1;
+        cx.emit(DocumentEvent::PreviewChanged);
+        cx.notify();
         let generation = self.preview_generation;
         let engine = self.engine.clone();
         let archive = self.path.clone();
@@ -1334,12 +1569,18 @@ impl ArchiveDocument {
                     .extract_to_buffer(&archive, index, password.as_ref())
                     .map_err(|error| error.to_string()),
                 // An entry that has no archive index yet (added, uncommitted)
-                // reads straight out of the working directory.
-                None => session
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .read_uncommitted(&target)
-                    .map_err(|error| error.to_string()),
+                // reads straight out of the working directory; the file read
+                // happens outside the session lock.
+                None => {
+                    let work_dir = {
+                        let session = session
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        session.work_dir().to_path_buf()
+                    };
+                    session::read_work_file(&work_dir, &target)
+                        .map_err(|error| error.to_string())
+                }
             };
             preview::Preview {
                 path: target,
@@ -1367,20 +1608,27 @@ impl ArchiveDocument {
         if matches!(loaded.step, preview::PreviewStep::Loading) {
             return;
         }
+        // The LRU takes every finished landing, even a stale one: a repeated
+        // selection can still be served from it.
         self.preview_cache.put(loaded.clone());
         if generation != self.preview_generation {
             return;
         }
+        // Only the current request may replace the visible body. A close or
+        // a newer selection leaves a different path here and the landing is
+        // cache-only.
         if let Some(cur) = &self.preview
             && cur.path == loaded.path
         {
             self.preview = Some(loaded);
+            cx.emit(DocumentEvent::PreviewChanged);
+            cx.notify();
         }
-        cx.notify();
     }
 
-    /// Announces a state change to the pane (tab text, breadcrumbs) and
-    /// repaints.
+    /// Announces a structural change to the pane (tab text, breadcrumbs) and
+    /// repaints. Preview updates travel through their own `PreviewChanged`
+    /// event from the preview pipeline.
     fn transitioned(&mut self, cx: &mut Context<Self>) {
         cx.emit(DocumentEvent::StateChanged);
         cx.notify();
@@ -1389,18 +1637,17 @@ impl ArchiveDocument {
     fn render_ready(
         &mut self,
         explorer: &Entity<ArchiveExplorer>,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let active = self
-            .preview
-            .as_ref()
-            .map(|cur| (cur.clone(), cx.weak_entity()));
         gpui_kit::component::v_flex()
             .size_full()
             .min_h_0()
             .flex_1()
+            // The address bar is its own row: below the pane's tab strip,
+            // above the file browser (file table + the tree sidebar this
+            // pane hosts; the docks beside it keep their own chrome).
+            .children(self.address_bar.clone())
             .child(div().flex_1().min_h_0().child(explorer.clone()))
-            .children(active.map(|(cur, this)| preview::strip(&cur, this)))
     }
 
     fn render_failed(&mut self, failure: &OpenFailure, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1471,6 +1718,9 @@ impl Item for ArchiveDocument {
                 f(ItemEvent::UpdateTab);
                 f(ItemEvent::UpdateBreadcrumbs);
             }
+            // PreviewChanged/SelectionChanged are only relevant to the
+            // preview dock panel; the item layer doesn't need to react.
+            DocumentEvent::PreviewChanged | DocumentEvent::SelectionChanged => {}
         }
     }
 
@@ -1479,13 +1729,7 @@ impl Item for ArchiveDocument {
     }
 
     fn is_dirty(&self, _cx: &App) -> bool {
-        match &self.state {
-            DocumentState::Ready { session, .. } => session
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .has_changes(),
-            _ => false,
-        }
+        matches!(self.state, DocumentState::Ready { .. }) && self.session_snapshot.dirty
     }
 
     fn can_save(&self, cx: &App) -> bool {
@@ -1558,7 +1802,7 @@ impl Item for ArchiveDocument {
                     },
                     DocumentState::Loading | DocumentState::Failed { .. } => DocumentState::Loading,
                 },
-                dirty_seen: self.dirty_seen,
+                session_snapshot: Default::default(),
                 selection: self.selection.clone(),
                 sessions: self.sessions.clone(),
                 // The clone shares the session and rides on the same
@@ -1568,12 +1812,15 @@ impl Item for ArchiveDocument {
                 preview_cache: preview::PreviewCache::default(),
                 preview_generation: 0,
                 comment: self.comment.clone(),
+                comment_generation: 0,
+                address_bar: None,
                 pending_commits: Vec::new(),
                 pending_exports: Vec::new(),
                 _commit_subscriptions: Vec::new(),
                 _export_subscriptions: Vec::new(),
                 focus: cx.focus_handle(),
                 _open_task: None,
+                _ingest_task: None,
                 _poll: None,
                 _subscriptions: Vec::new(),
             };
@@ -1589,6 +1836,13 @@ impl Item for ArchiveDocument {
             }
             clone
         });
+        if document.read(cx).explorer().is_some() {
+            let this = document.clone();
+            document.update(cx, |document, cx| {
+                document.address_bar =
+                    Some(cx.new(|cx| address_bar::DocumentAddressBar::new(this, cx)));
+            });
+        }
         Task::ready(Some(document))
     }
 }
@@ -1766,7 +2020,22 @@ mod tests {
             }
             cx.executor().advance_clock(POLL_INTERVAL);
         }
+        eprintln!("DIAG advance_until exhausted");
         panic!("the document never reached its expected state");
+    }
+
+    /// The preview setting is a real settings key, so the store must stand
+    /// before any preview path can read it. Memory-backed (no disk); keys
+    /// default, preview auto show off — the opt-in state.
+    fn install_settings_for_test(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            if cx.try_global::<settings::SettingsStore>().is_none() {
+                settings::init_with_backend(
+                    Arc::new(settings::MemBackend::new(std::collections::BTreeMap::new())),
+                    cx,
+                );
+            }
+        });
     }
 
     fn settled_document(
@@ -1774,6 +2043,7 @@ mod tests {
         path: &str,
         mode: Mode,
     ) -> Entity<ArchiveDocument> {
+        install_settings_for_test(cx);
         let document = cx.update(|cx| {
             ArchiveDocument::open(PathBuf::from(path), Arc::new(MockEngine { mode }), cx)
         });
@@ -1849,9 +2119,17 @@ mod tests {
             )
         });
         advance_until(cx, |cx| {
-            document.read(cx).status_summary(cx).contains("个条目")
+            let summary = document.read(cx).status_summary(cx).to_string();
+            eprintln!("DIAG blank summary: {summary}");
+            summary.contains("个条目")
         });
         document
+    }
+
+    /// Test-side session mutations bypass the document methods; publish the
+    /// snapshot so the document readers see them.
+    fn sync_snapshot(document: &Entity<ArchiveDocument>, cx: &mut App) {
+        document.update(cx, |document, cx| document.after_session_change(cx));
     }
 
     fn ingest_into(document: Entity<ArchiveDocument>, cx: &mut gpui::TestAppContext, name: &str) {
@@ -1859,10 +2137,13 @@ mod tests {
         std::fs::write(&src, b"workspace content").expect("write");
         cx.update(|cx| {
             let session = document.read(cx).session().expect("ready").clone();
-            let mut session = session
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            session.ingest_file(&src, name).expect("ingests");
+            {
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session.ingest_file(&src, name).expect("ingests");
+            }
+            sync_snapshot(&document, cx);
         });
         let _ = std::fs::remove_file(&src);
     }
@@ -2112,18 +2393,33 @@ mod tests {
         assert!(cache.hit("b.txt").is_none(), "least recent dropped");
     }
 
+    /// The workspace preview panel's request seam: the pipeline is asked
+    /// directly through [`ArchiveDocument::show_preview`].
+    fn preview_row(
+        document: &mut ArchiveDocument,
+        index: usize,
+        cx: &mut Context<ArchiveDocument>,
+    ) {
+        let row = document
+            .explorer()
+            .expect("ready")
+            .read(cx)
+            .rows(cx)
+            .get(index)
+            .expect("row")
+            .clone();
+        document.show_preview(row, cx);
+    }
+
     #[gpui::test]
-    fn selection_previews_the_first_file_row(cx: &mut gpui::TestAppContext) {
+    fn preview_loads_the_asked_row(cx: &mut gpui::TestAppContext) {
         use preview::PreviewStep;
         let document = settled_document(cx, "C:/a.7z", Mode::Instant);
         cx.update(|cx| {
-            document.update(cx, |document, cx| {
-                let explorer = document.explorer().expect("ready").clone();
-                document.on_explorer_event(explorer, &ExplorerEvent::SelectionChanged(vec![0]), cx);
-                let cur = document.preview.as_ref().expect("strip up");
-                assert_eq!(cur.path, "a.txt");
-                assert!(matches!(cur.step, PreviewStep::Loading));
-            });
+            document.update(cx, |document, cx| preview_row(document, 0, cx));
+            let cur = document.read(cx).preview.as_ref().expect("pipeline up");
+            assert_eq!(cur.path, "a.txt");
+            assert!(matches!(cur.step, PreviewStep::Loading));
         });
         advance_until(cx, |cx| {
             document
@@ -2140,12 +2436,9 @@ mod tests {
                 }
                 other => panic!("expected a text body, got {other:?}"),
             }
-            // A repeat selection does not reload: the same preview stands.
+            // A repeat request does not reload: the same preview stands.
             let generation = document.read(cx).preview_generation;
-            document.update(cx, |document, cx| {
-                let explorer = document.explorer().expect("ready").clone();
-                document.on_explorer_event(explorer, &ExplorerEvent::SelectionChanged(vec![0]), cx);
-            });
+            document.update(cx, |document, cx| preview_row(document, 0, cx));
             assert_eq!(document.read(cx).preview_generation, generation);
         });
     }
@@ -2154,19 +2447,12 @@ mod tests {
     fn preview_cache_serves_a_repeat_selection_without_loading(cx: &mut gpui::TestAppContext) {
         use preview::PreviewStep;
         let document = settled_document(cx, "C:/a.7z", Mode::Instant);
-        let select = |cx: &mut gpui::TestAppContext, index: usize| {
+        let load = |cx: &mut gpui::TestAppContext, index: usize| {
             cx.update(|cx| {
-                document.update(cx, |document, cx| {
-                    let explorer = document.explorer().expect("ready").clone();
-                    document.on_explorer_event(
-                        explorer,
-                        &ExplorerEvent::SelectionChanged(vec![index]),
-                        cx,
-                    );
-                });
+                document.update(cx, |document, cx| preview_row(document, index, cx));
             });
         };
-        select(cx, 0);
+        load(cx, 0);
         advance_until(cx, |cx| {
             document
                 .read(cx)
@@ -2174,12 +2460,12 @@ mod tests {
                 .as_ref()
                 .is_some_and(|cur| matches!(cur.step, PreviewStep::Body(_)))
         });
-        select(cx, 1);
+        load(cx, 1);
         advance_until(cx, |cx| document.read(cx).preview_cache.len() == 2);
-        select(cx, 0);
+        load(cx, 0);
         cx.update(|cx| {
             // The hit lands immediately, never through a loading step.
-            let cur = document.read(cx).preview.as_ref().expect("strip up");
+            let cur = document.read(cx).preview.as_ref().expect("pipeline up");
             assert_eq!(cur.path, "a.txt");
             assert!(matches!(cur.step, PreviewStep::Body(_)));
         });
@@ -2217,16 +2503,16 @@ mod tests {
         cx.update(move |cx| {
             document.update(cx, |document, cx| {
                 document.show_preview(row.clone(), cx);
-                let cur = document.preview.as_ref().expect("strip up");
+                let cur = document.preview.as_ref().expect("pipeline up");
                 assert_eq!(cur.path, "huge.bin");
                 assert!(matches!(cur.step, PreviewStep::Message(_)));
             });
-            // Directory rows leave the strip alone entirely.
+            // Directory rows leave the pipeline alone entirely.
             row.path = "dir/".into();
             row.is_directory = true;
             document.update(cx, |document, cx| {
                 document.show_preview(row.clone(), cx);
-                let cur = document.preview.as_ref().expect("strip stays");
+                let cur = document.preview.as_ref().expect("pipeline stays");
                 assert_eq!(cur.path, "huge.bin");
             });
         });
@@ -2347,6 +2633,7 @@ mod tests {
                     .ingest_file(&src, "new.txt")
                     .expect("ingests into the work dir");
             });
+            sync_snapshot(&document, cx);
             assert!(document.read(cx).is_dirty(cx), "ingest dirtied the session");
 
             // The commit goes out as one Update job and folds back.
@@ -2391,6 +2678,7 @@ mod tests {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 session.ingest_file(&src, "added.txt").expect("ingests");
             });
+            sync_snapshot(&document, cx);
             assert_eq!(panel.read(cx).rows(cx).len(), 1);
         });
         let _ = std::fs::remove_file(std::env::temp_dir().join("b7zfm-dl3-panel-src.txt"));
@@ -2420,6 +2708,7 @@ mod tests {
                     .any(|row| row.path == "a.txt" && row.state == DirtyState::Deleted)
             };
             assert!(deleted);
+            sync_snapshot(&document, cx);
             assert!(document.read(cx).is_dirty(cx));
         });
 
@@ -2472,6 +2761,7 @@ mod tests {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 session.ingest_file(&src, "new.txt").expect("ingests");
             }
+            sync_snapshot(&document, cx);
             assert!(document.read(cx).is_dirty(cx));
 
             // An Added entry that is deleted again cancels its own addition:
@@ -2483,6 +2773,7 @@ mod tests {
                 assert!(session.delete_entry("new.txt"), "materialized copy removed");
                 assert!(!session.has_changes(), "the addition cancelled itself");
             }
+            sync_snapshot(&document, cx);
             document.update(cx, |document, cx| document.submit_commit(cx));
         });
         let jobs = cx.update(|cx| app_services::AppServices::global(cx).jobs().clone());
