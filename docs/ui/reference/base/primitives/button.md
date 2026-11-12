@@ -1,53 +1,43 @@
 ---
 title: Button
-description: An unstyled, accessible pressable with semantic state and keyboard activation.
+description: 无样式、可访问且支持语义状态和键盘激活的按钮。
 order: 4
 ---
 
 # Button
 
-An unstyled, accessible pressable with semantic state and keyboard activation.
+`Button` 提供按钮行为和语义结构，不强加产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
 
-Like every `gpui-base` primitive, Button supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
+## 示例
 
-## Example
-
-The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
+原生示例和页面上方的 WASM 预览共用同一份实现：
 
 ```bash
 cargo run -p gpui-base-examples -- button
 ```
 
-## Import
+## 导入
 
 ```rust
-use gpui_kit::base::{Button};
+use gpui_kit::base::Button;
 ```
 
-## Anatomy and API
+## 结构与 API
 
-The example composes `Button`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
+示例组合了 `Button`。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/button.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/button.rs)。
 
-The authoritative module is [`components/button.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/button.rs). Native and browser previews compile this same file.
+## 状态与事件
 
-## State and events
+激活使用 GPUI 点击处理。悬停、按下、焦点和禁用样式由应用负责。受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
 
-Activation uses GPUI click handling. Styling for hover, active, focus, and disabled states remains application-owned.
+## 完整 Rust 示例
 
-Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
+<<< ../../../../crates/base/examples/showcase/components/button.rs{rust}
 
-## Complete Rust example
+## 可访问性
 
-The complete implementation used by the runnable showcase is embedded directly from Rust source:
+提供可访问名称，保留键盘激活能力，并正确暴露禁用状态。
 
-<<< ../../../crates/base/examples/showcase/components/button.rs{rust}
+## 注意事项
 
-The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
-
-## Accessibility
-
-Provide an accessible name, preserve keyboard activation, and expose disabled state.
-
-## Notes
-
-Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.
+在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。

@@ -1,317 +1,57 @@
 ---
 title: Scrollbar
-description: Add a styled, animated scrollbar to GPUI scroll views, lists, and custom viewports.
+description: 为 GPUI 滚动视图、列表和自定义视口添加带动画的可定制滚动条。
 order: 24
 ---
 
 # Scrollbar
 
-`Scrollbar` is a custom-painted scrollbar connected to a GPUI scroll handle. It
-supports vertical, horizontal, and two-axis viewports; track clicks; thumb
-dragging; configurable visibility modes; typed paint styles; reduced motion;
-and reversible visibility and width transitions.
+`Scrollbar` 是连接 GPUI 滚动句柄的自绘滚动条，支持纵向、横向和双轴视口、轨道点击、滑块拖动、可配置可见模式、类型化绘制样式、减少动态效果，以及可反向的可见性和宽度过渡。`gpui-base` 负责交互与过渡生命周期，应用或设计系统负责颜色、几何、时序和进入编排。
 
-`gpui-base` owns the interaction and transition lifecycle. Your application or
-design-system layer owns colors, geometry, timing, and entrance choreography.
-
-## Run the example
-
-The native showcase and WASM preview use the same implementation:
+## 运行示例
 
 ```bash
 cargo run -p gpui-base-examples -- scrollbar
 ```
 
-The source is available in
-[`components/scrollbar.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/scrollbar.rs).
+原生与 WASM 共用 [`scrollbar.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/scrollbar.rs)。
 
-## Imports
+## 基本用法
 
-```rust
-use std::time::Duration;
+把 `ScrollHandle` 保存在持久视图状态中，通过 `track_scroll` 连接可滚动内容，并在同一个 `relative()` 容器中叠加 `Scrollbar`。`Scrollbar::new` 启用双轴；单轴使用 `vertical`、`horizontal` 或 `.axis(...)`。滚动条是绝对定位覆盖层，进入动画不会移动内容或命中区域。
 
-use gpui_kit::{div, px, rgb, ScrollHandle, Styled as _};
-use gpui_kit::base::{
-    Scrollbar, ScrollbarAxis, ScrollbarEntrance, ScrollbarMode,
-    ScrollbarMotion, ScrollbarStyles, ScrollbarTheme, Theme,
-};
-```
+## 可见模式
 
-## Basic usage
+- `Scrolling`：滚动或拖动后显示，离开悬停区域后重新计算空闲等待。
+- `Hover`：指针进入轨道后显示。
+- `Always`：始终可见并跳过可见性过渡。
 
-Keep the `ScrollHandle` on persistent view state. Attach it to the scrollable
-content with `track_scroll`, then overlay a `Scrollbar` in the same relative
-container.
+默认静止滑块宽 6 px，滑块悬停或拖动目标宽度为 8 px。隐藏的轨道与滑块不响应点击。
 
-```rust
-pub struct ActivityList {
-    scroll_handle: ScrollHandle,
-}
+## 全局主题与实例覆盖
 
-impl ActivityList {
-    pub fn new() -> Self {
-        Self {
-            scroll_handle: ScrollHandle::new(),
-        }
-    }
+使用 `ScrollbarStyles` 的 `track`、`track_hover`、`track_active`、`thumb`、`thumb_hover` 和 `thumb_active` builder 设置外观；使用 `ScrollbarMotion` 配置 `idle`、`enter`、`exit`、`expand` 以及 `ScrollbarEntrance`。再把它们装入 `Theme::global_mut(cx).scrollbar = ScrollbarTheme::new().with_mode(...).with_motion(...).with_styles(...)`。字段保持私有，可通过 reader 查询。单个实例的 `.styles(...)` 优先于全局主题。
 
-    fn render_list(&self) -> impl gpui_kit::IntoElement {
-        div()
-            .relative()
-            .size_full()
-            .overflow_scroll()
-            .track_scroll(&self.scroll_handle)
-            .child(div().children((1..=100).map(|row| {
-                div().h_8().px_2().child(format!("Activity {row}"))
-            })))
-            .child(Scrollbar::new(&self.scroll_handle))
-    }
-}
-```
+## 动画行为
 
-`Scrollbar::new` enables both axes. Use an axis-specific constructor when the
-container scrolls in only one direction:
+Base 不附带产品动画。默认仅有 2 秒行为性空闲等待，进入、退出和展开时长均为零。`Fade` 原地淡入；`SlideAndFade` 让纵向滚动条从右侧、横向滚动条从底部进入。被中断的过渡从当前视觉值反向；零时长立即采用目标值。GPUI 的减少动态效果偏好也会把可见性和宽度时长降为零。
 
-```rust
-Scrollbar::vertical(&scroll_handle);
-Scrollbar::horizontal(&scroll_handle);
+## 自定义视口与句柄
 
-Scrollbar::new(&scroll_handle).axis(ScrollbarAxis::Vertical);
-```
+默认视口来自 `ScrollbarHandle::viewport_bounds`。组合控件可用 `.viewport_bounds(bounds)` 指定绘制视口，或 `.viewport_from_layout()` 使用覆盖层布局；只有句柄无法报告完整范围时才用 `.scroll_size(...)` 覆盖内容尺寸。`ScrollHandle`、`UniformListScrollHandle` 和 `ListState` 已实现 `ScrollbarHandle`；自定义容器需实现视口、偏移、设置偏移和内容尺寸，必要时实现 `start_drag` / `end_drag`。
 
-The scrollbar is an absolute overlay. Its layout and hitboxes stay fixed while
-the painted track and thumb animate, so entrance motion does not move content or
-change the interaction geometry.
+## 稳定身份
 
-## Visibility modes
+构造器默认从调用位置派生 ID。同一调用位置生成多个独立滚动条时，应使用 `.id(("activity-list", panel_id))` 提供稳定 ID，以跨渲染保留可见性和宽度动画状态。
 
-Set a mode on one scrollbar, or omit `.mode(...)` to use the global
-`ScrollbarTheme` mode.
+## 完整示例
 
-```rust
-Scrollbar::vertical(&scroll_handle).mode(ScrollbarMode::Scrolling);
-Scrollbar::vertical(&scroll_handle).mode(ScrollbarMode::Hover);
-Scrollbar::vertical(&scroll_handle).mode(ScrollbarMode::Always);
-```
+<<< ../../../../crates/base/examples/showcase/components/scrollbar.rs{rust}
 
-| Mode        | Behavior                                                                                                                                                              |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Scrolling` | Appears after scrolling or dragging. A visible scrollbar stays visible while hovered; leaving starts a fresh idle hold. Hover cannot reveal a fully hidden scrollbar. |
-| `Hover`     | Appears when the pointer enters the scrollbar track.                                                                                                                  |
-| `Always`    | Remains visible and skips visibility transitions.                                                                                                                     |
+## 可访问性与交互检查
 
-All modes use a 6 px resting thumb by default. Track hover keeps that width.
-Thumb hover and active dragging target the 8 px active width. Width changes use
-the configured `expand` duration.
-
-Hidden track and thumb clicks are ignored. In `Scrolling` mode, a hidden thumb
-also does not retain a latent hover state that could expand it on the next
-scroll.
-
-## Configure the global theme
-
-`ScrollbarTheme` uses private fields with consuming builders and readers. Set
-it during application initialization or when your design-system theme changes.
-
-```rust
-fn install_scrollbar_theme(cx: &mut gpui_kit::App) {
-    let styles = ScrollbarStyles::default()
-        .track(|style| {
-            style
-                .width(px(16.))
-                .bg(rgb(0x000000).alpha(0.08))
-        })
-        .track_hover(|style| {
-            style.bg(rgb(0x000000).alpha(0.12))
-        })
-        .track_active(|style| {
-            style.bg(rgb(0x000000).alpha(0.16))
-        })
-        .thumb(|style| {
-            style
-                .width(px(6.))
-                .inset(px(4.))
-                .radius(px(3.))
-                .min_length(px(48.))
-                .bg(rgb(0x737373))
-        })
-        .thumb_hover(|style| {
-            style.width(px(8.)).bg(rgb(0x525252))
-        })
-        .thumb_active(|style| {
-            style.width(px(8.)).bg(rgb(0x404040))
-        });
-
-    let motion = ScrollbarMotion::default()
-        .with_idle(Duration::from_secs(2))
-        .with_enter(Duration::from_millis(300))
-        .with_exit(Duration::from_millis(500))
-        .with_expand(Duration::from_millis(300))
-        .with_entrance(ScrollbarEntrance::Fade)
-        .with_thumb_hover_entrance(ScrollbarEntrance::SlideAndFade);
-
-    Theme::global_mut(cx).scrollbar = ScrollbarTheme::new()
-        .with_mode(ScrollbarMode::Scrolling)
-        .with_motion(motion)
-        .with_styles(styles);
-}
-```
-
-The same values can be inspected without exposing the theme's fields:
-
-```rust
-let scrollbar = &Theme::global(cx).scrollbar;
-let mode = scrollbar.mode();
-let motion = scrollbar.motion();
-let styles = scrollbar.styles();
-```
-
-## Motion behavior
-
-Base ships without product motion. `ScrollbarMotion::default()` uses a 2-second
-behavioral idle hold, but its `enter`, `exit`, and `expand` durations are zero.
-An application that does not install motion therefore gets immediate visibility
-and width changes.
-
-The example theme above produces this choreography:
-
-| Trigger                               | Entrance                                                         |
-| ------------------------------------- | ---------------------------------------------------------------- |
-| Scroll in `Scrolling` or `Hover` mode | `entrance`: fade in place                                        |
-| Track hover in `Hover` mode           | `entrance`: fade in place                                        |
-| Thumb hover in `Hover` mode           | `thumb_hover_entrance`: slide from the nearest edge while fading |
-| `Always` mode                         | Immediate; visibility motion is skipped                          |
-
-For `SlideAndFade`, a vertical scrollbar enters from the right and a horizontal
-scrollbar enters from the bottom. Opacity uses linear entrance progress;
-position uses cubic ease-out. Exit opacity and position use cubic ease-in.
-
-An interrupted transition samples its current opacity and position before
-changing direction. A zero duration adopts the target immediately, including
-when a transition is already running.
-
-GPUI's reduced-motion preference also sets visibility and width durations to
-zero. You do not need a separate reduced-motion theme.
-
-## Per-instance styles
-
-Use `.styles(...)` to override the global styles for one scrollbar. Instance
-styles take precedence over theme defaults.
-
-```rust
-Scrollbar::vertical(&scroll_handle).styles(|styles| {
-    styles
-        .track(|style| style.width(px(14.)).bg(rgb(0xf5f5f5)))
-        .track_hover(|style| style.bg(rgb(0xe5e5e5)))
-        .thumb(|style| {
-            style
-                .width(px(6.))
-                .inset(px(3.))
-                .radius(px(3.))
-                .min_length(px(40.))
-                .bg(rgb(0x737373))
-        })
-        .thumb_hover(|style| style.width(px(8.)).bg(rgb(0x525252)))
-        .thumb_active(|style| style.width(px(8.)).bg(rgb(0x404040)))
-})
-```
-
-`ScrollbarTrackStyle` supports `bg`, `border_color`, and `width`.
-`ScrollbarThumbStyle` supports `bg`, `width`, `inset`, `radius`, and
-`min_length`.
-
-## Custom viewport geometry
-
-The viewport normally comes from `ScrollbarHandle::viewport_bounds`. Two
-overrides support composite or custom-painted controls:
-
-```rust
-Scrollbar::vertical(&scroll_handle)
-    .viewport_bounds(editor_content_bounds);
-
-Scrollbar::vertical(&scroll_handle)
-    .viewport_from_layout();
-```
-
-Use `viewport_bounds` when your painted viewport differs from the handle's
-layout bounds. Use `viewport_from_layout` when a positioned overlay container
-already represents the exact viewport, such as a table body below a fixed
-header.
-
-Override the content size only when the handle cannot report the complete
-scrollable extent:
-
-```rust
-Scrollbar::vertical(&scroll_handle)
-    .scroll_size(gpui_kit::size(px(800.), px(4_000.)));
-```
-
-## Custom scroll handles
-
-`ScrollHandle`, `UniformListScrollHandle`, and `ListState` implement
-`ScrollbarHandle`. Custom scroll containers can implement the same trait:
-
-```rust
-use gpui_kit::{Bounds, Pixels, Point, Size};
-use gpui_kit::base::ScrollbarHandle;
-
-impl ScrollbarHandle for MyScrollState {
-    fn viewport_bounds(&self) -> Bounds<Pixels> {
-        self.viewport_bounds()
-    }
-
-    fn offset(&self) -> Point<Pixels> {
-        self.offset()
-    }
-
-    fn set_offset(&self, offset: Point<Pixels>) {
-        self.set_offset(offset);
-    }
-
-    fn content_size(&self) -> Size<Pixels> {
-        self.content_size()
-    }
-
-    fn start_drag(&self) {
-        self.set_scrollbar_dragging(true);
-    }
-
-    fn end_drag(&self) {
-        self.set_scrollbar_dragging(false);
-    }
-}
-```
-
-`start_drag` and `end_drag` are optional. Use them when the scroll container
-needs to suspend snapping, selection, or another behavior during thumb drag.
-Only the actively dragged axis receives `end_drag` on mouse-up.
-
-## Stable identity
-
-`Scrollbar::new`, `vertical`, and `horizontal` derive an element ID from their
-call site. Set an explicit stable ID when the same call site produces multiple
-independent scrollbars:
-
-```rust
-Scrollbar::vertical(&scroll_handle).id(("activity-list", panel_id));
-```
-
-A stable identity preserves retained visibility and width animation state across
-renders.
-
-## Complete showcase source
-
-The runnable example is embedded directly from the shared Rust source:
-
-<<< ../../../crates/base/examples/showcase/components/scrollbar.rs{rust}
-
-## Accessibility and interaction checklist
-
-- Keep wheel, trackpad, and keyboard scrolling available on the underlying
-  viewport.
-- Preserve the default full-track interaction hitbox even when the painted
-  thumb is narrow.
-- Give the thumb adequate contrast in normal, hover, and active states.
-- Do not move layout or hitboxes to implement entrance animation.
-- Test `Scrolling`, `Hover`, and `Always` with reduced motion enabled.
-- Test vertical, horizontal, and two-axis overflow independently.
+- 保留底层视口的滚轮、触控板和键盘滚动。
+- 即使绘制的滑块很窄，也保留完整轨道命中区域。
+- 验证普通、悬停和活动状态对比度。
+- 动画不要移动布局或命中区域。
+- 在减少动态效果下分别测试三种模式以及纵向、横向和双轴溢出。

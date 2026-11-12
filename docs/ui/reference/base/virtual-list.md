@@ -1,30 +1,20 @@
 ---
 title: VirtualList
-description: Render a hundred thousand differently sized rows by drawing only the ones on screen.
+description: 只绘制屏幕内项目，流畅呈现十万条不同尺寸的行。
 order: 5
 example: virtual-list
 exampleKind: base
 ---
 
-# Virtual List
+# VirtualList
 
-Render a list of any length by drawing only the items currently on screen. Unlike `gpui_kit::uniform_list`, **each item may have a different size** — which is what makes it usable for tables with variable row heights, chat transcripts, and outline trees.
+Virtual List 只绘制当前屏幕内的项目，因此可处理任意长度的列表。不同于 `gpui_kit::uniform_list`，每一项可以有不同尺寸，适合可变行高表格、聊天记录和大纲树。它属于基础设施而不是带外观的组件：你预先提供尺寸，再提供渲染范围的闭包。
 
-Virtual List is infrastructure rather than a component: it has no appearance of its own, contributes no chrome, and imposes nothing on the items you return. You give it the sizes up front and a closure that renders a range.
+## 为什么要预先提供尺寸
 
-## Why sizes up front
+虚拟化必须在不渲染项目的情况下知道总范围和可见项。`uniform_list` 用统一尺寸换取零逐项数据；边滚动边测量会造成滚动条跳动；`VirtualList` 用预先提供的逐项尺寸换取精确偏移和稳定滚动条。无法预先精确测量时可使用合理估算，或固定行高并裁剪内容。
 
-Virtualization needs to know the total extent of the list and which items intersect the viewport **without rendering anything**. Two designs solve this:
-
-| Approach                 | How                                                        | Cost                                                                          |
-| ------------------------ | ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `gpui_kit::uniform_list` | Every item is the same size, so offsets are multiplication | No per-item data, but no variable sizes                                       |
-| Measure as you scroll    | Render, measure, correct                                   | Scrollbar jumps; scroll position drifts                                       |
-| **`VirtualList`**        | You supply every item's size                               | Exact offsets and a stable scrollbar, at the cost of knowing sizes in advance |
-
-The third is why `item_sizes` is a required argument rather than a callback. If your items are genuinely unmeasurable until drawn, compute a good estimate, or use a fixed row height and let content clip.
-
-## Get started
+## 开始使用
 
 ```rust
 use std::rc::Rc;
@@ -32,116 +22,44 @@ use gpui_kit::base::{v_virtual_list, VirtualListScrollHandle};
 use gpui_kit::{px, size};
 
 let sizes = Rc::new(vec![size(px(280.), px(32.)); 100_000]);
-
-v_virtual_list(
-    cx.entity(),
-    "customers",
-    sizes,
-    |_this, range, _window, _cx| {
-        range
-            .map(|ix| div().h_8().px_2().child(format!("Customer {ix}")))
-            .collect()
-    },
-)
+v_virtual_list(cx.entity(), "customers", sizes, |_this, range, _window, _cx| {
+    range.map(|ix| div().h_8().px_2().child(format!("Customer {ix}"))).collect()
+})
 .track_scroll(&self.scroll_handle)
 .size_full()
 ```
 
-The closure is handed a `Range<usize>` — only the visible slice, plus a small overdraw — and returns one element per index in that range. It receives `&mut V` for the entity you passed, so it can read your data without cloning it into the closure.
+闭包只收到可见范围及少量超绘制，并为每个索引返回一个元素。横向列表使用 `h_virtual_list`。
 
-Use `h_virtual_list` for a horizontal list; everything else is identical.
+## 尺寸契约
 
-## The size contract
+- 纵向列表只读取 `height`，横向列表只读取 `width`。
+- 交叉轴通过布局一个项目测量，默认使用第 0 项；不具代表性时调用 `.with_item_to_measure_index(3)`。
+- `item_sizes.len()` 就是项目数，必须与数据一致。
 
-Three rules, and breaking any of them shows up as misplaced items rather than a panic.
+尺寸表使用 `Rc<Vec<Size<Pixels>>>`，应保存在 entity 中并只克隆句柄，不要在 `render` 中重建。
 
-**Only one dimension is read.** A vertical list uses each `Size`'s `height` and ignores its `width`; a horizontal list uses `width` and ignores `height`. The value you pass for the unused axis is free.
+## 滚动与滚动条
 
-**The cross axis is measured, not declared.** A vertical list gets its width by laying out one item and measuring it — by default item 0. If your first item is not representative (an unusually short label, say), point it at one that is:
+`VirtualListScrollHandle` 持有跨渲染的滚动位置，支持 `scroll_to_item(index, ScrollStrategy::Top)`、`scroll_to_bottom()` 和 `base_handle()`。它实现了 `ScrollbarHandle`，可直接传给 `Scrollbar::vertical(&self.scroll)`；外层容器需要 `relative()`。
 
-```rust
-v_virtual_list(entity, "rows", sizes, render)
-    .with_item_to_measure_index(3)
-```
+## 尺寸行为与热路径
 
-**`item_sizes.len()` is the item count.** The list renders exactly that many items; there is no separate count argument. If the vector disagrees with your data, the extra indices are still requested from your closure.
+`ListSizingBehavior::Auto`（默认）使用父级提供的空间；`Infer` 根据项目推导尺寸。虚拟列表必须放在有边界的父级中。可见范围变化的每一帧都会运行渲染闭包，因此其中不要做 I/O、排序或过滤，也不要为每行创建持久 GPUI entity。元素 ID 应来自稳定数据键或项目索引，状态更新放在回调中并调用 `cx.notify()`。
 
-`Rc<Vec<Size<Pixels>>>` is shared rather than owned so that rebuilding the element every frame does not reallocate the size table. Keep the `Rc` in your entity and clone the handle, rather than constructing the vector inside `render`.
+每帧工作量与可见项目数而非总数成正比；只有尺寸表随总数增长。大量统一高度项目更适合 `gpui_kit::uniform_list`。
 
-## Scrolling
-
-`VirtualListScrollHandle` owns the scroll position and survives re-renders, so it belongs in your entity, not in `render`.
-
-```rust
-struct CustomerList {
-    scroll: VirtualListScrollHandle,
-}
-
-// Jump to an item
-self.scroll.scroll_to_item(4_200, ScrollStrategy::Top);
-
-// Follow a growing list
-self.scroll.scroll_to_bottom();
-```
-
-`scroll_to_item` takes a `ScrollStrategy` — `Top`, `Center`, or `Bottom` — and works on indices that have never been rendered, because the offset comes from the size table rather than from measurement. `base_handle()` exposes the underlying GPUI `ScrollHandle` when you need it.
-
-Attach the handle with `.track_scroll(&handle)`.
-
-## With a scrollbar
-
-`VirtualListScrollHandle` implements `ScrollbarHandle`, so the base `Scrollbar` reads it directly. The list draws no scrollbar of its own.
-
-```rust
-div()
-    .relative()
-    .child(
-        v_virtual_list(cx.entity(), "rows", sizes, render)
-            .track_scroll(&self.scroll)
-            .size_full(),
-    )
-    .child(Scrollbar::vertical(&self.scroll))
-```
-
-The container needs `relative()` because the scrollbar positions itself against it.
-
-## Sizing behavior
-
-`with_sizing_behavior` controls whether the list computes a size of its own:
-
-- `ListSizingBehavior::Auto` (default) — the list does not calculate a fixed size, and takes the space its parent gives it.
-- `ListSizingBehavior::Infer` — the list calculates its size from its items.
-
-The default plus a bounded parent is what almost every layout wants. A virtual list inside an unbounded parent has nothing to virtualize against, so it would try to lay out every item.
-
-## The render closure
-
-The closure runs on **every frame that the visible range changes**, so treat it as a hot path:
-
-- Do no I/O, sorting, or filtering inside it. Keep the prepared data in your entity and index into it.
-- Return elements, not entities. Creating a GPUI entity per row defeats virtualization — the entity outlives the frame, so a hundred thousand rows would create a hundred thousand entities.
-- Element ids, if you set them, should derive from the item index or a stable key, not from position within the returned vector.
-
-State lives outside the closure. Update it in your own callbacks and call `cx.notify()`; do not mutate it during render.
-
-## What it costs
-
-Work per frame is proportional to the number of **visible** items, not total items — the example on this page holds 100,000 rows and draws about a dozen. The size table is the one part that scales with the total: it is one `Size<Pixels>` per item, held once behind an `Rc`.
-
-The tradeoff is that the size table must exist before the first frame. For a million rows of uniform height that is a megabyte of sizes for information a single number could carry — that is the case `gpui_kit::uniform_list` exists for, and it is the better choice there.
-
-## Complete Rust example
+## 完整 Rust 示例
 
 ```bash
 cargo run -p gpui-base-examples -- virtual-list
 ```
 
-<<< ../../crates/base/examples/showcase/components/virtual_list.rs{rust}
+<<< ../../../crates/base/examples/showcase/components/virtual_list.rs{rust}
 
-## Checklist
+## 检查清单
 
-- Hold `item_sizes` and the scroll handle in your entity; rebuild neither during render.
-- Keep `item_sizes.len()` equal to your data length.
-- Point `with_item_to_measure_index` at a representative item if item 0 is not one.
-- Give the list a bounded parent, and `relative()` on that parent if you add a scrollbar.
-- Preserve logical order, item counts, and stable identity so assistive technology sees a coherent list across virtualization.
+- 在 entity 中保存尺寸表和滚动句柄。
+- 保持尺寸表与数据长度一致，并选择有代表性的测量项。
+- 提供有边界的父级；添加滚动条时父级使用 `relative()`。
+- 保持逻辑顺序、项目数和稳定身份，让辅助技术获得连贯列表。

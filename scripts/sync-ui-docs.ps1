@@ -30,8 +30,8 @@ $DirSets = @(
     @{ Up = "website/component";               Dst = "docs/ui/reference/component" }
     @{ Up = "website/base";                    Dst = "docs/ui/reference/base" }
     @{ Up = "website/shell";                   Dst = "docs/ui/reference/shell" }
-    @{ Up = "skills/gpui-kit";                 Dst = ".agents/skills/gpui-kit" }
-    @{ Up = "skills/gpui-kit-design-guides";   Dst = ".agents/skills/gpui-kit-design-guides" }
+    @{ Up = "skills/gpui-kit";                 Dst = "skills/gpui-kit" }
+    @{ Up = "skills/gpui-kit-design-guides";   Dst = "skills/gpui-kit-design-guides" }
 )
 $FileSets = @(
     @{ Up = "docs/ARCHITECTURE.md";            Dst = "docs/ui/internals/ARCHITECTURE.md" }

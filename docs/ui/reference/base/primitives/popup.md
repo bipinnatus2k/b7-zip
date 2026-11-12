@@ -1,51 +1,47 @@
 ---
 title: Popup
-description: A low-level trigger and anchored floating-content host.
+description: 底层触发器与锚定浮动内容宿主。
 order: 22
 ---
 
 # Popup
 
-`Popup` owns trigger measurement, anchor positioning, deferred rendering, and window-edge snapping. The application owns open state, content, appearance, and motion. Higher-level primitives such as Popover build on the same floating-surface ideas.
+底层触发器与锚定浮动内容宿主。
 
-## Example
+和所有 GPUI Base 原语一样，Popup 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
 
-The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
+## 示例
+
+原生示例和页面上方的 WASM 预览共用同一份实现：
 
 ```bash
 cargo run -p gpui-base-examples -- popup
 ```
 
-## Import
+## 导入
 
 ```rust
-use gpui_kit::base::Popup;
+use gpui_kit::base::{Popup};
 ```
 
-## Anatomy and API
+## 结构与 API
 
-The example composes `Popup`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
+示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/popup.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/popup.rs)，原生与浏览器预览编译的是同一文件。
 
-The authoritative module is [`components/popup.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/popup.rs). Native and browser previews compile this same file.
+## 状态与事件
 
-## State and events
+应用负责打开状态和关闭策略；Popup 负责锚定及浮层结构。
 
-The caller owns trigger, anchor, open state, content, and dismissal policy.
+受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
 
-Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
+## 完整 Rust 示例
 
-## Complete Rust example
+<<< ../../../../crates/base/examples/showcase/components/popup.rs{rust}
 
-The complete implementation used by the runnable showcase is embedded directly from Rust source:
+## 可访问性
 
-<<< ../../../crates/base/examples/showcase/components/popup.rs{rust}
+根据所组合控件补充正确角色、名称、焦点管理与 Escape 关闭行为。
 
-The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
+## 注意事项
 
-## Accessibility
-
-The caller must supply suitable menu, listbox, or dialog semantics and focus policy.
-
-## Notes
-
-Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.
+在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。

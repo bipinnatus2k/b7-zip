@@ -1,23 +1,20 @@
 ---
 title: Textarea
-description: An unstyled multi-line text field with fixed rows or auto-grow behavior.
+description: 支持固定行数或自动增高的无样式多行文本框。
 order: 15
 ---
 
 # Textarea
 
-`Textarea` is for ordinary multi-line text. Its interface stays focused on text
-entry: rows, wrapping, auto-grow, value updates, insertion, replacement, and
-cursor position. Code-editor concepts are intentionally kept on
-[`Editor`](./editor.md).
+`Textarea` 用于普通多行文本，接口聚焦于行数、换行、自动增高、值更新、插入、替换和光标位置。代码编辑器概念由 [`Editor`](./editor.md) 提供。
 
-## Import
+## 导入
 
 ```rust
 use gpui_kit::base::input::{InputEvent, Textarea, TextareaState};
 ```
 
-## Fixed rows
+## 固定行数
 
 ```rust
 let notes = cx.new(|cx| {
@@ -26,14 +23,12 @@ let notes = cx.new(|cx| {
         .placeholder("Notes")
         .default_value("First line\nSecond line")
 });
-
 Textarea::new(&notes)
 ```
 
-## Auto-grow
+## 自动增高
 
-The textarea grows between the supplied minimum and maximum row counts. Once it
-reaches the maximum, its content scrolls.
+文本框会在指定的最小与最大行数之间增长；达到最大值后内容改为滚动。
 
 ```rust
 let message = cx.new(|cx| {
@@ -41,41 +36,32 @@ let message = cx.new(|cx| {
         .auto_grow(2, 8)
         .placeholder("Write a message")
 });
-
 Textarea::new(&message)
 ```
 
-## Editing the value
+## 编辑值
 
 ```rust
-notes.update(cx, |state, cx| {
-    state.insert("Appended text", window, cx);
-});
-
+notes.update(cx, |state, cx| state.insert("Appended text", window, cx));
 let cursor = notes.read(cx).cursor_position(cx);
 let value = notes.read(cx).value();
 ```
 
-Use `soft_wrap(false)` when visual wrapping is undesirable. Set
-`submit_on_enter(true)` only when Enter should submit instead of inserting a
-line break. `TextareaState` emits the same `InputEvent` variants as `InputState`.
+不希望视觉换行时使用 `soft_wrap(false)`。只有 Enter 应提交而非换行时才设置 `submit_on_enter(true)`。`TextareaState` 发出与 `InputState` 相同的 `InputEvent`。
 
-## Presentation
+## 表现
 
-The control is unstyled. Your design system supplies the frame, height, colors,
-padding, and `InputEditorStyle`. For a styled control, see the
-[`gpui-component` Textarea](../../component/textarea.md).
+该控件没有产品样式；边框、高度、颜色、内边距和 `InputEditorStyle` 由设计系统提供。现成样式控件参见 [`gpui-component` Textarea](../../component/textarea.md)。
 
-## Runnable example
+## 可运行示例
 
 ```bash
 cargo run -p gpui-base-examples -- textarea
 ```
 
-## Atomic inline tokens
+## 原子行内 token
 
-Use tokens for mentions or references that users select and delete as a whole.
-Insert one through the TextareaState you already use for this control:
+需要让用户整块选中、删除人员提及或资源引用时，可以使用 token。通过已有的 TextareaState 插入：
 
 ```rust
 use gpui_kit::base::input::InlineToken;
@@ -85,19 +71,10 @@ notes.update(cx, |state, cx| {
         InlineToken::new("person-1", "@alice").with_label("Alice"),
         window,
         cx,
-    ).expect("valid reference");
+    ).expect("有效的引用");
 });
 ```
 
-Tokens display as unstyled labels. Use the `token` slot to supply your own single-row
-element and `on_token_click` to open a reference. Use `on_token_hover` to report
-pointer entry and exit (`InlineTokenHoverEvent::is_hovered`) without selecting or
-editing, for tooltips or previews; disabled tokens never report hover entry, but
-disabling a hovered token sends its exit. Copy and `value()` return the
-real text, such as `@alice`. Save drafts with `content()` and restore them with
-`set_value(content)` to keep their references.
+token 默认显示为无装饰标签。通过 `token` 槽位提供自己的单行元素，通过 `on_token_click` 打开引用。通过 `on_token_hover` 上报指针进入与离开（`InlineTokenHoverEvent::is_hovered`），不选中、不编辑，可用于提示或预览；禁用 token 从不上报悬停进入，但禁用正在悬停的 token 会发送其退出事件。复制和 `value()` 返回 `@alice` 这样的真实文本。用 `content()` 保存草稿、`set_value(content)` 恢复草稿，可以保留其中的引用。
 
-See [Input's token examples](../../component/input.md#atomic-inline-tokens) for
-custom rendering, draft restoration and range units. Import the data types from
-`gpui_kit::base::input`. In JavaScript, use `TextareaState.new()` from `gpui-base`;
-it provides the same token methods.
+自定义展示、草稿恢复和范围单位见 [Input 的 token 示例](../../component/input.md#原子行内-token)。数据类型从 `gpui_kit::base::input` 导入。JavaScript 使用 `gpui-base` 中的 `TextareaState.new()`，它提供相同的 token 方法。

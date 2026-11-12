@@ -1,53 +1,47 @@
 ---
 title: Switch
-description: A controlled on/off control with separately styleable track and thumb.
+description: 轨道和滑块可分别设置样式的受控开关。
 order: 28
 ---
 
 # Switch
 
-A controlled on/off control with separately styleable track and thumb.
+轨道和滑块可分别设置样式的受控开关。
 
-Like every `gpui-base` primitive, Switch supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
+和所有 GPUI Base 原语一样，Switch 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
 
-## Example
+## 示例
 
-The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
+原生示例和页面上方的 WASM 预览共用同一份实现：
 
 ```bash
 cargo run -p gpui-base-examples -- switch
 ```
 
-## Import
+## 导入
 
 ```rust
 use gpui_kit::base::{Switch, SwitchThumb, SwitchTrack};
 ```
 
-## Anatomy and API
+## 结构与 API
 
-The example composes `Switch`, `SwitchThumb`, `SwitchTrack`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
+示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/switch.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/switch.rs)，原生与浏览器预览编译的是同一文件。
 
-The authoritative module is [`components/switch.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/switch.rs). Native and browser previews compile this same file.
+## 状态与事件
 
-## State and events
+父级保存开关值，激活后切换并重新渲染。
 
-Pass the controlled boolean to `checked`; `on_change` emits the requested next value.
+受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
 
-Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
+## 完整 Rust 示例
 
-## Complete Rust example
+<<< ../../../../crates/base/examples/showcase/components/switch.rs{rust}
 
-The complete implementation used by the runnable showcase is embedded directly from Rust source:
+## 可访问性
 
-<<< ../../../crates/base/examples/showcase/components/switch.rs{rust}
+提供标签，使用开关语义并暴露当前开启和禁用状态。
 
-The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
+## 注意事项
 
-## Accessibility
-
-Label the setting, expose checked state, and keep the accessible name stable.
-
-## Notes
-
-Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.
+在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。

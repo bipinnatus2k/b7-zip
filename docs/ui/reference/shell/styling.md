@@ -1,13 +1,13 @@
 ---
 title: Styling
-description: The fluent style surface, length and colour grammars, semantic theme tokens, and hover / active / focus styles.
+description: 流式样式接口、长度与颜色语法、语义主题 token，以及 hover / active / focus 状态样式。
 order: 5
 maturity: [preview]
 ---
 
 # Styling
 
-The script owns presentation, so this is where most of an application's code goes. Every element accepts the same style surface, written as one fluent chain — exactly what the Rust side writes:
+呈现权在脚本，所以一个应用的大部分代码都写在这里。所有元素接受同一套样式接口，写成一条流式链——与 Rust 侧写的一模一样：
 
 ```js
 render(cx) {
@@ -16,40 +16,40 @@ render(cx) {
 ```
 
 ```rust
-// The same thing in Rust, on gpui-base.
+// 同一件事，Rust 侧、基于 gpui-base。
 v_flex().size_full().bg(surface).p(px(12.)).gap(px(8.)).rounded(px(6.))
 ```
 
-## Two halves, one surface
+## 统一的样式 API
 
-The style surface has two halves, and they exist for different reasons.
+所有样式方法都通过同一套链式 API 调用。根据 GPUI 是否能够自动导出方法信息，实现分为以下两类。
 
-**No-argument methods come from GPUI's reflection table.** `flex_col`, `items_center`, `gap_2`, `rounded_md`, `text_sm`, `size_full`, `font_semibold`, `truncate`, `cursor_pointer` — the whole family, obtained from `gpui_kit::base::styled_ext_reflection_methods` and `gpui_kit::styled_reflection::methods` with no maintenance at all. Not one of these names is written down anywhere in the runtime. When upstream GPUI adds a style method, the script surface has it, and so does the generated `gpui-kit.d.ts`.
+**无参方法来自 GPUI 的反射表。** `flex_col`、`items_center`、`gap_2`、`rounded_md`、`text_sm`、`size_full`、`font_semibold`、`truncate`、`cursor_pointer`——整个家族都取自 `gpui_kit::base::styled_ext_reflection_methods` 与 `gpui_kit::styled_reflection::methods`，零维护成本。这些名字没有一个写在运行时的任何地方。上游 GPUI 新增一个样式方法，脚本接口就有了，生成的 `gpui-kit.d.ts` 也有了。
 
-The build these pages were written against exposes **3,148** of them. It is however many `fn(self) -> Self` style methods GPUI currently has, and it moves when GPUI moves. `gpui-shell types` prints the exact figure for your build.
+本文写作时的这次构建里有 **3,148** 个。这个数字就是 GPUI 当前有多少个 `fn(self) -> Self` 形态的样式方法，GPUI 变它就变。`gpui-shell types` 会打印你这次构建的准确数字。
 
-**Methods that take arguments cannot be reflected**, so there are **57** of them bound by hand. That list is the one hand-maintained table in the styling layer, and it is deliberately small.
+**有参方法无法被反射**，所以有 **57** 个是手工绑定的。这份列表是样式层里唯一手工维护的表，而且刻意保持很小。
 
-The two halves never overlap: a name is in one or the other, and a test fails the build if a name ever lands in both.
+两类方法不会重名。测试会检查每个名字只出现一次，发现冲突时直接让构建失败。
 
-## Lengths
+## 长度
 
-A bare number is pixels. A string carries its unit.
+裸数字是像素。字符串自带单位。
 
 ```js
 .p(12)          // 12px
-.w("50%")       // half the parent
+.w("50%")       // 父容器的一半
 .h("auto")
 .gap("0.5rem")
 ```
 
-Which of those a given method accepts follows **its Rust signature**, because that signature is what rejects the bad ones. GPUI has three length types nested inside each other, and the runtime keeps the distinction rather than flattening it:
+某个方法接受其中哪些，取决于**它的 Rust 签名**——因为正是那个签名在拒绝不合法的形式。GPUI 有三种互相嵌套的长度类型，运行时保留了这个区分而没有把它拍平：
 
-| Type             | Accepts                                           | Rejects               |
-| ---------------- | ------------------------------------------------- | --------------------- |
-| `Length`         | a number, `"12px"`, `"1.5rem"`, `"50%"`, `"auto"` | —                     |
-| `DefiniteLength` | a number, `"12px"`, `"1.5rem"`, `"50%"`           | `"auto"`              |
-| `AbsoluteLength` | a number, `"12px"`, `"1.5rem"`                    | percentages, `"auto"` |
+| 类型             | 接受                                          | 拒绝             |
+| ---------------- | --------------------------------------------- | ---------------- |
+| `Length`         | 数字、`"12px"`、`"1.5rem"`、`"50%"`、`"auto"` | —                |
+| `DefiniteLength` | 数字、`"12px"`、`"1.5rem"`、`"50%"`           | `"auto"`         |
+| `AbsoluteLength` | 数字、`"12px"`、`"1.5rem"`                    | 百分比、`"auto"` |
 
 ```text
 `p` cannot be "auto"; it expects a definite length such as 12 or "50%"
@@ -60,78 +60,78 @@ Which of those a given method accepts follows **its Rust signature**, because th
 percentages and "auto" are not allowed here
 ```
 
-`"auto"` padding and a percentage radius have no meaning in the layout engine underneath, and a runtime that accepted them would have to invent one.
+`"auto"` 的内边距和百分比的圆角，在底层布局引擎里没有含义；接受它们的运行时就必须自己发明一个含义。
 
-### The parametric methods
+### 有参方法一览
 
-| Family     | Methods                                                                    | Argument         |
-| ---------- | -------------------------------------------------------------------------- | ---------------- |
-| Size       | `w` `h` `size` `min_w` `min_h` `min_size` `max_w` `max_h` `max_size`       | `Length`         |
-| Padding    | `p` `px` `py` `pt` `pb` `pl` `pr`                                          | `DefiniteLength` |
-| Margin     | `m` `mx` `my` `mt` `mb` `ml` `mr`                                          | `Length`         |
-| Position   | `inset` `top` `bottom` `left` `right`                                      | `Length`         |
-| Flex       | `gap` `gap_x` `gap_y`                                                      | `DefiniteLength` |
-| Flex       | `flex_basis`                                                               | `Length`         |
-| Flex       | `flex_grow` `flex_shrink`                                                  | number           |
-| Border     | `border` `border_t` `border_b` `border_l` `border_r` `border_x` `border_y` | `AbsoluteLength` |
-| Radius     | `rounded` and the `_t` `_b` `_l` `_r` `_tl` `_tr` `_bl` `_br` forms        | `AbsoluteLength` |
-| Paint      | `bg` `text_color` `text_bg` `border_color`                                 | colour           |
-| Paint      | `text_size`                                                                | `AbsoluteLength` |
-| Paint      | `line_height`                                                              | `DefiniteLength` |
-| Typography | `font_family`                                                              | string           |
-| Paint      | `opacity`                                                                  | number           |
+| 家族   | 方法                                                                       | 参数             |
+| ------ | -------------------------------------------------------------------------- | ---------------- |
+| 尺寸   | `w` `h` `size` `min_w` `min_h` `min_size` `max_w` `max_h` `max_size`       | `Length`         |
+| 内边距 | `p` `px` `py` `pt` `pb` `pl` `pr`                                          | `DefiniteLength` |
+| 外边距 | `m` `mx` `my` `mt` `mb` `ml` `mr`                                          | `Length`         |
+| 定位   | `inset` `top` `bottom` `left` `right`                                      | `Length`         |
+| Flex   | `gap` `gap_x` `gap_y`                                                      | `DefiniteLength` |
+| Flex   | `flex_basis`                                                               | `Length`         |
+| Flex   | `flex_grow` `flex_shrink`                                                  | 数字             |
+| 边框   | `border` `border_t` `border_b` `border_l` `border_r` `border_x` `border_y` | `AbsoluteLength` |
+| 圆角   | `rounded` 及 `_t` `_b` `_l` `_r` `_tl` `_tr` `_bl` `_br` 各形式            | `AbsoluteLength` |
+| 绘制   | `bg` `text_color` `text_bg` `border_color`                                 | 颜色             |
+| 绘制   | `text_size`                                                                | `AbsoluteLength` |
+| 绘制   | `line_height`                                                              | `DefiniteLength` |
+| 字体   | `font_family`                                                              | 字符串           |
+| 绘制   | `opacity`                                                                  | 数字             |
 
-`line_height` is the one exception worth memorizing: a **bare number is a multiplier**, not pixels. `line_height(1.45)` means 1.45× the font size, because that is what it means everywhere else in the industry and 1.45px is never what anyone meant. A string still follows the ordinary grammar.
+`line_height` 是唯一值得专门记住的例外：**裸数字是倍数，不是像素**。`line_height(1.45)` 表示字号的 1.45 倍，与 CSS 中不带单位的 `line-height: 1.45`、Rust 中的 `line_height(relative(1.45))` 相同，因为 1.45px 从来不是任何人的意思。字符串仍然走普通的长度语法，所以 `line_height("18px")` 是固定行高。
 
-### What is deliberately not bound
+### 刻意没有绑定的
 
-`shadow`, `cursor`, `text_align`, `text_overflow`, `font_weight` and `scrollbar_width` take Rust structs or enums rather than scalars, and are not exposed as parametric methods. Every one of them has a no-argument form that is reflected and works today: `shadow_sm`, `cursor_pointer`, `text_center`, `truncate`, `font_bold`. A real shadow API belongs with the token work, not as a positional argument list.
+`shadow`、`cursor`、`text_align`、`text_overflow`、`font_weight` 与 `scrollbar_width` 接受的是 Rust 结构体或枚举而不是标量，因此没有作为有参方法暴露。它们每一个都有一个被反射到、今天就能用的无参形式：`shadow_sm`、`cursor_pointer`、`text_center`、`truncate`、`font_bold`。真正的 shadow API 应当与 token 工作一起做，而不是做成一串位置参数。
 
-## Colours
+## 颜色
 
-A colour is normally read from the call-scoped theme. Semantic token name strings remain accepted for compatibility, and hex literals are available for fixed colours:
+颜色通常从调用期主题读取。语义 token 名字符串仍为兼容性保留，固定颜色也可以使用十六进制字面量：
 
 ```js
 render(cx) {
   return element
-    .bg(cx.theme().colors.surface)         // follows the theme
-    .text_color("#1e88e5");    // does not
+    .bg(cx.theme().colors.surface)         // 跟随主题
+    .text_color("#1e88e5");    // 不跟随
 }
 ```
 
-The palette defines seventeen tokens:
+调色板定义了十七个 token：
 
-|           |                                                                      |
-| --------- | -------------------------------------------------------------------- |
-| Ground    | `background`, `foreground`                                           |
-| Surfaces  | `surface`, `surface_foreground`                                      |
-| Emphasis  | `primary`, `primary_foreground`, `secondary`, `secondary_foreground` |
-| Recessive | `muted`, `muted_foreground`                                          |
-| Highlight | `accent`, `accent_foreground`, `selection`                           |
-| Danger    | `destructive`, `destructive_foreground`                              |
-| Chrome    | `border`, `input`, `ring`                                            |
+|      |                                                                      |
+| ---- | -------------------------------------------------------------------- |
+| 基底 | `background`、`foreground`                                           |
+| 表面 | `surface`、`surface_foreground`                                      |
+| 强调 | `primary`、`primary_foreground`、`secondary`、`secondary_foreground` |
+| 弱化 | `muted`、`muted_foreground`                                          |
+| 高亮 | `accent`、`accent_foreground`、`selection`                           |
+| 危险 | `destructive`、`destructive_foreground`                              |
+| 框架 | `border`、`input`、`ring`                                            |
 
-Hex literals accept `#rgb`, `#rrggbb` and `#rrggbbaa`.
+十六进制字面量接受 `#rgb`、`#rrggbb` 与 `#rrggbbaa`。
 
-**Prefer a value from `cx.theme().colors`.** A literal bypasses the theme, and a theme switch will not reach it. The example application makes exactly this point: it follows the visual language of `crates/base/examples/showcase`, which has to write literal colours because Base ships no palette, and reads semantic tokens instead — so the same code follows a theme that the Rust showcase cannot.
+**优先使用 `cx.theme().colors` 中的值。** 字面量绕开了主题，切换主题时不会波及到它。示例应用恰好说明了这一点：它沿用 `crates/base/examples/showcase` 的视觉语言——那份 Rust 示例只能写死颜色，因为 Base 不带调色板——而示例应用读的是语义 token，因此同一份代码能跟随主题，Rust 版的 showcase 做不到。
 
-A mistyped token names the whole set rather than failing vaguely:
+拼错 token 会列出整个集合，而不是含糊地失败：
 
 ```text
 unknown color token `surfacee`; expected one of: background, foreground, surface, … —
 or a #rrggbb literal
 ```
 
-### Where the active tokens come from
+### 当前 token 来自哪里
 
-gpui-shell does not own a palette or theme file format. It reads the active
-`gpui_kit::base::Theme` supplied by the host. A JavaScript application may replace
-that same Base Snapshot with `set_theme({ appearance, tokens })`; theme names
-and any registry remain application state.
+gpui-shell 不拥有调色板或主题文件格式，而是读取 Host 提供的
+`gpui_kit::base::Theme`。JavaScript 应用也可以通过
+`set_theme({ appearance, tokens })` 替换同一份 Base Snapshot；主题名称和
+registry 始终属于应用状态。
 
-## State styles
+## 状态样式
 
-`hover`, `active` and `focus` take a function, which receives a detached element that collects the declarations:
+`hover`、`active` 与 `focus` 接受一个函数，函数收到一个用于收集声明的游离元素：
 
 ```js
 renderSave(cx) {
@@ -146,17 +146,38 @@ renderSave(cx) {
 }
 ```
 
-The function's return value is ignored, so a chain and a block body both work. The declarations inside are the **ordinary style methods** — there is no second grammar for "what a style is", and every length and colour rule above applies unchanged.
+函数的返回值会被忽略，所以链式写法和块状写法都能用。里面写的就是**普通的样式方法**——“什么是样式”没有第二套语法，上面所有长度与颜色规则原样适用。
 
-Two implementation facts leak far enough to be worth knowing:
+有两处实现细节会泄漏到使用者这边，值得知道：
 
-- **`active` and `focus` need a stable element identity.** A plain `div` acquires one lazily, derived from its position in the description, which is stable across renders for a stable tree. `Button`, `Checkbox` and `Input` already have one.
-- **A `Switch` ignores state styles.** The switch root is not the interactive element — its track is — so a state style on it has nowhere to land. The runtime logs a warning saying to style the row around it instead, rather than dropping the declaration silently.
+- **`active` 与 `focus` 需要稳定的元素身份。** 普通 `div` 会按需获得一个，由它在描述中的位置推出；只要树是稳定的，这个身份跨渲染就是稳定的。`Button`、`Checkbox` 与 `Input` 本来就有。
+- **`Switch` 会忽略状态样式。** switch 的根节点不是可交互元素——它的 track 才是——所以挂在根上的状态样式无处落地。运行时会记一条警告，提示改为给它外面那一行加样式，而不是不声不响地丢掉这条声明。
 
-## Scrolling overflow
+### Group hover
 
-Scrolling is element behavior rather than a style declaration. Give the viewport
-a bounded width or height, then choose the axes it owns:
+`hover` 作用于指针下方的那个元素。要在指针悬停在某个祖先元素上时给元素加样式，先用 `group(name)` 给祖先命名，再在它里面的元素上声明 `group_hover(name, declare)`：
+
+```js
+renderRow(row, cx) {
+  return h_flex()
+    .group("row")
+    .justify_between()
+    .child(row.title)
+    .child(
+      div()
+        .text_color(cx.theme().colors.muted_foreground)
+        .opacity(0)
+        .group_hover("row", (style) => style.opacity(1))
+        .child(row.id),
+    );
+}
+```
+
+group hover 跟随同名的最近祖先，所以列表的每一行都可以用同一个名字。它和 `hover` 一样在原生层解析，不执行脚本；它是样式而不是 handler，所以虚拟列表的 item 渲染器也可以声明它。会改变元素尺寸或位置的 group hover 需要稳定的身份 `.id(name)`，因为 GPUI 依据元素自己的状态来布局它；只影响绘制的，比如 opacity 或颜色，则不需要。
+
+## 滚动溢出内容
+
+滚动属于元素行为，不是样式声明。先为 viewport 设置有限的宽度或高度，再指定它负责的滚动方向：
 
 ```js
 v_flex()
@@ -166,19 +187,13 @@ v_flex()
   .children(this.rows.map((row) => row));
 ```
 
-Use `.overflow_scroll()` for both axes, `.overflow_x_scroll()` for horizontal
-scrolling, or `.overflow_y_scroll()` for vertical scrolling. A stable `.id(...)`
-keeps the native scroll position attached to the same viewport across script
-renders.
+`.overflow_scroll()` 同时启用两个方向，`.overflow_x_scroll()` 只启用横向滚动，`.overflow_y_scroll()` 只启用纵向滚动。稳定的 `.id(...)` 会让原生滚动位置在多次脚本 render 之间始终归属于同一个 viewport。
 
-The corresponding `.overflow_scrollbar()`, `.overflow_x_scrollbar()` and
-`.overflow_y_scrollbar()` methods keep the same scrolling behavior and also
-paint gpui-component's native scrollbars. They require a stable `.id(...)` so
-each viewport keeps independent scrollbar and scroll-position state.
+对应的 `.overflow_scrollbar()`、`.overflow_x_scrollbar()` 与 `.overflow_y_scrollbar()` 保持相同的滚动行为，同时绘制 gpui-component 的原生 scrollbar。它们需要稳定的 `.id(...)`，确保每个 viewport 分别保留自己的 scrollbar 与滚动位置状态。
 
-## Theme values
+## 主题值
 
-Read semantic values from the context that is rendering or handling the event:
+从正在 render 或处理事件的 context 读取语义值：
 
 ```js
 render(cx) {
@@ -190,11 +205,11 @@ render(cx) {
 }
 ```
 
-The Snapshot is deeply read-only. `theme()` remains as a compatibility accessor, but `cx.theme()` is preferred. An application may call `set_theme({ appearance, tokens })` from an event or task with its own complete color, spacing, and radius token Snapshot. gpui-shell writes that Snapshot into gpui-base and rebuilds token-backed script Views; it does not own theme names, palettes, or a file format.
+这个 Snapshot 是深度只读的。`theme()` 仍作为兼容入口保留，但优先使用 `cx.theme()`。应用可以从 event 或 task 调用 `set_theme({ appearance, tokens })`，传入自己管理的完整颜色、间距与圆角 token Snapshot。gpui-shell 只把它写入 gpui-base 并重建使用 token 的脚本 View，不拥有主题名称、palette 或文件格式。
 
-## Native motion
+## 原生动画
 
-`.transition(property, policy)` and `.spring(property, policy?)` animate later target changes for `opacity`, `width`, `height`, `left`, and `top`. Motion is retained and advanced by native GPUI frames: after the script changes the target and calls `cx.notify()`, animation frames do **not** re-enter JavaScript.
+`.transition(property, policy)` 与 `.spring(property, policy?)` 会为 `opacity`、`width`、`height`、`left` 和 `top` 的后续目标变化制作动画。动画由 GPUI 原生保留并逐帧推进：脚本改变目标并调用 `cx.notify()` 后，动画帧**不会重新进入 JavaScript**。
 
 ```js
 div()
@@ -205,22 +220,22 @@ div()
   .spring("opacity", { response: 260, damping: 0.85 });
 ```
 
-Animated length targets are **numeric pixels only**. Relative values such as `"50%"`, `"1rem"`, and `"auto"` cannot be sampled into a stable native channel and are rejected. Give the element a stable `.id(...)` (controls already use their constructor id), otherwise a changing tree position changes the motion identity.
+参与动画的长度目标**只能是数值像素**。`"50%"`、`"1rem"` 与 `"auto"` 之类相对值无法采样成稳定的原生通道，因此会被拒绝。请给元素稳定的 `.id(...)`（控件已使用构造器 id），否则树位置变化会改变动画 identity。
 
-## Unknown methods
+## 未知方法
 
 ```text
 unknown style method `text_colour` (did you mean: text_color?)
 ```
 
-The suggestion is a Levenshtein match against the full name list, with a tight budget — two edits, relaxed to a third of the name for longer identifiers. A wrong suggestion is worse than none.
+建议来自对完整名字表的 Levenshtein 匹配，阈值卡得很紧——两次编辑，对较长标识符放宽到名字长度的三分之一。给错的建议比不给更糟。
 
-There is a nice piece of machinery behind that message, and it explains a number in the source. QuickJS reports a missing method as a bare `TypeError: not a function` **without naming the property**, so a mistyped style name would otherwise arrive with no clue at all. Wrapping the element prototype in a `Proxy` fixes that — and measured at roughly 30% of the entire description pass (1.09 ms → 1.42 ms for 443 nodes).
+这条信息背后有一处漂亮的机制，也解释了源码里的一个数字。QuickJS 报告缺失方法时只给一句 `TypeError: not a function`，**不带属性名**，所以拼错的样式名本来会毫无线索地到达使用者。用 `Proxy` 包住元素原型可以解决这一点——代价是实测占整个描述过程的约 30%（443 个节点从 1.09 ms 涨到 1.42 ms）。
 
-So the runtime keeps a fast plain prototype as the default, and when a render fails with "not a function" it **re-runs that render once** against a diagnostic `Proxy` prototype, purely to produce the message. Errors are rare; a 30% tax on every render is not.
+于是运行时默认使用快速的普通原型，只有当一次渲染以 “not a function” 失败时，才**用带诊断 `Proxy` 的原型把这次渲染重跑一遍**，纯粹为了产出那条信息。出错是罕见的，每次渲染多付 30% 不是。
 
-## Not there yet
+## 还没有的东西
 
-- **Semantic state styles.** `gpui-base` has a `state_style` layer with a defined priority order for checked, selected and disabled. It is not bound; use `.when(condition, …)` for those states today.
-- **Keyframe animation.** Target-value transitions and springs exist; arbitrary keyframes and per-frame JavaScript callbacks do not.
-- **Spacing and radius tokens in styles.** The palette carries spacing and radius scales, but style methods take lengths, not token names — only colours resolve a token. Applications define their own scale as a constant, the way the example's `SPACE` object does.
+- **语义状态样式。** `gpui-base` 有一层 `state_style`，为 checked、selected、disabled 定义了优先级顺序。它还没有被绑定；今天请用 `.when(condition, …)` 表达这些状态。
+- **Keyframe 动画。** 已有目标值 transition 与 spring；任意 keyframe 和逐帧 JavaScript callback 仍不存在。
+- **样式中的 spacing 与 radius token。** 调色板带有 spacing 与 radius 标尺，但样式方法接受的是长度而不是 token 名——只有颜色会去查 token。应用自己定义一份标尺常量即可，示例里的 `SPACE` 对象就是这么做的。

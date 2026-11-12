@@ -146,6 +146,15 @@ NumberInput::new(&input)
 NumberInput::new(&input).small()
 ```
 
+### Stepper Buttons
+
+The increment and decrement buttons are rendered by default. Omit them with
+`.stepper(false)`; Up and Down keys continue to step the value:
+
+```rust
+NumberInput::new(&input).stepper(false)
+```
+
 ### With Prefix and Suffix
 
 ```rust
@@ -169,6 +178,16 @@ NumberInput::new(&input)
 
 ```rust
 NumberInput::new(&input).disabled(true)
+```
+
+### Accessible Name
+
+A number input has no visible text of its own, so screen readers can't tell it apart from other
+inputs. Name it with `.accessibility_label(...)`, usually after the label shown next to it. This
+doesn't add a visible label:
+
+```rust
+NumberInput::new(&input).accessibility_label("Font size")
 ```
 
 ### Without Default Styling
@@ -249,7 +268,9 @@ NumberInput::decrement(&number_input, window, cx);
 | `size(size)`                   | Set input size (small, medium, large)      |
 | `prefix(el)`                   | Add prefix element                         |
 | `suffix(el)`                   | Add suffix element                         |
+| `stepper(bool)`                | Render or omit the increment/decrement buttons |
 | `appearance(bool)`             | Enable/disable default styling             |
+| `accessibility_label(str)`     | Name announced by screen readers           |
 | `disabled(bool)`               | Set disabled state                         |
 | `increment(state, window, cx)` | Increment value programmatically           |
 | `decrement(state, window, cx)` | Decrement value programmatically           |

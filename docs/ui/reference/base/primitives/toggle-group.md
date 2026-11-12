@@ -1,53 +1,47 @@
 ---
 title: Toggle Group
-description: Coordinates a set of toggle controls as a single- or multiple-selection group.
+description: 将多个 Toggle 协调为单选或多选组。
 order: 33
 ---
 
 # Toggle Group
 
-Coordinates a set of toggle controls as a single- or multiple-selection group.
+将多个 Toggle 协调为单选或多选组。
 
-Like every `gpui-base` primitive, Toggle Group supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
+和所有 GPUI Base 原语一样，Toggle Group 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
 
-## Example
+## 示例
 
-The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
+原生示例和页面上方的 WASM 预览共用同一份实现：
 
 ```bash
 cargo run -p gpui-base-examples -- toggle-group
 ```
 
-## Import
+## 导入
 
 ```rust
 use gpui_kit::base::{Toggle, ToggleGroup};
 ```
 
-## Anatomy and API
+## 结构与 API
 
-The example composes `Toggle`, `ToggleGroup`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
+示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/toggle-group.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/toggle-group.rs)，原生与浏览器预览编译的是同一文件。
 
-The authoritative module is [`components/toggle_group.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/toggle_group.rs). Native and browser previews compile this same file.
+## 状态与事件
 
-## State and events
+组模式决定只保留一个值还是一组值；变更由父级持久化。
 
-The group coordinates single or multiple selection while children reflect group state.
+受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
 
-Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
+## 完整 Rust 示例
 
-## Complete Rust example
+<<< ../../../../crates/base/examples/showcase/components/toggle_group.rs{rust}
 
-The complete implementation used by the runnable showcase is embedded directly from Rust source:
+## 可访问性
 
-<<< ../../../crates/base/examples/showcase/components/toggle_group.rs{rust}
+提供组名称，清楚表达每项的按下状态，并支持一致的键盘导航。
 
-The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
+## 注意事项
 
-## Accessibility
-
-Label the group, expose each selection state, and keep focus order predictable.
-
-## Notes
-
-Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.
+在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。

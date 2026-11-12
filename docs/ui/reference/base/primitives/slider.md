@@ -1,53 +1,52 @@
 ---
 title: Slider
-description: A state-driven range input with independently styleable track, indicator, and thumb.
+description: 轨道、已选区和滑块可独立设置样式的状态驱动范围输入。
 order: 27
 ---
 
 # Slider
 
-A state-driven range input with independently styleable track, indicator, and thumb.
+轨道、已选区和滑块可独立设置样式的状态驱动范围输入。
 
-Like every `gpui-base` primitive, Slider supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
+和所有 GPUI Base 原语一样，Slider 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
 
-## Example
+## 示例
 
-The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
+原生示例和页面上方的 WASM 预览共用同一份实现：
 
 ```bash
 cargo run -p gpui-base-examples -- slider
 ```
 
-## Import
+## 导入
 
 ```rust
 use gpui_kit::base::{Slider, SliderState};
 ```
 
-## Anatomy and API
+## 结构与 API
 
-The example composes `Slider`, `SliderState`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
+示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/slider.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/slider.rs)，原生与浏览器预览编译的是同一文件。
 
-The authoritative module is [`components/slider.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/slider.rs). Native and browser previews compile this same file.
+## 状态与事件
 
-## State and events
+SliderState 持久保存值和范围，拖动及键盘操作更新它。
 
-`SliderState` owns bounds and value; track, indicator, and thumb are separate visual parts.
+受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
 
-Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
+## 完整 Rust 示例
 
-## Complete Rust example
+<<< ../../../../crates/base/examples/showcase/components/slider.rs{rust}
 
-The complete implementation used by the runnable showcase is embedded directly from Rust source:
+## 可访问性
 
-<<< ../../../crates/base/examples/showcase/components/slider.rs{rust}
+Slider 暴露当前值、范围、步长和方向，并处理无障碍 Increment、Decrement 操作。用 `.accessibility_label(...)` 设置名称；这不会添加可见标签。
 
-The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
+```rust
+Slider::new(&slider_state)
+    .accessibility_label("Corner radius")
+```
 
-## Accessibility
+## 注意事项
 
-Expose label, current value, and bounds; support keyboard increments.
-
-## Notes
-
-Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.
+在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。

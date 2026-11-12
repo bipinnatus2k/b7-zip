@@ -1,55 +1,49 @@
 ---
 title: Time Field
-description: A segmented time-of-day editor with a complete keyboard model and 24- or 12-hour clocks.
+description: 分段编辑一天中的时间，提供完整的键盘模型，支持 24 或 12 小时制。
 order: 30.5
 ---
 
 # Time Field
 
-A segmented time-of-day editor with a complete keyboard model and 24- or 12-hour clocks.
+分段编辑一天中的时间，提供完整的键盘模型，支持 24 或 12 小时制。
 
-Like every `gpui-base` primitive, Time Field supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
+和所有 GPUI Base 原语一样，Time Field 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
 
-## Example
+## 示例
 
-The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
+原生示例和页面上方的 WASM 预览共用同一份实现：
 
 ```bash
 cargo run -p gpui-base-examples -- time-field
 ```
 
-## Import
+## 导入
 
 ```rust
 use gpui_kit::base::{HourCycle, TimeField, TimeFieldEvent, TimeFieldState, TimePrecision};
 ```
 
-## Anatomy and API
+## 结构与 API
 
-The example composes `TimeField` over a `TimeFieldState`. The field renders one `TimeFieldSegment` per hour, minute, optional second and optional AM/PM part, separated by `:`. Lay out and style the root with `Styled`, and decorate each segment through `TimeField::render_segment`; the slot receives a `TimeFieldSegmentState` with the segment, its value and whether it is selected.
+示例在 `TimeFieldState` 之上组合 `TimeField`。字段为时、分以及可选的秒和上午/下午各渲染一个 `TimeFieldSegment`，数字段之间用 `:` 分隔。用 `Styled` 布局和装饰根元素，通过 `TimeField::render_segment` 装饰每一段；该插槽会收到 `TimeFieldSegmentState`，包含段类型、当前值以及是否选中。权威实现位于 [`components/time_field.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/time_field.rs)，原生与浏览器预览编译的是同一文件。
 
-The authoritative module is [`components/time_field.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/time_field.rs). Native and browser previews compile this same file.
+## 状态与事件
 
-## State and events
+`TimeFieldState` 保存时间、精度（`TimePrecision::Minute` 或 `Second`）和小时制（默认 `HourCycle::H23`，也可以是 `H12`）。`set_time` 替换值但不触发事件；用户编辑会触发 `TimeFieldEvent::Change`。
 
-`TimeFieldState` owns the time, its precision (`TimePrecision::Minute` or `Second`) and hour cycle (`HourCycle::H23` by default, or `H12`). `set_time` replaces the value without emitting; user edits emit `TimeFieldEvent::Change`.
+整个字段是一个 Tab 停靠点。Up/Down 调整当前选中的段，并在段内循环、不向上一级进位；Left/Right 和 Tab/Shift-Tab 在段之间移动；输入数字时使用两位缓冲，当前段无法再容纳更多数字时自动跳到下一段；`a`/`p` 切换上午或下午；Backspace/Delete 重置当前段。
 
-The field is one Tab stop. Up/Down step the selected segment and wrap within it without carrying into the next unit, Left/Right and Tab/Shift-Tab move between segments, digits type a value with a two-digit buffer and advance once no further digit fits, `a`/`p` set AM or PM, and Backspace/Delete reset the segment.
+受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
 
-Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
+## 完整 Rust 示例
 
-## Complete Rust example
+<<< ../../../../crates/base/examples/showcase/components/time_field.rs{rust}
 
-The complete implementation used by the runnable showcase is embedded directly from Rust source:
+## 可访问性
 
-<<< ../../../crates/base/examples/showcase/components/time_field.rs{rust}
+根元素以 `Role::TimeInput` 暴露，值为格式化后的时间。请为字段提供标签，并让选中的段在视觉上与其他段明显区分。
 
-The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
+## 注意事项
 
-## Accessibility
-
-The root exposes `Role::TimeInput` with the formatted time as its value. Label the field, and keep the selected segment visibly distinct from the others.
-
-## Notes
-
-Use tabular figures or fixed segment widths so the field does not change width while digits are typed. Verify focus, selected, disabled, and high-contrast appearances in the consuming design system.
+使用等宽数字或固定段宽，避免输入数字时字段宽度变化。在消费端设计系统中验证焦点、选中、禁用和高对比度状态。

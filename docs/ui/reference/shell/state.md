@@ -1,15 +1,15 @@
 ---
 title: State and Views
-description: Views, init and render, cx.notify(), retained input state, and asynchronous work.
+description: View、init 与 render、cx.notify()、留存的输入状态，以及异步工作。
 order: 6
 maturity: [preview]
 ---
 
 # State and Views
 
-A View is the one thing in this runtime that has an identity, survives a frame, and is owned by GPUI. Everything else — elements, callbacks, the `cx` handed to a call — belongs to the pass that created it.
+View 是这个运行时里唯一有身份、能跨帧存活、并且由 GPUI 拥有的东西。其余一切——元素、回调、传给某次调用的 `cx`——都属于产生它的那一次调用。
 
-## Defining a View
+## 定义 View
 
 ```js
 import { View } from "gpui-kit";
@@ -25,21 +25,21 @@ export default class Counter extends View {
 }
 ```
 
-`init` runs once, when the View is created. It is where state that survives frames is set up — plain fields, and any [retained entity](#retained-state) the View needs.
+`init` 在 View 创建时执行一次。跨帧存活的状态在这里建立——普通字段，以及 View 需要的任何[留存实体](#留存状态)。
 
-`render` **returns one element, retained `Entity` or string**, and runs when the View has been invalidated rather than on every frame — see [When `render` runs](#when-render-runs). Returning anything else fails immediately:
+`render` **返回一个元素、留存的 `Entity` 或字符串**，并且是在 View 被置为失效时执行，而不是每帧执行——见 [`render` 什么时候执行](#render-什么时候执行)。返回其它东西会立刻失败：
 
 ```text
 render(cx) must return an element, an Entity, or a string
 ```
 
-`main.js` must `export default` a View class. The host constructs one instance and mounts it as the window's root View; a module whose default export is not a class is refused with a message saying so.
+`main.js` 必须 `export default` 一个 View 类。 Host 构造一个实例并把它挂载为窗口的根 View；default 导出不是类的模块会被拒绝，并说明原因。
 
-Never store an element on the instance. See [Elements](./elements.md#elements-are-single-use).
+永远不要把元素存在实例上。见 [Elements](./elements.md#元素是一次性的)。
 
 ## `cx.notify()`
 
-Nothing repaints on its own. There are no signals, no observables and no automatic dependency tracking. Change state, then ask for a re-render:
+没有任何东西会自动重绘。这里没有 signal、没有 observable，也没有自动依赖追踪。改完状态，然后请求重新渲染：
 
 ```js
 add(cx) {
@@ -49,17 +49,17 @@ add(cx) {
 }
 ```
 
-This runs against the whole default assumption of the front-end ecosystem, so it is worth stating flatly: **there is no `useState` here, and no dependency array.** Three reasons the runtime does not add one.
+这与整个前端生态的默认假设正好相反，所以有必要直说：**这里没有 `useState`，也没有依赖数组。** 运行时不加自动追踪，有三个理由。
 
-GPUI is itself an explicit-`notify` model, and two reactive mental models inside one application interfere with each other rather than compose. Automatic tracking would mean wrapping every View instance in a `Proxy`, which is a permanent cost on the render path — and QuickJS has no JIT to amortize it. And a missing `notify` has a determinate symptom: the interface does not update. That is far cheaper to find than an automatic system that fires too often.
+GPUI 本身就是显式 `notify` 的模型，两套响应式心智模型放进同一个应用会互相干扰而不是彼此配合。自动追踪意味着要把每个 View 实例包进 `Proxy`，这是渲染路径上一笔长期开销——而 QuickJS 没有 JIT 来摊薄它。而漏写 `notify` 的症状是确定的：界面不更新。找出这种问题，远比排查一个触发过多的自动系统便宜。
 
-Several `notify` calls inside one event handler collapse into a single repaint — and into a single `render`.
+一次事件回调内的多次 `notify` 会合并为一次重绘——也合并为一次 `render`。
 
-## When `render` runs
+## `render` 什么时候执行
 
-`render` does **not** run once per frame. GPUI can request a frame for reasons unrelated to a script View's data — a pointer moving over a button, a text cursor blinking, a list scrolling, or an animation advancing. Those events need not rerun that View's script `render`. They also do not imply that an idle window draws at the display's full refresh rate. Frame-path callbacks such as virtual-list item renderers are a separate case; see [Performance](./performance.md#reading-the-counters).
+`render` **不是**每帧执行一次。GPUI 可能因与脚本 View 的数据无关的原因请求一帧，例如指针划过按钮、文本光标闪烁、列表滚动或动画推进。这些事件不必重新执行该 View 的脚本 `render`，也不表示空闲窗口会按屏幕刷新率持续绘制。虚拟列表项渲染器等帧路径回调则是另一种情况；见 [Performance](./performance.md#怎么读那几个计数器)。
 
-So a `render` call does not describe *this frame*. It describes the interface once, into a Snapshot the runtime keeps:
+所以一次 `render` 调用描述的不是*这一帧*。它把界面描述一次，写进运行时保留的一份 Snapshot：
 
 ```text
 cx.notify()  ──▶  render()  ──▶  Snapshot  ──┬──▶  frame
@@ -67,76 +67,76 @@ cx.notify()  ──▶  render()  ──▶  Snapshot  ──┬──▶  frame
                                              └──▶  frame  …
 ```
 
-The Snapshot is rebuilt when, and only when, something invalidates it:
+Snapshot 只在有东西让它失效时才重建：
 
-- `cx.notify()` from an event handler or an async task
-- a [hot-reload](./getting-started.md) replacing the script
-- a theme change, because `bg(cx.theme().colors.surface)` records a real colour while `render` runs and bakes it into the Snapshot
-- the Host calling `ScriptView::refresh`, which is how Rust says it changed state your script reads through a [HostModule](./host-module.md). A plain `cx.notify()` from the Host is a repaint and runs no script — the two are different requests
+- 事件回调或异步任务里的 `cx.notify()`
+- [hot-reload](./getting-started.md) 替换了脚本
+- 主题切换——因为 `bg(cx.theme().colors.surface)` 在 `render` 执行时记录真实颜色，已经烘进了 Snapshot
+- Host 调用 `ScriptView::refresh`——Rust 用它表示“我改了脚本会读到的状态”（通过 [HostModule](./host-module.md)）。Host 侧单纯的 `cx.notify()` 只是重绘，不会跑脚本：这是两个不同的请求
 
-Everything else replays the description you already produced, in Rust, without running any JavaScript.
+其余情况都在 Rust 里复用你已经产出的那份描述，不执行任何 JavaScript。
 
-Three consequences worth holding on to:
+三条值得记住的推论：
 
-**Your script `render` cost follows invalidation, not the display refresh rate alone.** A View notified ten times a second needs at most ten rebuilds in that second, and notifications before the next frame may be coalesced. Repaints that reuse its Snapshot do not redescribe that View in JavaScript; other frame work still has a cost.
+**脚本 `render` 成本跟着失效走，不单独跟着屏幕刷新率走。** 一个每秒收到十次通知的 View，该秒最多需要十次重建；下一帧前的通知还可能合并。复用 Snapshot 的重绘不会用 JavaScript 重新描述这个 View，但帧中的其他工作仍有成本。
 
-**Hover, focus and active styles never call back into script.** `.hover(s => s.opacity(0.8))` is resolved into a native style description while the Snapshot is built, and GPUI applies it from there. A pointer moving across your interface runs no JavaScript at all. The same is true of an [`Input`](#retained-state)'s cursor and selection.
+**hover、focus 与 active 样式永远不回调脚本。** `.hover(s => s.opacity(0.8))` 在构建 Snapshot 时就被解析成原生样式描述，之后由 GPUI 自己套用。指针在界面上移动不会执行任何 JavaScript。[`Input`](#留存状态) 的光标与选区同理。
 
-**A failed `render` does not destroy the interface.** A Snapshot is published only after `render` returns successfully, so a script that throws leaves the previous description — and the handlers registered with it — exactly as they were. The failure appears as a banner **over** the interface that still works, saying it is one version behind and offering the detail for pasting somewhere; you keep your scroll position and your focus. A View whose very first render failed has nothing to keep, and gets the full error surface instead. Either way the failing `render` is not re-run until something invalidates the View again.
+**一次失败的 `render` 不会毁掉界面。** Snapshot 只在 `render` 成功返回后才发布，所以抛异常的脚本会让上一份描述——以及随它注册的那些回调——原封不动地留着。失败以横幅的形式**盖在**仍然可用的界面之上，说明当前画面比最新版本旧了一版，并把详情交出去供粘贴；你的滚动位置和焦点都还在。首次渲染就失败的 View 没有可保留的东西，会拿到整屏的错误界面。两种情况下，在有东西再次让 View 失效之前，运行时都不会重跑那次失败的 `render`。
 
-## Scope phases
+## ScopePhase
 
-Every call from Rust into the script opens a scope carrying a **phase**, and the phase decides what the `cx` for that call may do.
+每一次从 Rust 进入脚本的调用都会开启一个带 **phase** 的作用域，phase 决定这次调用的 `cx` 能做什么。
 
-| `ScopePhase` | When | May | May not |
+| `ScopePhase` | 时机 | 允许 | 不允许 |
 | --- | --- | --- | --- |
-| `render` | Building an element tree | Read state, build elements, register callbacks | `notify`, open overlays, create retained state |
-| `event` | Handling a click or a change | Everything | Block |
-| `task` | Resuming asynchronous work | Everything | Block |
-| `layout` | Rendering one virtualized item inside GPUI's layout pass | Read state, build elements | `notify`, open overlays, create retained state |
+| `render` | 构建元素树 | 读状态、构建元素、注册回调 | `notify`、打开浮层、创建留存状态 |
+| `event` | 处理点击或变更 | 全部 | 阻塞 |
+| `task` | 恢复异步工作 | 全部 | 阻塞 |
+| `layout` | 在 GPUI 布局过程中渲染一个虚拟化项 | 读状态、构建元素 | `notify`、打开浮层、创建留存状态 |
 
-`cx.phase()` reports the current one, and `"none"` outside any host call.
+`cx.phase()` 返回当前 phase，不在任何 Host 调用中时返回 `"none"`。
 
-`cx.theme()` returns a deeply read-only Snapshot of gpui-base's current semantic theme for this call: direct color roles as well as `colors`, `spacing`, `radius`, `appearance`, and `is_dark`.
+`cx.theme()` 返回这次调用中 gpui-base 当前语义主题的深度只读 Snapshot：既包含直接颜色角色，也包含 `colors`、`spacing`、`radius`、`appearance` 与 `is_dark`。优先使用它，而不是兼容用的 `theme()` 导出，因为 context 写法明确表达了调用生命周期与当前 Host 主题。
 
-Each refusal is a specific message, not undefined behaviour:
+每一条拒绝都是一条具体信息，而不是未定义行为：
 
 ```text
 cx.notify() is not allowed during the `render` phase;
 request a re-render from an event handler instead
 ```
 
-Notifying yourself while rendering is a loop, which is why it is refused rather than deferred.
+渲染中通知自己是一个死循环，所以它被拒绝而不是被延后。
 
-## Two kinds of `cx`
+## 两种 `cx`
 
-`&mut Window` and `&mut App` are borrows in GPUI: they live exactly as long as one call. A script object outlives any borrow, so the script-side `cx` cannot hold them. GPUI has a second flavour for the code that needs one anyway — `AsyncApp`, which `cx.spawn` hands its closure — and so does this.
+在 GPUI 里 `&mut Window` 与 `&mut App` 是借用：它们的存活期恰好是一次调用。脚本对象比任何借用都活得久，所以脚本侧的 `cx` 不能持有它们。GPUI 为确实需要跨调用持有的代码准备了第二种——`AsyncApp`，由 `cx.spawn` 交给它的闭包——这里也一样。
 
-**`Context`** is what `render` and every event handler receive. It holds a **generation number**, checked against the live scope stack on every use, so keeping one past its call is an error rather than a corrupted frame:
+**`Context`** 是 `render` 和每个事件处理器收到的那种。它持有一个 **generation 编号**，每次使用都与实时的作用域栈比对，所以把它留到调用之外得到的是一条错误，而不是一帧被破坏的画面：
 
 ```text
 cx is no longer valid: it was captured during an earlier call and used later.
 Use cx.spawn or take cx from the callback arguments instead.
 ```
 
-**`AsyncContext`** is what `init` receives, and what `cx.spawn` and `cx.timer` hand their callbacks. It names no call at all — it resolves whichever one is running when you use it — so an `await` does not take it away:
+**`AsyncContext`** 是 `init` 收到的那种，也是 `cx.spawn` 与 `cx.timer` 交给回调的那种。它不指名任何一次调用——用到它时才解析当时正在执行的那一次——所以 `await` 不会把它带走：
 
 ```js
 async save(cx) {
   await cx.sleep(100);
-  cx.notify();          // the same cx, still the right one
+  cx.notify();          // The same cx remains valid here.
 }
 ```
 
-Those three are exactly the places whose job is to set up or continue work that outlives the call they started in. Everywhere else the strict flavour is what you want, and being told you kept it too long is the point.
+这三处正是职责为「安排或延续比启动它的那次调用活得更久的工作」的地方。其余场合要的就是严格的那种，被告知「你留得太久了」正是它的价值所在。
 
-`cx` exposes nothing but functions — `Object.keys(cx)` shows the methods and no generation — so a script cannot forge one.
+`cx` 上除了函数什么都没有——`Object.keys(cx)` 只看得到方法，看不到 generation——所以脚本无法伪造一个。
 
-There is no third way to get one. A module's top level and a bare `constructor` are handed no context and cannot ask for one — which is the point rather than a gap: GPUI has no module top level either, and work started there would belong to no View, so nothing would own it and nothing would cancel it. Start it in `init`, which is where a View is handed its context.
+没有第三种拿到它的办法。模块顶层和裸 `constructor` 不会被交给 context，也无从索取——这是设计而非缺口：GPUI 根本没有模块顶层，在那里启动的工作不属于任何 View，没有东西拥有它，也没有东西取消它。把它放进 `init`，那正是 View 被交给 context 的地方。
 
-## Retained state
+## 留存状态
 
-A View's own fields hold plain data. Anything with cross-frame machinery of its own — a text field's content, cursor position and undo history — lives in a GPUI entity, and the script holds a **handle** to it.
+View 自己的字段放普通数据。带有跨帧机制的东西——文本框的内容、光标位置与撤销历史——存放在 GPUI 实体里，脚本持有一个**句柄**。
 
 ```js
 import { InputState, Input } from "gpui-base";
@@ -158,54 +158,67 @@ render(cx) {
 }
 ```
 
-| Call | Effect |
+| 调用 | 作用 |
 | --- | --- |
-| `InputState.new({ placeholder, value })` | Creates the state; both options are optional |
-| `state.value()` | The current text |
-| `state.set_value(text)` | Replaces it |
-| `state.on(event, handler)` | Subscribes; see below |
-| `state.release()` | Drops the handle |
-| `Input.new(state)` | The element that renders it |
+| `InputState.new({ placeholder, value })` | 创建状态，两个选项都可省略 |
+| `state.value()` | 当前文本 |
+| `state.set_value(text)` | 替换文本 |
+| `state.on(event, handler)` | 订阅，见下 |
+| `state.release()` | 释放句柄 |
+| `Input.new(state)` | 渲染它的元素 |
 
-**Create it in `init` or an event handler, never in `render`.** Creating an entity needs a live window, and the render pass is the one place where doing so would be wrong anyway:
+**在 `init` 或事件回调里创建，绝不要在 `render` 里创建。** 创建实体需要一个实时窗口，而 `render` 本来也是最不该做这件事的地方：
 
 ```text
 InputState.new(...) cannot run during render; create state in init()
-or in an event handler and keep it on the View
+or in an event handler and keep it on the view
 ```
 
-The script holds a handle, not the entity — GPUI owns that. Using a released handle throws rather than returning `undefined`, because an `undefined` in JavaScript travels a long way before it fails and by then the origin is gone:
+脚本持有的是句柄而不是实体——实体归 GPUI 所有。使用已释放的句柄会抛异常，而不是返回 `undefined`；因为 `undefined` 在 JavaScript 里往往飘出很远才炸，那时源头已经找不到了：
 
 ```text
 this input state has been released
 ```
 
-`Input` is the one element the runtime gives defaults to, and only three: a centred row, full width, and a click anywhere in the frame focuses it. Each is a default a script can override but should not have to remember — without the first, text sits at the top of whatever height the frame was given, which on screen looks like a bug rather than a missing style.
+`Input` 是唯一由运行时给出默认值的元素，而且只有三条：垂直居中的一行、占满宽度、点击框内任意位置获得焦点。每一条都是脚本可以覆盖、但不该被迫记住的默认——没有第一条，文本会贴在给定高度的顶部，在屏幕上看起来像 bug 而不是缺一条样式。
 
-### Input events
+### 输入事件
 
 ```js
 this.draft.on("submit", (event, cx) => this.add(cx));
 ```
 
-| Event | Fires on |
+| 事件 | 触发于 |
 | --- | --- |
-| `change` | The text changed |
-| `submit` | Enter was pressed; `event.secondary` and `event.shift` say how |
-| `focus` | The field gained focus |
-| `blur` | It lost focus |
+| `change` | 文本发生变化 |
+| `submit` | 按下回车；`event.secondary` 与 `event.shift` 说明按法 |
+| `focus` | 获得焦点 |
+| `blur` | 失去焦点 |
 
-Unlike a rendered `on_click`, this subscription **outlives the render that created it**. The subscription is owned by the runtime's handle store rather than by the script, because a script has nowhere to keep it and a handler that stops firing because a value was garbage collected is the kind of bug nobody finds. It is released when the handle is.
+在 `TextareaState` 里，回车会先换行，再同样报告 `submit`，所以处理函数读到的文本末尾带着这个换行。回车即发送的消息框调用 `set_submit_on_enter(true)`：此后回车不改动文本，Shift+回车照样换行。Shift+回车仍然报告为 `submit`，`event.shift` 为真，所以处理函数遇到它要提前返回：
 
-A misspelled event name lists the valid ones:
+```js
+this.draft = TextareaState.new({ rows: 3 });
+this.draft.set_submit_on_enter(true);
+this.draft.on("submit", (event, cx) => {
+  if (event.shift) return;
+  this.send(this.draft.value(), cx);
+});
+```
+
+与渲染期注册的 `on_click` 不同，这个订阅**活得比创建它的那次渲染更久**。订阅由运行时的句柄存储持有而不是由脚本持有，因为脚本没有地方放它，而“因为某个值被回收所以处理函数不再触发”是那种没人找得到的 bug。它随句柄一起释放。
+
+`"gpui-component"` 的 `InputState` 与 `TextareaState` 也以同样的事件、同样的 payload 响应 `on`，所以一个输入框从一个模块换到另一个模块时，订阅不用改。每个模块的 `Input` 只接受本模块的状态；把 `gpui-base` 的 `InputState` 交给 `gpui-component` 的 `Input` 会被拒绝，并写明需要哪个模块的状态。
+
+事件名拼错会列出合法值：
 
 ```text
 unknown input event `changed`; expected one of: change, submit, focus, blur
 ```
 
-### Calendar state
+### 日历状态
 
-`CalendarState` is the same pattern holding something different: which month is being looked at, which date is chosen, and the day grid that follows from both.
+`CalendarState` 是同样的模式，留存的东西不同：正在看的是哪个月、选中的是哪一天，以及由此推出的那张日期网格。
 
 ```js
 init(_props, cx) {
@@ -230,34 +243,34 @@ render(cx) {
 }
 ```
 
-`month_days()` is why it exists: which dates fall in which week, where the neighbouring months' days go, and how many weeks this month needs. You draw the cells — base's `Calendar` element is **not** bound, because it walks the same grid calling a renderer once per cell, up to forty-two crossings into JavaScript per frame from inside GPUI's layout pass, for cells that carry no behavior.
+`month_days()` 是它存在的理由：哪些日期落在哪一周、相邻月份的日子补在哪里、这个月需要几行。格子是你自己画的——base 的 `Calendar` 元素**没有**绑定，因为它遍历同一份网格、每个格子调用一次渲染回调，一帧最多四十二次跨语言调用，而且发生在 GPUI 的 layout 过程里，为的是一批本身不带行为的格子。
 
-Dates are `"YYYY-MM-DD"`, a range is `[start, end]`, and nothing selected is `null`. A range stays a pair even before its end is chosen — `["2026-08-03", null]` does not collapse to its start — because "one day is selected" and "a range has been started" are different states to base, and its own logic branches on the difference.
+日期一律是 `"YYYY-MM-DD"`，区间是 `[start, end]`，没选是 `null`。区间即使终点还没定也保持成对——`["2026-08-03", null]` 不会塌成它的起点，因为“选了一天”和“区间开了个头”对 base 是两种状态，它自己的逻辑在这上面分支。
 
-| Call | Effect |
+| 方法 | 说明 |
 | --- | --- |
-| `CalendarState.new()` | Creates the state; like every retained handle, only in `init` or an event handler |
-| `month_days()` | The grid, as months of weeks of days; every week is seven days |
-| `year()` / `month()` / `today()` | The year and month the grid is for, and today as it was read at creation |
-| `value()` / `set_value(next)` | The selection |
-| `next_month()` / `prev_month()` | Moves the grid a month either way; illegal from `render` |
-| `on("change", handler)` | The only event, reporting a date being selected |
-| `release()` | Drops the handle |
+| `CalendarState.new()` | 创建状态；和其他留存状态一样，只能在 `init` 或事件处理器里 |
+| `month_days()` | 网格：按月分组的“周”，每周固定七天 |
+| `year()` / `month()` / `today()` | 网格对应的年月，以及创建时读到的今天 |
+| `value()` / `set_value(next)` | 选中的日期 |
+| `next_month()` / `prev_month()` | 前后移一个月；在 `render` 中不合法 |
+| `on("change", handler)` | 唯一的事件，报告一个日期被选中 |
+| `release()` | 丢弃句柄 |
 
-## Asynchronous work
+## 异步工作
 
-Script code is asynchronous in the ordinary JavaScript way — `async` functions and native promises. The runtime supplies the parts a bare QuickJS does not have: a clock, an owner for pending work, and something to pump the job queue.
+脚本代码用的是普通的 JavaScript 异步方式——`async` 函数与原生 promise。运行时补上的是裸 QuickJS 没有的那部分：一个时钟、待执行工作的 owner，以及负责推动 job 队列的人。
 
-| Call | Effect |
+| 导出 | 作用 |
 | --- | --- |
-| `cx.sleep(ms)` | A promise resolved after `ms` on GPUI's foreground executor |
-| `cx.spawn(body, opts?)` | Calls `body(cx)` and adopts the promise it returns |
-| `cx.timer.after(ms, handler, opts?)` | Calls `handler(cx)` once |
-| `cx.timer.every(ms, handler, opts?)` | Calls `handler(cx)` repeatedly |
+| `cx.sleep(ms)` | 在 GPUI 的 foreground executor 上，`ms` 之后 resolve 的 promise |
+| `cx.spawn(body, opts?)` | 调用 `body(cx)` 并接管它返回的 promise |
+| `cx.timer.after(ms, handler, opts?)` | 调用一次 `handler(cx)` |
+| `cx.timer.every(ms, handler, opts?)` | 反复调用 `handler(cx)` |
 
-Scheduling is on `cx` because that is where GPUI keeps it — `App::spawn`, and a timer from the executor a context hands out. There is nothing to import.
+调度挂在 `cx` 上，因为 GPUI 就是这么放的——`App::spawn`，以及由 context 交出的 executor 上的 timer。不需要 import 任何东西。
 
-All of them return work that runs on the main thread. Nothing script-visible ever leaves it: there is no `Worker`, and the VM and GPUI's `App` are both main-thread only.
+它们产生的工作全部在主线程上运行。脚本可见的东西从不离开主线程：这里没有 `Worker`，VM 与 GPUI 的 `App` 都是主线程独占的。
 
 ```js
 flash(cx) {
@@ -272,13 +285,13 @@ flash(cx) {
 }
 ```
 
-Nothing is imported for that: `cx` arrives as the handler's second argument, and the `cx` its body receives is the async flavour that survives the `await`.
+这段不需要任何 import：`cx` 就是处理器的第二个参数，而它的 body 收到的 `cx` 是能挺过 `await` 的异步那种。
 
-**`spawn` adopts the promise, and that is the point.** An unhandled rejection is JavaScript's most common silent failure: the work stops, the interface keeps the state it had, and nothing is written anywhere. Here it reaches `tracing::error!` with the script's own stack.
+**`cx.spawn` 会接管 promise，这正是它的意义。** 未处理的 rejection 是 JavaScript 最常见的静默失败：工作停了，界面保持原状，什么都没写到任何地方。在这里它会带着脚本自己的调用栈进入 `tracing::error!`。
 
-### Ownership and cancellation
+### 归属与取消
 
-Every task belongs to a View — `opts.owner`, or the View that is running when it is created. The task holds a weak reference, so when the panel that started the work goes away the callback is skipped rather than writing into state nothing will render again.
+每个任务都属于某个 View——`opts.owner`，或者创建它时正在运行的那个 View。任务持有弱引用，所以当发起这项工作的面板消失时，回调会被跳过，而不是写进一份再也不会被渲染的状态。
 
 ```js
 const handle = cx.timer.every(1000, (cx) => this.tick(cx));
@@ -286,27 +299,27 @@ handle.cancel();
 handle.is_done();
 ```
 
-`owner: null` opts out and outlives every View; it is the only value other than the current View the runtime accepts today.
+`owner: null` 表示退出这套归属、比任何 View 都活得久；它是今天除了当前 View 之外运行时唯一接受的值。
 
-Cancelling a `cx.sleep` leaves its promise **pending for ever**. That is what cancellation means for a promise: the continuation does not run, and no error is invented for code that asked to stop.
+取消一个 `sleep` 会让它的 promise **永远 pending**。这就是取消对 promise 的含义：后续代码不执行，也不为一段主动要求停止的代码凭空发明一个错误。
 
-`cx.timer.every` measures its interval from the end of one call, so a slow handler delays the next tick rather than stacking ticks behind it.
+`timer.every` 的间隔从上一次调用结束开始计时，所以慢的处理函数会推迟下一次 tick，而不是把 tick 堆起来。
 
-### Timers and standard host APIs
+### Timer 与标准 Host API
 
 ```text
 setTimeout  -> cx.timer.after(ms, callback)
 setInterval -> cx.timer.every(ms, callback)
-clearTimeout / clearInterval -> cancel() the Task returned by after / every
+clearTimeout / clearInterval -> call cancel() on the Task returned by after / every
 ```
 
-`setTimeout`, `setInterval`, `clearTimeout` and `clearInterval` are throwing stubs. Use `cx.timer.after` for one-shot work, `cx.timer.every` for repeated work, and call `cancel()` on the returned `Task` to stop either one. Global `fetch` and the safe standard modules documented under [Capabilities](./capabilities.md), including `websocket`, are real asynchronous host APIs. CommonJS `require` remains unavailable; use ES modules.
+`setTimeout`、`setInterval`、`clearTimeout` 与 `clearInterval` 都是会抛错的 stub。一次性工作使用 `cx.timer.after`，重复工作使用 `cx.timer.every`；要停止其中任意一种，都对返回的 `Task` 调用 `cancel()`。全局 `fetch`，以及 [Capabilities](./capabilities.md) 中记录的安全标准模块（包括 `websocket`），都是真实的异步 Host API。CommonJS `require` 仍不可用；请使用 ES module。
 
-Browser DOM and storage are absent: there is no `document` or `localStorage`. The global `window` is gpui-shell's overlay host for dialogs, sheets and toasts; it is not a browser `Window` and exposes no DOM.
+浏览器 DOM 与存储并不存在：没有 `document` 或 `localStorage`。全局 `window` 是 gpui-shell 用来承载 dialog、sheet 与 toast 的 overlay host，并不是浏览器 `Window`，也不提供 DOM。
 
-## Not there yet
+## 还没有的东西
 
-- **Global and cross-view state.** There is no store beyond the persistence layer in [Capabilities](./capabilities.md) and ordinary module scope.
-- **Actions and key bindings.** `gpui.action` and `gpui.keymap` are designed but not bound; the only key handling today is what `ShellRoot` installs (Tab, Shift-Tab, Escape).
-- **Multiple windows.** The host opens the window; there is no `gpui.open_window`.
-- **`gpui.gc_stats()`**, and the debug panel that would read it.
+- **全局与跨 View 状态。** 除了 [Capabilities](./capabilities.md) 里的持久化层和普通模块作用域，没有别的 store。
+- **Action 与快捷键。** `gpui.action` 与 `gpui.keymap` 设计了但没有绑定；今天唯一的按键处理是 `ShellRoot` 安装的那几个（Tab、Shift-Tab、Escape）。
+- **多窗口。** 窗口由 Host 打开，没有 `gpui.open_window`。
+- **`gpui.gc_stats()`**，以及会读取它的调试面板。
