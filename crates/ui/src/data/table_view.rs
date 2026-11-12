@@ -14,6 +14,10 @@
 //!   column list (show/hide columns).
 //! - [`TableView::reorderable`] — drag a header onto another to reorder;
 //!   widths travel with their column.
+//! - [`Column::pinned`] — column pinning (port of ely's DataTable
+//!   "ColumnPinning"): pinned columns hold still at the left edge while the
+//!   rest scroll sideways. A pinned column needs a fixed width; vertical
+//!   scrolling stays virtualized through one shared scroll handle.
 //! - [`TableView::row_menu`] — per-row context menu hook; right-clicking a
 //!   row first adopts it into the selection, matching file-manager behavior.
 //! - Ctrl-A / [`TableView::select_all`] in `Multi` selection mode.
@@ -39,7 +43,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     div, px, uniform_list, AnyElement, App, Bounds, Context, Div, DragMoveEvent, EntityId,
-    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
+    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, ScrollHandle,
     ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, WeakEntity, Window,
 };
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
@@ -67,7 +71,7 @@ pub enum TableViewEvent {
 
 type Comparator<T> = Rc<dyn Fn(&T, &T, SortDir) -> Ordering>;
 type CellBuilder<T> = Rc<dyn Fn(&T, &mut Window, &mut App) -> AnyElement>;
-type RowMenu = Rc<dyn Fn(PopupMenu, usize, &mut Window, &mut App) -> PopupMenu>;
+type RowMenu = Rc<dyn Fn(PopupMenu, usize, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 type HeaderMenu = Rc<dyn Fn(PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
 enum CellContent<T> {
@@ -95,6 +99,8 @@ pub struct Column<T> {
     flex: f32,
     min_width: f32,
     align: Align,
+    /// Frozen at the left edge while the other columns scroll sideways.
+    pinned: bool,
     sort: Option<Comparator<T>>,
     content: Option<CellContent<T>>,
 }
@@ -108,6 +114,7 @@ impl<T> Column<T> {
             flex: 1.0,
             min_width: 60.0,
             align: Align::Start,
+            pinned: false,
             sort: None,
             content: None,
         }
@@ -152,6 +159,19 @@ impl<T> Column<T> {
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
         self
+    }
+
+    /// Freeze the column at the left edge while the remaining columns scroll
+    /// sideways (ely DataTable's ColumnPinning). Needs a fixed width —
+    /// [`Column::width`] or a width the user has dragged.
+    pub fn pinned(mut self) -> Self {
+        self.pinned = true;
+        self
+    }
+
+    /// Whether the column holds still at the left edge.
+    pub fn is_pinned(&self) -> bool {
+        self.pinned
     }
 
     /// Make the column sortable. The comparator receives the direction: any
@@ -206,7 +226,6 @@ impl<T> Clone for Rows<T> {
 /// of this type in the window, including other tables'.
 struct ResizeDrag {
     owner: EntityId,
-    column: usize,
     id: u64,
 }
 
@@ -260,6 +279,9 @@ pub struct TableView<T: 'static> {
     header_menu: Option<HeaderMenu>,
     empty: Option<Content>,
     scroll: UniformListScrollHandle,
+    /// Horizontal scroll of the scrolling column block (see
+    /// [`Column::pinned`]); idle while no column is pinned.
+    x_scroll: ScrollHandle,
 }
 
 impl<T: 'static> EventEmitter<TableViewEvent> for TableView<T> {}
@@ -288,6 +310,7 @@ impl<T: 'static> TableView<T> {
             header_menu: None,
             empty: None,
             scroll: UniformListScrollHandle::new(),
+            x_scroll: ScrollHandle::new(),
         }
     }
 
@@ -365,7 +388,7 @@ impl<T: 'static> TableView<T> {
     /// behavior), so menu commands can operate on the clicked row.
     pub fn row_menu(
         mut self,
-        menu: impl Fn(PopupMenu, usize, &mut Window, &mut App) -> PopupMenu + 'static,
+        menu: impl Fn(PopupMenu, usize, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
     ) -> Self {
         self.row_menu = Some(Rc::new(menu));
         self
@@ -438,6 +461,9 @@ impl<T: 'static> TableView<T> {
         let len = rows.len();
         self.rows = Rows::Owned(Rc::new(rows));
         self.rows_sub = None;
+        // Owned-row identity is an address, which the allocator may reuse;
+        // clear the memo rather than risk serving a stale order.
+        self.order_cache = None;
         self.prune_selection(len, cx);
         cx.notify();
     }
@@ -594,13 +620,18 @@ impl<T: 'static> TableView<T> {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (owner, column, id) = {
+        let (owner, id) = {
             let drag = ev.drag(cx);
-            (drag.owner, drag.column, drag.id)
+            (drag.owner, drag.id)
         };
         if owner != cx.entity_id() {
             return;
         }
+        // Resolve the column by its stable id: a mid-drag column rebuild may
+        // have moved the index captured at drag start.
+        let Some(column) = self.columns.iter().position(|column| column.id == id) else {
+            return;
+        };
         let Some(bounds) = self.header_bounds.get(column) else {
             return;
         };
@@ -755,7 +786,11 @@ impl<T: 'static> TableView<T> {
 
     // --- Rendering -----------------------------------------------------------
 
-    fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Header cells for the columns `cols` (indices into `self.columns`, in
+    /// display order). `base` is where this block's cells start inside
+    /// `header_bounds` — the pinned and scrolling blocks paint two header
+    /// rows, each capturing only its own cells' bounds for resize math.
+    fn render_header(&self, cols: &[usize], base: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let line = theme.border;
@@ -764,20 +799,28 @@ impl<T: 'static> TableView<T> {
         let owner = cx.entity_id();
         let view = cx.weak_entity();
         let reorderable = self.reorderable;
+        let span = cols.len();
         let mut row = div()
             .flex()
             .w_full()
             .border_b_1()
             .border_color(line)
             // The header cells' painted bounds, for resize math: children map
-            // 1:1 to columns (grips are nested inside the cells).
+            // 1:1 to `cols` (grips are nested inside the cells).
             .on_children_prepainted(move |bounds, _window, app| {
-                view.update(app, |this, _| this.header_bounds = bounds).ok();
+                view.update(app, |this, _| {
+                    let end = (base + span).min(this.header_bounds.len());
+                    if let Some(dst) = this.header_bounds.get_mut(base..end) {
+                        let n = dst.len().min(bounds.len());
+                        dst[..n].copy_from_slice(&bounds[..n]);
+                    }
+                })
+                .ok();
             })
             .id("guise-tableview-header");
         let header_menu = self.header_menu.clone();
 
-        for ix in 0..self.columns.len() {
+        for (pos, &ix) in cols.iter().enumerate() {
             let col = &self.columns[ix];
             let sortable = col.sort.is_some();
             let sort_dir = self.sort.filter(|&(id, _)| id == col.id).map(|(_, d)| d);
@@ -804,27 +847,23 @@ impl<T: 'static> TableView<T> {
                 ));
             }
 
-            // Drag handle on the cell's right edge. The last column's grip
-            // sits fully inside the cell: at the window's right edge (e.g.
-            // maximized) the outer pixels belong to the OS edge zone and
-            // would never receive the press.
+            // Drag handle on the cell's right edge. The last column of each
+            // block's grip sits fully inside the cell: at the window's right
+            // edge (e.g. maximized) the outer pixels belong to the OS edge
+            // zone and would never receive the press, and at the pinned
+            // boundary the overlap would poke across the divider.
             let grip = div()
-                .id(("guise-tableview-grip", ix))
+                .id(("guise-tableview-grip", col.id))
                 .absolute()
                 .top(px(0.0))
                 .bottom(px(0.0))
-                .right(if ix + 1 == self.columns.len() {
-                    px(6.0)
-                } else {
-                    px(-3.0)
-                })
+                .right(if pos + 1 == span { px(6.0) } else { px(-3.0) })
                 .w(px(6.0))
                 .cursor_col_resize()
                 .hover(move |s| s.bg(primary.alpha(0.6)))
                 .on_drag(
                     ResizeDrag {
                         owner,
-                        column: ix,
                         id: col.id,
                     },
                     |_, _, _, cx| cx.new(|_| EmptyView),
@@ -834,14 +873,14 @@ impl<T: 'static> TableView<T> {
             cell = cell.child(grip);
 
             let mut cell = if sortable {
-                cell.id(("guise-tableview-head", ix))
+                cell.id(("guise-tableview-head", col.id))
                     .cursor_pointer()
                     .hover(move |s| s.text_color(theme.foreground))
                     .on_click(cx.listener(move |this, _ev, _window, cx| {
                         this.toggle_sort(ix, cx);
                     }))
             } else {
-                cell.id(("guise-tableview-head", ix))
+                cell.id(("guise-tableview-head", col.id))
             };
 
             if reorderable {
@@ -874,12 +913,14 @@ impl<T: 'static> TableView<T> {
         row.into_any_element()
     }
 
-    /// Rows for the display range. For signal-bound rows the backing entity is
-    /// leased with `Entity::update`, which yields `&Vec<T>` *and* a usable
-    /// `&mut App` at once — cell closures need both.
+    /// Rows for the display range, drawing only the columns `cols`. For
+    /// signal-bound rows the backing entity is leased with `Entity::update`,
+    /// which yields `&Vec<T>` *and* a usable `&mut App` at once — cell
+    /// closures need both.
     fn render_rows(
         &self,
         range: Range<usize>,
+        cols: &[usize],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -889,7 +930,7 @@ impl<T: 'static> TableView<T> {
                 .filter_map(|display| {
                     let source = *self.display_order.get(display)?;
                     let row = rows.get(source)?;
-                    Some(self.render_row(&view, display, source, row, window, cx))
+                    Some(self.render_row(&view, display, source, row, cols, window, cx))
                 })
                 .collect(),
             Rows::Bound(signal) => signal.entity().update(cx, |rows, cx| {
@@ -897,7 +938,7 @@ impl<T: 'static> TableView<T> {
                     .filter_map(|display| {
                         let source = *self.display_order.get(display)?;
                         let row = rows.get(source)?;
-                        Some(self.render_row(&view, display, source, row, window, cx))
+                        Some(self.render_row(&view, display, source, row, cols, window, cx))
                     })
                     .collect()
             }),
@@ -910,6 +951,7 @@ impl<T: 'static> TableView<T> {
         display: usize,
         source: usize,
         row: &T,
+        cols: &[usize],
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -922,7 +964,7 @@ impl<T: 'static> TableView<T> {
         let is_selected = self.selection.is_selected(source);
 
         let mut tr = div()
-            .id(("guise-tableview-row", display))
+            .id(("guise-tableview-row", source))
             .flex()
             .w_full()
             .border_b_1()
@@ -939,7 +981,8 @@ impl<T: 'static> TableView<T> {
             tr = tr.hover(move |s| s.bg(theme.secondary));
         }
 
-        for (ix, col) in self.columns.iter().enumerate() {
+        for &ix in cols {
+            let col = &self.columns[ix];
             let mut cell = div()
                 .flex()
                 .items_center()
@@ -994,7 +1037,7 @@ impl<T: 'static> TableView<T> {
 
         match self.row_menu.clone() {
             Some(menu) => tr
-                .context_menu(move |popup, window, cx| (menu)(popup, source, window, cx))
+                .context_menu(move |popup, window, cx| menu(popup, source, window, cx))
                 .into_any_element(),
             None => tr.into_any_element(),
         }
@@ -1005,21 +1048,22 @@ impl<T: 'static> Render for TableView<T> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.display_order = self.cached_order(cx);
         let count = self.display_order.len();
+        // Each block's header row paints its cells' bounds into fixed slots;
+        // start every frame from "not painted yet".
+        self.header_bounds.clear();
+        self.header_bounds
+            .resize(self.columns.len(), Bounds::default());
 
         let line = cx.theme().border;
         let dimmed = cx.theme().muted_foreground;
 
-        let header = self.render_header(cx);
+        let (held, moving) = pinned_partition(&self.columns, &self.resized);
+        let pinned_any = !held.is_empty();
+        let held = Rc::new(held);
+        let moving = Rc::new(moving);
 
-        // Pressing the list's empty area keeps focus and drops the
-        // selection, like a native file list; row presses stop propagation
-        // before reaching this handler.
-        let empty_click = cx.listener(|this, _ev, window, cx| {
-            window.focus(&this.focus, cx);
-            this.clear_selection(cx);
-        });
-        let body: AnyElement = if count == 0 {
-            match &self.empty {
+        let empty_body = |this: &Self, window: &mut Window, cx: &mut Context<Self>| {
+            match &this.empty {
                 Some(builder) => builder(window, cx),
                 None => div()
                     .flex()
@@ -1031,41 +1075,184 @@ impl<T: 'static> Render for TableView<T> {
                     .child(SharedString::new_static("No data"))
                     .into_any_element(),
             }
-        } else if self.fill {
-            uniform_list(
-                "guise-tableview-body",
-                count,
-                cx.processor(|this, range: Range<usize>, window, cx| {
-                    this.render_rows(range, window, cx)
-                }),
-            )
-            .on_mouse_down(MouseButton::Left, empty_click)
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .track_scroll(&self.scroll.clone())
-            .into_any_element()
-        } else if let Some(height) = self.height {
-            uniform_list(
-                "guise-tableview-body",
-                count,
-                cx.processor(|this, range: Range<usize>, window, cx| {
-                    this.render_rows(range, window, cx)
-                }),
-            )
-            .on_mouse_down(MouseButton::Left, empty_click)
-            .h(px(height))
-            .w_full()
-            .track_scroll(&self.scroll.clone())
-            .into_any_element()
-        } else {
-            div()
+        };
+
+        let header: AnyElement;
+        let body: AnyElement;
+        if pinned_any && count == 0 {
+            header = div().into_any_element();
+            body = div()
                 .flex()
                 .flex_col()
                 .w_full()
-                .children(self.render_rows(0..count, window, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .child(self.render_header(&held, 0, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.render_header(&moving, held.len(), cx)),
+                        ),
+                )
+                .child(empty_body(self, window, cx))
+                .into_any_element();
+        } else if pinned_any {
+            let pinned_w: f32 = held.iter().map(|&ix| column_least(self.col_width(ix))).sum();
+            let moving_least: f32 = moving
+                .iter()
+                .map(|&ix| column_least(self.col_width(ix)))
+                .sum();
+            // Pinned block: holds still, its rows in lock-step with the
+            // scrolling block through the one shared vertical scroll handle.
+            let pinned_block = div()
+                .flex_none()
+                .w(px(pinned_w))
+                .border_r_1()
+                .border_color(line)
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .child(self.render_header(&held, 0, cx))
+                .child(
+                    uniform_list(
+                        ("guise-tableview-body", 0usize),
+                        count,
+                        cx.processor({
+                            let held = held.clone();
+                            move |this, range: Range<usize>, window, cx| {
+                                this.render_rows(range, &held, window, cx)
+                            }
+                        }),
+                    )
+                    // Pressing the list's empty area keeps focus and drops
+                    // the selection, like a native file list; row presses
+                    // stop propagation before reaching this handler.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, window, cx| {
+                            window.focus(&this.focus, cx);
+                            this.clear_selection(cx);
+                        }),
+                    )
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .track_scroll(&self.scroll.clone())
+                    .into_any_element(),
+                );
+            // Scrolling block: its header and body slide sideways together.
+            let moving_block = div()
+                .id("guise-tableview-xscroll")
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.x_scroll.clone())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .h_full()
+                        .min_w(px(moving_least))
+                        .child(self.render_header(&moving, held.len(), cx))
+                        .child(
+                            uniform_list(
+                                ("guise-tableview-body", 1usize),
+                                count,
+                                cx.processor({
+                                    let moving = moving.clone();
+                                    move |this, range: Range<usize>, window, cx| {
+                                        this.render_rows(range, &moving, window, cx)
+                                    }
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, window, cx| {
+                                    window.focus(&this.focus, cx);
+                                    this.clear_selection(cx);
+                                }),
+                            )
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .track_scroll(&self.scroll.clone())
+                            .into_any_element(),
+                        ),
+                );
+            header = div().into_any_element();
+            let split = div().flex().min_h_0().child(pinned_block).child(moving_block);
+            body = if self.fill {
+                split.flex_1().into_any_element()
+            } else if let Some(height) = self.height {
+                split.h(px(height)).into_any_element()
+            } else {
+                split.into_any_element()
+            };
+        } else {
+            let all = Rc::new((0..self.columns.len()).collect::<Vec<usize>>());
+            header = self.render_header(&all, 0, cx);
+            body = if count == 0 {
+                empty_body(self, window, cx)
+            } else if self.fill {
+                uniform_list(
+                    "guise-tableview-body",
+                    count,
+                    cx.processor({
+                        let all = all.clone();
+                        move |this, range: Range<usize>, window, cx| {
+                            this.render_rows(range, &all, window, cx)
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.clear_selection(cx);
+                    }),
+                )
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .track_scroll(&self.scroll.clone())
                 .into_any_element()
-        };
+            } else if let Some(height) = self.height {
+                uniform_list(
+                    "guise-tableview-body",
+                    count,
+                    cx.processor({
+                        let all = all.clone();
+                        move |this, range: Range<usize>, window, cx| {
+                            this.render_rows(range, &all, window, cx)
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.clear_selection(cx);
+                    }),
+                )
+                .h(px(height))
+                .w_full()
+                .track_scroll(&self.scroll.clone())
+                .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .children(self.render_rows(0..count, &all, window, cx))
+                    .into_any_element()
+            };
+        }
 
         let mut table = div()
             .id("guise-tableview")
@@ -1095,6 +1282,39 @@ fn order_of<T>(rows: &[T], sort: Option<(SortDir, Comparator<T>)>) -> Vec<usize>
     match sort {
         Some((dir, cmp)) => sorted_order(rows, dir, &*cmp),
         None => identity_order(rows.len()),
+    }
+}
+
+/// Split column indices into `(held, moving)` — the left pinned block and the
+/// horizontally scrolling block — each in display order (ely's pinned
+/// partition). Columns may be pinned at any display position; pins win, so
+/// held columns regroup at the left edge in their relative order.
+fn pinned_partition<T>(
+    columns: &[Column<T>],
+    resized: &HashMap<u64, f32>,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut held = Vec::new();
+    let mut moving = Vec::new();
+    for (ix, column) in columns.iter().enumerate() {
+        // A pin without a fixed (or user-dragged) width cannot hold still;
+        // keep it in the scrolling block instead of refusing to render.
+        let pinned = column.pinned && (column.width.is_some() || resized.contains_key(&column.id));
+        if pinned {
+            held.push(ix);
+        } else {
+            moving.push(ix);
+        }
+    }
+    (held, moving)
+}
+
+/// Least width a column can occupy: fixed widths as they are, flex columns
+/// at their floor. The scrolling block's content is at least the sum of its
+/// columns' least widths (ely's `least`).
+fn column_least(width: ColWidth) -> f32 {
+    match width {
+        ColWidth::Fixed(w) => w,
+        ColWidth::Flex(_, min) => min,
     }
 }
 
@@ -1558,6 +1778,66 @@ mod tests {
             table.set_selected(Vec::new(), cx);
             assert!(table.selected().is_empty());
             assert_eq!(table.selection.cursor, None);
+        });
+    }
+
+    #[test]
+    fn pinned_partition_keeps_display_order() {
+        let columns = vec![
+            Column::<()>::new("a").pinned().width(100.0),
+            Column::<()>::new("b"),
+            Column::<()>::new("c").pinned().width(100.0),
+            Column::<()>::new("d"),
+        ];
+        let resized = std::collections::HashMap::new();
+        let (held, moving) = pinned_partition(&columns, &resized);
+        assert_eq!(held, vec![0, 2], "pins regroup at the edge, in order");
+        assert_eq!(moving, vec![1, 3]);
+        assert_eq!(
+            pinned_partition(&[Column::<()>::new("a")], &resized),
+            (Vec::<usize>::new(), vec![0])
+        );
+    }
+
+    #[test]
+    fn column_least_uses_fixed_or_floor() {
+        assert_eq!(column_least(ColWidth::Fixed(120.0)), 120.0);
+        assert_eq!(column_least(ColWidth::Flex(3.0, 60.0)), 60.0);
+    }
+
+    #[gpui::test]
+    fn a_pinned_column_without_width_degrades_to_moving(cx: &mut gpui::TestAppContext) {
+        let entity = cx.new(|cx| {
+            // One pinned flex column: it cannot hold still, so it stays in
+            // the scrolling block instead of aborting the frame.
+            TableView::<()>::new(cx).columns(vec![
+                Column::<()>::new("A").id(1).pinned(),
+                Column::<()>::new("B").id(2).width(80.0),
+            ])
+        });
+        entity.update(cx, |table, _| {
+            let (held, moving) = pinned_partition(&table.columns, &table.resized);
+            assert_eq!(held, Vec::<usize>::new());
+            assert_eq!(moving, vec![0, 1]);
+        });
+    }
+
+    #[gpui::test]
+    fn a_pinned_column_with_a_width_passes(cx: &mut gpui::TestAppContext) {
+        let entity = cx.new(|cx| {
+            TableView::<()>::new(cx)
+                .columns(vec![Column::<()>::new("A").id(1).pinned().width(120.0)])
+        });
+        entity.update(cx, |table, _| {
+            let (held, _) = pinned_partition(&table.columns, &table.resized);
+            assert_eq!(held, vec![0]);
+        });
+        entity.update(cx, |table, _| {
+            // A width the user has dragged satisfies the rule just as well.
+            table.columns[0].width = None;
+            table.resized.insert(1, 140.0);
+            let (held, _) = pinned_partition(&table.columns, &table.resized);
+            assert_eq!(held, vec![0]);
         });
     }
 }
