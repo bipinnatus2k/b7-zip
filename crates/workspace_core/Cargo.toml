@@ -26,6 +26,7 @@ serde.workspace = true
 settings_leaf.workspace = true
 smallvec.workspace = true
 gpui-kit.workspace = true
+ui.workspace = true
 util.workspace = true
 
 [dev-dependencies]

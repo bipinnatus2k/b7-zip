@@ -10293,6 +10293,7 @@ dependencies = [
  "serde",
  "settings_leaf",
  "smallvec",
+ "ui",
  "util",
 ]
 

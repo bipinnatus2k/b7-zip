@@ -70,12 +70,12 @@ pub struct FilesPanel {
     expanded: HashSet<SharedString>,
     /// The last built snapshot, keyed by (document id, overlay revision)
     /// so a revision-quiet series of frames reuses one walk.
-    cache: Option<(gpui::EntityId, u64, ArchiveTreeSnapshot)>,
+    cache: Option<(gpui::EntityId, u64, std::sync::Arc<ArchiveTreeSnapshot>)>,
 }
 
 impl FilesPanel {
     pub(crate) fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
-        Self {
+        let mut this = Self {
             focus_handle: cx.focus_handle(),
             position: DockPosition::Left,
             zoomed: false,
@@ -89,21 +89,31 @@ impl FilesPanel {
             picked: vec![],
             expanded: HashSet::new(),
             cache: None,
-        }
+        };
+        // The panel may be constructed with a document already active; the
+        // workspace events cover later switches.
+        this.track_active(cx);
+        this
     }
 
     fn on_workspace_event(
         &mut self,
         _workspace: Entity<Workspace>,
-        _event: &WorkspaceEvent,
+        event: &WorkspaceEvent,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            event,
+            WorkspaceEvent::ActivePaneChanged | WorkspaceEvent::ActiveItemChanged
+        ) {
+            self.track_active(cx);
+        }
         cx.notify();
     }
 
-    /// Re-resolves the tracked document and its observers. Cheap per
-    /// frame: one downcast and a pair of entity-id comparisons until the
-    /// active item actually changes.
+    /// Re-resolves the tracked document and its observers. Cheap per event:
+    /// one downcast and a pair of entity-id comparisons until the active item
+    /// actually changes.
     fn track_active(&mut self, cx: &mut Context<Self>) {
         let document = self.workspace.upgrade().and_then(|workspace| {
             workspace
@@ -160,10 +170,17 @@ impl FilesPanel {
             None => false,
         };
         if !current {
-            let fresh = document.read(cx).tree_snapshot()?;
-            self.cache = Some((document_id, revision, fresh));
+            if let Some(fresh) = document.read(cx).tree_snapshot() {
+                // Use the snapshot's own revision as the key: the two readers
+                // are lock-free/one-shot and a session change may land between
+                // them.
+                let fresh_revision = fresh.revision;
+                self.cache = Some((document_id, fresh_revision, fresh));
+            }
+            // A busy session lock keeps the previous snapshot instead of
+            // flashing the placeholder; the next document event retries.
         }
-        self.cache.as_ref().map(|(_, _, snapshot)| snapshot)
+        self.cache.as_ref().map(|(_, _, snapshot)| snapshot.as_ref())
     }
 }
 
@@ -335,7 +352,6 @@ impl EventEmitter<PanelEvent> for FilesPanel {}
 
 impl Render for FilesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.track_active(cx);
         let Some(document) = self.tracked.clone() else {
             return placeholder();
         };

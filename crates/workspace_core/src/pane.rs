@@ -24,7 +24,6 @@
 
 use anyhow::{Result, anyhow};
 use ely_core::buttons::IconButton;
-use ely_core::navigation::{EditorTab, EditorTabs};
 use ely_core::primitives::IconName as ElyIconName;
 use ely_core::theme::{ActiveTheme as ElyActiveTheme, ControlSize};
 use gpui::prelude::FluentBuilder as _;
@@ -34,6 +33,7 @@ use gpui::{
     PromptLevel, Render, SharedString, Styled, Subscription, Task, TaskExt, WeakEntity, Window,
     div,
 };
+use ui::components::{EditorTab, EditorTabs};
 use std::cmp;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -2106,11 +2106,6 @@ impl Render for Pane {
 }
 
 impl Pane {
-    /// The pane's tab strip, drawn with ely's `EditorTabs` (select, close,
-    /// dirty dot, preview italics, drag-to-reorder). Hidden entirely for
-    /// document-window panes; the toolbar is deliberately not rendered here —
-    /// the assembly surfaces the active pane's toolbar at window level so the
-    /// row follows focus across splits. The trailing "+" requests a new tab.
     /// Moves the active tab by `delta` positions, wrapping around both ends.
     fn cycle_active_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.items_len();
@@ -2189,6 +2184,12 @@ impl Pane {
         cx.notify();
     }
 
+    /// The pane's tab strip, drawn with `ui::components::EditorTabs` (the
+    /// ely port: select, close, dirty dot, preview italics, drag-to-reorder).
+    /// Hidden entirely for document-window panes; the toolbar is deliberately
+    /// not rendered here — the assembly surfaces the active pane's toolbar at
+    /// window level so the row follows focus across splits. The trailing "+"
+    /// requests a new tab.
     fn render_tab_bar(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.should_display_tab_bar {
             return None;
@@ -2211,15 +2212,20 @@ impl Pane {
             })
             .collect::<Vec<_>>();
 
-        // ely's strip owns its scroll and follows the selected tab; the
-        // trailing "+" sits beside it on a strip-colored rail.
+        // The strip owns its scroll and follows the selected tab; the
+        // trailing "+" sits beside it on a strip-colored rail. The rail reads
+        // the gpui-kit status-bar token — the same background the EditorTabs
+        // strip paints — so the whole row is one color (the ely `sunken` this
+        // wrapper used before is a different value).
         let theme = cx.theme();
+        let app: &App = cx;
+        let rail_bg = gpui_kit::component::ActiveTheme::theme(app).tokens.status_bar;
         Some(
             div()
                 .flex()
                 .items_center()
                 .w_full()
-                .bg(theme.colors.sunken)
+                .bg(rail_bg)
                 .border_b_1()
                 .border_color(theme.colors.border)
                 .child(
@@ -2306,6 +2312,7 @@ mod tests {
     use crate::WorkspaceModel;
     use crate::item::{Item, ItemEvent};
     use gpui::{IntoElement, TestAppContext, VisualTestContext, div};
+    use std::{cell::Cell, rc::Rc};
 
     struct ToyModel;
 
@@ -2462,6 +2469,36 @@ mod tests {
             pane.activate_item(0, true, true, window, cx)
         });
         assert_eq!(active_text(&pane, window_cx).as_deref(), Some("a"));
+    }
+
+    #[gpui::test]
+    async fn item_events_reach_the_pane(cx: &mut TestAppContext) {
+        let (_host, window_cx) = cx.add_window_view(|_window, _cx| WindowHost);
+        let workspace = build_workspace(window_cx);
+        let pane = window_cx.update(|_window, cx| workspace.read(cx).active_pane().clone());
+
+        let item = add_item(window_cx, &pane, "a");
+
+        // The generic `ItemHandle::added_to_pane` subscription registers the
+        // item→pane mapping (upstream shape).
+        window_cx.update(|_window, cx| {
+            assert!(
+                workspace.read(cx).panes_by_item.contains_key(&item.entity_id()),
+                "adding an item must register panes_by_item"
+            );
+        });
+
+        // `UpdateTab` must reach the pane and notify it: the tab strip reads
+        // the item's dirty state and title during its own render.
+        let notified = Rc::new(Cell::new(false));
+        let flag = notified.clone();
+        let _observer = window_cx.update(|_window, cx| {
+            cx.observe(&pane, move |_, _| flag.set(true))
+        });
+
+        item.update(window_cx, |_, cx| cx.emit(ItemEvent::UpdateTab));
+        window_cx.run_until_parked();
+        assert!(notified.get(), "UpdateTab must notify the pane");
     }
 
     #[gpui::test]

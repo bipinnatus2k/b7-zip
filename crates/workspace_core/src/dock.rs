@@ -1566,7 +1566,8 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext, px};
 
     fn build_workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-        // The pane tab strip renders through ely's EditorTabs beside
+        // The pane tab strip renders through ui's EditorTabs (the ely port,
+        // gpui-kit themed) beside
         // gpui-component's chrome; both libraries' theme globals are read at
         // draw time, and headless windows need them first.
         cx.update(gpui_kit::component::theme::init);

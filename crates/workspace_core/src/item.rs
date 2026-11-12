@@ -8,7 +8,8 @@
 
 use gpui::{
     AnyElement, AnyEntity, AnyView, App, Context, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, Pixels, Point, Render, SharedString, Subscription, Task, WeakEntity, Window,
+    Focusable, Pixels, Point, Render, SharedString, Subscription, Task, TaskExt, WeakEntity,
+    Window,
 };
 use std::any::Any;
 use std::sync::Arc;
@@ -513,7 +514,9 @@ impl<T: Item> ItemHandle for Entity<T> {
         cx: &mut App,
     ) -> Task<Option<Box<dyn ItemHandle>>> {
         let task = self.update(cx, |item, cx| item.clone_on_split(workspace_id, window, cx));
-        cx.background_spawn(async move {
+        // A foreground task is adapted on the foreground executor; crossing
+        // to the background here would only add an executor hop.
+        cx.spawn(async move |_cx| {
             task.await
                 .map(|handle| Box::new(handle) as Box<dyn ItemHandle>)
         })
@@ -579,9 +582,58 @@ impl<T: Item> ItemHandle for Entity<T> {
         window: &mut Window,
         cx: &mut Context<crate::workspace::Workspace>,
     ) {
-        self.update(cx, |item, cx| {
-            item.added_to_pane(workspace, pane, window, cx)
-        })
+        let item_id = self.item_id();
+
+        // Upstream shape: one subscription per item, registered on the first
+        // pane it enters. The mapping drives event forwarding and is cleared
+        // when the item is released.
+        if workspace
+            .panes_by_item
+            .insert(item_id, pane.downgrade())
+            .is_none()
+        {
+            let mut subscription = Some(cx.subscribe_in(
+                self,
+                window,
+                move |workspace, item: &Entity<T>, event, window, cx| {
+                    let Some(pane) = workspace
+                        .panes_by_item
+                        .get(&item.item_id())
+                        .and_then(|pane| pane.upgrade())
+                    else {
+                        return;
+                    };
+
+                    T::to_item_events(event, &mut |item_event| match item_event {
+                        ItemEvent::UpdateTab => {
+                            pane.update(cx, |_pane, cx| {
+                                cx.emit(crate::pane::Event::ChangeItemTitle);
+                                cx.notify();
+                            });
+                        }
+                        ItemEvent::CloseItem => {
+                            pane.update(cx, |pane, cx| {
+                                pane.close_item_by_id(item_id, SaveIntent::Close, window, cx)
+                            })
+                            .detach_and_log_err(cx);
+                        }
+                        ItemEvent::UpdateBreadcrumbs => {
+                            pane.update(cx, |_pane, cx| cx.notify());
+                        }
+                        ItemEvent::Edit => {}
+                    });
+                },
+            ));
+
+            cx.observe_release(self, move |workspace, _, _| {
+                workspace.panes_by_item.remove(&item_id);
+                subscription.take();
+            })
+            .detach();
+        }
+
+        // Keep the item-specific hook (default: no-op).
+        self.update(cx, |item, cx| item.added_to_pane(workspace, pane, window, cx));
     }
 }
 

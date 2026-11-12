@@ -510,6 +510,8 @@ pub struct BufferSearchBar {
     token: Option<SearchToken>,
     active_index: Option<usize>,
     match_count: usize,
+    /// Increments per find; a landing from an older find is discarded.
+    search_generation: u64,
 }
 
 impl BufferSearchBar {
@@ -525,6 +527,7 @@ impl BufferSearchBar {
             token: None,
             active_index: None,
             match_count: 0,
+            search_generation: 0,
         }
     }
 
@@ -632,6 +635,8 @@ impl BufferSearchBar {
             return;
         };
         let find = handle.find_matches_with_token(query, window, cx);
+        self.search_generation = self.search_generation.wrapping_add(1);
+        let generation = self.search_generation;
         let this = cx.entity().downgrade();
         window
             .spawn(cx, async move |cx| {
@@ -640,6 +645,9 @@ impl BufferSearchBar {
                 cx.update(|window, cx| {
                     handle.update_matches(&matches, Some(0), token, window, cx);
                     this.update(cx, |this, cx| {
+                        if this.search_generation != generation {
+                            return; // a newer find superseded this result
+                        }
                         this.matches = Some(matches);
                         this.token = Some(token);
                         this.active_index = Some(0);
@@ -1282,7 +1290,8 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<Workspace>, &mut gpui::VisualTestContext) {
         cx.update(gpui_kit::component::theme::init);
-        // The pane tab strip draws through ely's EditorTabs.
+        // The pane tab strip draws through ui's EditorTabs (the ely port,
+        // gpui-kit themed).
         cx.update(ely_core::init_for_tests);
         cx.add_window_view(|window, cx| {
             let model: Box<dyn ModelHandle> = Box::new(cx.new(|_| MockModel));

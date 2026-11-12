@@ -131,7 +131,8 @@ impl<T, E> AsyncResource<T, E> {
     }
 
     pub fn reset(&mut self) {
-        self.generation = 0;
+        // Never rewind the generation: an old ResourceRequest must not become
+        // acceptable again after a reset.
         self.state = AsyncResourceState::Idle;
     }
 
@@ -262,9 +263,10 @@ mod tests {
     #[test]
     fn reset_returns_resource_to_idle() {
         let mut resource = AsyncResource::<String, String>::ready("value".to_string());
+        let generation = resource.generation();
         resource.reset();
 
         assert!(matches!(resource.state(), AsyncResourceState::Idle));
-        assert_eq!(resource.generation(), 0);
+        assert_eq!(resource.generation(), generation, "reset keeps the counter monotonic");
     }
 }

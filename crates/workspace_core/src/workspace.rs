@@ -144,6 +144,10 @@ pub struct Workspace {
     /// for rendering, resizing and directional navigation; this list backs
     /// `panes()`/iteration.
     panes: Vec<Entity<Pane>>,
+    /// Item → pane mapping for the generic `ItemEvent` subscription
+    /// (`ItemHandle::added_to_pane`). Upstream zed shape; kept in sync on
+    /// item release and pane moves.
+    pub(crate) panes_by_item: std::collections::HashMap<EntityId, WeakEntity<Pane>>,
     /// The resizable pane-split tree rendered by [`Workspace::render`].
     center: PaneGroup,
     active_pane: Entity<Pane>,
@@ -259,6 +263,7 @@ impl Workspace {
             suppressed_notifications: std::collections::HashSet::default(),
             weak_self: weak_handle,
             panes: vec![pane.clone()],
+            panes_by_item: Default::default(),
             center,
             active_pane: pane,
             last_active_center_pane: None,
@@ -1751,6 +1756,10 @@ impl Workspace {
                 if pane != self.active_pane() {
                     self.set_active_pane(pane, window, cx);
                 }
+                // Same-pane tab switches do not change the active pane, but
+                // they do change the active item: the shell's status bar and
+                // side panels rebind off this event.
+                cx.emit(Event::ActiveItemChanged);
                 let _ = focus_changed;
             }
             pane::Event::UserSavedItem { item, save_intent } => {
