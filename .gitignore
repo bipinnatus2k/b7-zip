@@ -32,3 +32,7 @@ skills-lock.json
 
 # Standalone build lockfile of the vendored gpui-router (not a workspace member)
 /crates/thirdparties/gpui-router/Cargo.lock
+
+# Local audit scratch / IDE state
+/.scratch/
+/.openidea/
