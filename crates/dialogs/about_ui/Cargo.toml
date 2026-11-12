@@ -16,6 +16,7 @@ gpui.workspace = true
 gpui-kit.workspace = true
 ely-core.workspace = true
 gpui_util.workspace = true
+ui.workspace = true
 
 
 [dev-dependencies]

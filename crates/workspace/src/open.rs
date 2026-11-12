@@ -6,11 +6,7 @@
 //! test, properties) belong to the archive-document layer and are logged for
 //! now.
 
-use ely_core::shell::Hosted;
-use gpui::{
-    AnyEntity, App, AppContext, Bounds, IntoElement, Pixels, SharedString, Size, WindowBounds,
-    WindowHandle, WindowOptions,
-};
+use gpui::{AnyEntity, App, AppContext};
 use std::path::PathBuf;
 
 use crate::keys::general::WindowingMode;

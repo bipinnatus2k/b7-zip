@@ -9,7 +9,6 @@ use app_services::{AppServices, JobServiceEvent};
 use archive_document::ArchiveDocument;
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::primitives::Severity;
-use ely_core::shell::open_hosted;
 use gpui::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, TitlebarOptions, Window,
@@ -22,6 +21,7 @@ use password::Password;
 use settings::SettingsStore;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use ui::traits::windows::{HostedOptions, HostedWindowExt};
 use workspace_core::item::ItemHandle;
 use workspace_core::pane::Pane;
 use workspace_core::status_bar::StatusBar;
@@ -527,7 +527,18 @@ impl AppHost {
             return;
         }
         let view = cx.new(|cx| NewArchiveDialog::new(window, cx));
-        open_hosted("新建压缩包", size(px(520.0), px(480.0)), view, cx).log_err();
+        cx.open_hosted_with(
+            HostedOptions::new(
+                "新建压缩包",
+                size(px(520.0), px(480.0))
+            ).with_window_options(
+                |options| WindowOptions {
+                    kind: WindowKind::Dialog,
+                    ..options
+                },
+            ),
+            view
+        ).log_err();
     }
 
     /// The shell's decompress verb: the extract dialog behind the engine

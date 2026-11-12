@@ -10,6 +10,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-util",
+ "ui",
 ]
 
 [[package]]
@@ -382,8 +383,10 @@ dependencies = [
  "log",
  "password",
  "session",
+ "settings",
  "smol",
  "task",
+ "ui",
  "vfs",
  "workspace_core",
 ]
@@ -2320,6 +2323,7 @@ dependencies = [
  "password",
  "settings",
  "task",
+ "ui",
 ]
 
 [[package]]

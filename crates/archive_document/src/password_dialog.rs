@@ -7,7 +7,6 @@
 use crate::ArchiveDocument;
 use ely_core::buttons::Button;
 use ely_core::forms::{PasswordInput, TextInput};
-use ely_core::shell::open_hosted;
 use ely_core::typography::Caption;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -16,11 +15,12 @@ use gpui::{
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 use password::Password;
+use ui::traits::windows::HostedWindowExt;
 
 /// Opens the hosted dialog over `document`.
 pub(crate) fn open(document: WeakEntity<ArchiveDocument>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| PasswordDialog::new(document, window, cx));
-    open_hosted("需要密码", size(px(380.0), px(180.0)), view, cx).log_err();
+    cx.open_hosted("需要密码", size(px(380.0), px(180.0)), view).log_err();
 }
 
 /// One masked field; the only action is retrying the open.

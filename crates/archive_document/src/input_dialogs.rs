@@ -5,13 +5,13 @@
 use crate::ArchiveDocument;
 use ely_core::buttons::Button;
 use ely_core::forms::{Input, TextInput};
-use ely_core::shell::open_hosted;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, Styled, WeakEntity, Window, px, size,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
+use ui::traits::windows::HostedWindowExt;
 
 /// What a confirmed dialog does. The dialogs branch on kind instead of
 /// carrying closures: both flows run inside the document's own update.
@@ -127,7 +127,7 @@ fn host(
     cx: &mut App,
 ) {
     let view = cx.new(|cx| InputDialog::new(document, seed, kind, window, cx));
-    open_hosted(title, size(px(420.0), px(170.0)), view, cx).log_err();
+    cx.open_hosted(title, size(px(420.0), px(170.0)), view).log_err();
 }
 
 /// The rename dialog: `old_path` seeds the field; confirming renames the

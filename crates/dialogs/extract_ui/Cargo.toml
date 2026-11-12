@@ -21,6 +21,7 @@ log.workspace = true
 password.workspace = true
 settings.workspace = true
 task.workspace = true
+ui.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

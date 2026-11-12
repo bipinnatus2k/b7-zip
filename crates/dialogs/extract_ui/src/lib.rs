@@ -19,7 +19,6 @@ use std::path::PathBuf;
 use app_services::{AppServices, SubmitError};
 use ely_core::buttons::Button;
 use ely_core::forms::{Choice, PasswordInput, PathInput, Select, TextInput};
-use ely_core::shell::open_hosted;
 use ely_core::theme::ActiveTheme;
 use ely_core::typography::Caption;
 use gpui::{
@@ -31,6 +30,7 @@ use gpui_util::ResultExt;
 use password::Password;
 use settings::Json;
 use task::{ExtractJob, JobSpec, OverwriteSpec};
+use ui::traits::windows::HostedWindowExt;
 
 /// Why the form refuses to commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +103,7 @@ fn field(label: &str, control: impl IntoElement) -> impl IntoElement {
 /// caller carries a selection (empty means the whole archive).
 pub fn open_for(archive: PathBuf, items: Vec<u32>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| ExtractDialog::new(archive, items, window, cx));
-    open_hosted("解压", size(px(520.0), px(400.0)), view, cx).log_err();
+    cx.open_hosted("解压", size(px(520.0), px(400.0)), view).log_err();
 }
 
 /// The extract form. Render entity: it owns the destination, password text

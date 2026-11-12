@@ -5,7 +5,6 @@
 use crate::ArchiveDocument;
 use ely_core::buttons::Button;
 use ely_core::feedback::EmptyState;
-use ely_core::shell::open_hosted;
 use ely_core::typography::Caption;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -15,12 +14,13 @@ use gpui::{
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 use session::ChangeEntry;
+use ui::traits::windows::HostedWindowExt;
 use vfs::DirtyState;
 
 /// Opens the hosted change list for `document`.
 pub(crate) fn open(document: WeakEntity<ArchiveDocument>, _window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| ChangeListPanel::new(document, cx));
-    open_hosted("变更列表", size(px(560.0), px(420.0)), view, cx).log_err();
+    cx.open_hosted("变更列表", size(px(560.0), px(420.0)), view).log_err();
 }
 
 /// The pending changes of one document, discardable row by row.

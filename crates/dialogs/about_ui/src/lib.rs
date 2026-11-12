@@ -1,6 +1,9 @@
-use gpui::{App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, div, px, size};
-use gpui_kit::component::Root;
+use gpui::{
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, Styled, Window, WindowKind, WindowOptions, div, px, size,
+};
 use gpui_util::ResultExt;
+use ui::traits::windows::{HostedOptions, HostedWindowExt};
 
 pub struct AboutDialog {
     pub title: String,
@@ -17,32 +20,28 @@ impl AboutDialog {
         })
     }
 
+    /// Opens the about window tallied with the shell's other sub-windows
+    /// (ui's hosted seam). The former hand-rolled kind `Dialog` — floating
+    /// over, and blocking, the window that opened it — rides the
+    /// `with_window_options` hook.
     pub fn show(cx: &mut App) {
         let title = "About";
-        let size = size(px(360.0), px(400.0));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
-            titlebar: Some(TitlebarOptions{
-                title: SharedString::from(title).into(),
-                appears_transparent: false,
-                traffic_light_position: None,
-            }),
-            kind: WindowKind::Dialog,
-            is_resizable: false,
-            is_minimizable: false,
-            ..Default::default()
-        };
-        let handle = cx.open_window(options, |window, cx| {
-            let content = Self::view(SharedString::from(title), cx);
-            let focus = cx.focus_handle();
-            window.focus(&focus, cx);
-            cx.new(|cx| Root::new(content, window,cx, /* &mut Context<'_, Root> */))
-        }).log_err().expect("Failed to open window");
+        let view = Self::view(SharedString::from(title), cx);
+        cx.open_hosted_with(
+            HostedOptions::new(title, size(px(360.0), px(400.0))).with_window_options(
+                |options| WindowOptions {
+                    kind: WindowKind::Dialog,
+                    ..options
+                },
+            ),
+            view,
+        )
+        .log_err();
     }
 }
 
 impl Render for AboutDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         /// The app tagline, quiet by ely's palette discipline: color carries
         /// meaning, not decoration.
         const TAGLINE: &str = "7-Zip 风格的压缩包管理器,基于 GPUI 与 bit7z 构建。";
@@ -63,4 +62,3 @@ impl Render for AboutDialog {
             .child(dialog)
     }
 }
-
