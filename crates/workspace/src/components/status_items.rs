@@ -9,14 +9,20 @@
 //! click on a status-bar button leaves the workspace subtree (or nothing at
 //! all) focused, so the workspace's own handlers never saw those actions.
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
+    Anchor, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity,
+    Window, div, px,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::h_flex;
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::progress::ProgressCircle;
+use gpui_kit::component::{Size, v_flex};
 use workspace_core::item::ItemHandle;
 
 use workspace_core::panel::DockPosition;
@@ -26,7 +32,7 @@ use workspace_core::workspace::Workspace;
 use app_services::{AppServices, Job, JobService, JobServiceEvent};
 use archive_document::ArchiveDocument;
 
-use crate::components::jobs_panel::{aggregate, open_jobs_panel, progress_bar};
+use crate::components::jobs_panel::{active_card, aggregate, open_jobs_panel};
 
 /// Toggles the left dock. Lives at the far left of the status bar.
 pub struct LeftDockToggle {
@@ -69,6 +75,47 @@ impl Render for LeftDockToggle {
 // /// the first bottom-dock panel: same shape as [`LeftDockToggle`] with
 // /// `IconName::PanelBottom` and `DockPosition::Bottom`.
 // pub struct BottomDockToggle;
+
+/// Toggles the right dock: the preview panel lives there (ADR-0004 DL4's
+/// dock panel). The dock button sits at the edge nearest its dock per the
+/// module header's rule — the far right corner carries the jobs ring, so
+/// the right-dock toggle stands just inside it.
+pub struct RightDockToggle {
+    workspace: WeakEntity<Workspace>,
+}
+
+impl RightDockToggle {
+    pub fn new(workspace: WeakEntity<Workspace>) -> Self {
+        Self { workspace }
+    }
+}
+
+impl StatusItemView for RightDockToggle {
+    fn set_active_pane_item(
+        &mut self,
+        _active_pane_item: Option<&dyn ItemHandle>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+}
+
+impl Render for RightDockToggle {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = self.workspace.clone();
+        Button::new("status-toggle-right-dock")
+            .ghost()
+            .icon(Icon::new(IconName::PanelRight).size(px(14.)))
+            .tooltip("预览面板")
+            .on_click(move |_event, window, cx| {
+                if let Some(workspace) = workspace.upgrade() {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.toggle_dock(DockPosition::Right, window, cx)
+                    });
+                }
+            })
+    }
+}
 
 /// Opens the settings panel — the real entry this slot anticipated (the old
 /// mode-switch toggle was its test stand-in). Lives at the far right of the
@@ -135,7 +182,12 @@ impl StatusItemView for ActiveItemSummary {
             Some(document) => {
                 if self.observed != Some(document.entity_id()) {
                     self.observed = Some(document.entity_id());
-                    self._observer = Some(cx.observe(&document, |_, _, cx| cx.notify()));
+                    self._observer = Some(cx.observe(&document, |this, document, cx| {
+                        // The label is cached; an observer that only notifies
+                        // would keep showing the previous state.
+                        this.label = document.read(cx).status_summary(cx);
+                        cx.notify();
+                    }));
                 }
                 self.label = document.read(cx).status_summary(cx);
             }
@@ -154,9 +206,12 @@ impl Render for ActiveItemSummary {
     }
 }
 
-/// Live-job summary (CONTEXT.md 作业服务 presentation): the count and the
-/// byte-aggregate progress of the process-wide jobs, hidden entirely while
-/// nothing runs. A click opens the hosted tasks panel.
+/// Live-job entry point (CONTEXT.md 作业服务 presentation): a ring carrying
+/// the byte-aggregate progress of the process-wide jobs (an indeterminate
+/// sweep while no total is known), hidden entirely while nothing runs. A
+/// click opens a popover under it holding one
+/// [`FileOperationProgress`](ui::components::file_operation::FileOperationProgress)
+/// card per running job; the tasks panel opens from the popover's footer.
 pub struct JobsSegment {
     jobs: Option<Entity<JobService>>,
     /// Service events plus one observer per live job — progress churn
@@ -233,34 +288,75 @@ impl StatusItemView for JobsSegment {
 
 impl Render for JobsSegment {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snapshots: Vec<(u64, u64)> = self
-            .jobs
-            .as_ref()
-            .map(|jobs| {
-                jobs.read(cx)
-                    .active()
-                    .iter()
-                    .map(|job: &Entity<Job>| {
-                        let progress = job.read(cx).progress();
-                        (progress.processed(), progress.total())
-                    })
-                    .collect()
+        let Some(jobs) = self.jobs.as_ref() else {
+            return div().into_any_element();
+        };
+        let active: Vec<Entity<Job>> = jobs.read(cx).active().to_vec();
+        // if active.is_empty() {
+        //     return div().into_any_element();
+        // }
+        let snapshots: Vec<(u64, u64)> = active
+            .iter()
+            .map(|job| {
+                let progress = job.read(cx).progress();
+                (progress.processed(), progress.total())
             })
-            .unwrap_or_default();
+            .collect();
         let (processed, total) = aggregate(&snapshots);
+        let count = active.len();
+        let share = if total > 0 {
+            (processed as f32 / total as f32).min(1.0)
+        } else {
+            0.0
+        };
 
-        div().children((!snapshots.is_empty()).then(move || {
-            h_flex()
-                .id("status-jobs")
-                .gap_2()
-                .items_center()
-                .on_click(|_event, _window, cx| open_jobs_panel(cx))
-                .child(div().text_sm().child(format!("{} 个作业", snapshots.len())))
-                .children((total > 0).then(|| {
-                    div()
-                        .w_24()
-                        .child(progress_bar("status-jobs-bar", processed, total))
-                }))
-        }))
+        Popover::new("status-jobs")
+            .anchor(Anchor::BottomRight)
+            .trigger(
+                Button::new("status-jobs-trigger").ghost().child(
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .when(total > 0, |this| {
+                            this.child(
+                                ProgressCircle::new("status-jobs-ring")
+                                    .value(share * 100.0)
+                                    .loading(total == 0)
+                                    .with_size(Size::Medium),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .child(format!("{}%", (share * 100.0) as u64))
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(if count != 0 {
+                                    format!("{count} 个作业")
+                                } else {
+                                    "无任务".to_owned()
+                                }),
+                        ),
+                ),
+            )
+            .content(move |_state, _window, cx| {
+                v_flex()
+                    .w(px(340.0))
+                    .gap_2()
+                    .children(active.iter().map(|job| active_card(job, cx)))
+                    .child(h_flex().justify_end().child({
+                        let popover = cx.entity();
+                        Button::new("open-jobs-dialog")
+                            .label("查看所有任务")
+                            .on_click(move |_, window, cx| {
+                                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                open_jobs_panel(cx);
+                            })
+                    }))
+            })
+            .into_any_element()
     }
 }

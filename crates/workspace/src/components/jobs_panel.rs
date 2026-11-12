@@ -1,26 +1,28 @@
 //! The tasks panel (hosted window) and the finish toast: presentation of the
 //! job service (CONTEXT.md 作业服务). The panel lists live and recent jobs,
-//! exposing the control plane each row already owns — pause, resume, cancel.
-//! Overwrite conflicts surface as a state line; their answering UI lands
-//! with the extract vertical slice (ADR-0003 决定 11, the panel is the
-//! fallback responder then).
+//! each as a
+//! [`FileOperationProgress`](ui::components::file_operation::FileOperationProgress)
+//! card — the same card the status-bar popover shows — exposing the control
+//! plane each row already owns: pause, resume, cancel, and
+//! overwrite-conflict answering. Overwrite conflicts surface in the card's
+//! bar lane; their answering UI lands with the extract vertical slice
+//! (ADR-0003 决定 11, the panel is the fallback responder then).
 
 use app_services::{AppServices, Job, JobOutcome, JobPhase, JobService, JobServiceEvent};
-use ely_core::buttons::{Button, ButtonVariant};
 use ely_core::feedback::{EmptyState, Toast};
-use ely_core::motion::ProgressBar;
 use ely_core::primitives::{IconName, Severity};
-use ely_core::shell::open_hosted;
-use ely_core::theme::ActiveTheme;
 use ely_core::typography::Caption;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Window, div, px, size,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
+    px, size,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui::prelude::FluentBuilder as _;
+use gpui_kit::component::v_flex;
 use gpui_util::ResultExt;
 use task::TaskErrorKind;
+use ui::components::file_operation::{FileOperationProgress, OperationPhase};
+use ui::traits::windows::HostedWindowExt;
 
 /// The user-facing copy for a failed job: the typed error class carries the
 /// phrase, the engine's own message rides along as detail. Classes without
@@ -45,7 +47,7 @@ fn failure_text(outcome: &JobOutcome) -> SharedString {
 
 /// The toast for a finished job. Cancelled carries the half-written-target
 /// caveat (ADR-0003 决定 9); the presenter annotates, the service cleans up
-/// nothing.
+/// nothing. Same annotation the cancelled card detail carries.
 pub(crate) fn finish_toast(job: &Entity<Job>, outcome: &JobOutcome, cx: &App) -> Toast {
     let title = job.read(cx).title().clone();
     match outcome {
@@ -69,21 +71,86 @@ pub(crate) fn aggregate(progresses: &[(u64, u64)]) -> (u64, u64) {
         })
 }
 
-/// The right progress bar for a byte aggregate: determinate when a total is
-/// known, indeterminate otherwise (estimates can legitimately be zero).
-pub(crate) fn progress_bar(
-    id: impl Into<gpui::ElementId>,
-    processed: u64,
-    total: u64,
-) -> ProgressBar {
-    if total > 0 {
-        ProgressBar::new(id, (processed as f32 / total as f32).min(1.0))
-    } else {
-        ProgressBar::indeterminate(id)
-    }
+/// One live job as an operation card, controls wired to the job's control
+/// plane. Shared between the tasks panel and the status-bar popover — both
+/// surfaces show exactly this.
+pub(crate) fn active_card(job: &Entity<Job>, cx: &App) -> FileOperationProgress {
+    let id = job.entity_id().as_u64();
+    let (title, paused, pending, phase, progress) = {
+        let job = job.read(cx);
+        (
+            job.title().clone(),
+            job.is_paused(),
+            match job.phase().clone() {
+                JobPhase::AwaitingConflict { path } => Some(path),
+                _ => None,
+            },
+            job.phase().clone(),
+            job.progress().clone(),
+        )
+    };
+    let phase = match (&phase, pending) {
+        (JobPhase::AwaitingConflict { path }, _) => OperationPhase::AwaitingConflict {
+            path: path.clone(),
+        },
+        _ if paused => OperationPhase::Paused,
+        _ => OperationPhase::Running,
+    };
+
+    let (paused_job, resumable) = (job.clone(), job.clone());
+    let cancellable = job.clone();
+    let overwriting = job.clone();
+    let skipping = job.clone();
+    FileOperationProgress::new(("job-op", id), title)
+        .bytes((progress.processed(), progress.total()))
+        .phase(phase)
+        .when_some(progress.file().cloned(), |card, file| card.current(file))
+        .on_pause(move |_, cx| paused_job.update(cx, |job, cx| job.set_paused(true, cx)))
+        .on_resume(move |_, cx| resumable.update(cx, |job, cx| job.set_paused(false, cx)))
+        .on_cancel(move |_, cx| cancellable.update(cx, |job, cx| job.cancel(cx)))
+        .on_overwrite(move |_, cx| {
+            overwriting.update(cx, |job, cx| {
+                job.answer_conflict(true, cx);
+            });
+        })
+        .on_skip(move |_, cx| {
+            skipping.update(cx, |job, cx| {
+                job.answer_conflict(false, cx);
+            });
+        })
 }
 
-/// The hosted tasks panel: one list of live jobs, one of recently finished.
+/// One recently finished job as an ending card: quiet, no controls, the
+/// outcome in the severity tone (cancelled annotated per ADR-0003 决定 9).
+pub(crate) fn finished_card(job: &Entity<Job>, cx: &App) -> FileOperationProgress {
+    let id = job.entity_id().as_u64();
+    let (title, progress, outcome) = {
+        let job = job.read(cx);
+        (
+            job.title().clone(),
+            job.progress().clone(),
+            job.phase().clone(),
+        )
+    };
+    let phase = match outcome {
+        JobPhase::Finished(JobOutcome::Succeeded) => OperationPhase::Done,
+        JobPhase::Finished(JobOutcome::Cancelled) => OperationPhase::Cancelled {
+            detail: "目标文件可能不完整。".into(),
+        },
+        JobPhase::Finished(outcome @ JobOutcome::Failed(..)) => OperationPhase::Failed {
+            detail: failure_text(&outcome),
+        },
+        // The service keeps finished jobs in its recent ring only; a running
+        // job read here is a same-tick coincidence — show it as done-empty.
+        _ => OperationPhase::Done,
+    };
+    FileOperationProgress::new(("job-recent", id), title)
+        .bytes((progress.processed(), progress.total()))
+        .phase(phase)
+}
+
+/// The hosted tasks panel: one list of live jobs, one of recently finished,
+/// each row an operation card.
 pub struct JobsPanel {
     jobs: Entity<JobService>,
     /// Service events plus one observer per live job; finished jobs' entries
@@ -158,142 +225,29 @@ impl Render for JobsPanel {
                         .body("提交压缩或解压后，作业会出现在这里。"),
                 )
             })
-            .children((!active.is_empty()).then(|| Caption::new("进行中")))
-            .children(active.iter().map(|job| active_row(job, cx)))
-            .children((!recent.is_empty()).then(|| Caption::new("最近")))
-            .children(recent.iter().map(|job| recent_row(job, cx)))
-    }
-}
-
-/// One live job: title, progress (or its conflict/pause state), controls.
-fn active_row(job: &Entity<Job>, cx: &App) -> impl IntoElement {
-    let (title, processed, total, paused, conflict) = {
-        let job = job.read(cx);
-        let progress = job.progress();
-        (
-            job.title().clone(),
-            progress.processed(),
-            progress.total(),
-            job.is_paused(),
-            match job.phase() {
-                JobPhase::AwaitingConflict { path } => Some(path.clone()),
-                _ => None,
-            },
-        )
-    };
-    let row_id = job.entity_id().as_u64();
-    let ratio = if total > 0 {
-        (processed as f32 / total as f32).min(1.0)
-    } else {
-        0.0
-    };
-
-    let pause = {
-        let job = job.clone();
-        Button::new(("job-pause", row_id), if paused { "继续" } else { "暂停" }).on_click(
-            move |_, _, cx| {
-                job.update(cx, |job, cx| job.set_paused(!paused, cx));
-            },
-        )
-    };
-    let cancel = {
-        let job = job.clone();
-        Button::new(("job-cancel", row_id), "取消").on_click(move |_, _, cx| {
-            job.update(cx, |job, cx| job.cancel(cx));
-        })
-    };
-
-    // While the engine is parked on an overwrite question, the row swaps
-    // its progress lane for the answer surface (ADR-0003 决定 11: the panel
-    // is the fallback responder until a dialog owns it).
-    let controls: AnyElement = match &conflict {
-        Some(path) => {
-            let overwrite = {
-                let job = job.clone();
-                Button::new(("job-overwrite", row_id), "覆盖")
-                    .variant(ButtonVariant::Danger)
-                    .on_click(move |_, _, cx| {
-                        job.update(cx, |job, cx| {
-                            job.answer_conflict(true, cx);
-                        });
-                    })
-            };
-            let skip = {
-                let job = job.clone();
-                Button::new(("job-skip", row_id), "跳过").on_click(move |_, _, cx| {
-                    job.update(cx, |job, cx| {
-                        job.answer_conflict(false, cx);
-                    });
-                })
-            };
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    div()
+            .when(!empty, |panel| {
+                panel.child(
+                    gpui_kit::component::v_flex()
+                        .id("jobs-list")
                         .flex_1()
-                        .child(Caption::new(format!("等待确认：{path}"))),
+                        .min_h_0()
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .children((!active.is_empty()).then(|| Caption::new("进行中")))
+                                .children(active.iter().map(|job| active_card(job, cx)))
+                                .children((!recent.is_empty()).then(|| Caption::new("最近")))
+                                .children(recent.iter().map(|job| finished_card(job, cx))),
+                        ),
                 )
-                .child(overwrite)
-                .child(skip)
-                .child(cancel)
-                .into_any_element()
-        }
-        None => h_flex()
-            .gap_2()
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .child(progress_bar(("job-progress", row_id), processed, total)),
-            )
-            .children((total > 0).then(|| Caption::new(format!("{}%", (ratio * 100.0) as u64))))
-            .child(pause)
-            .child(cancel)
-            .into_any_element(),
-    };
-
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .justify_between()
-                .child(div().text_sm().child(title)),
-        )
-        .child(controls)
-}
-
-/// One finished job: title plus its outcome, quiet by palette discipline.
-fn recent_row(job: &Entity<Job>, cx: &App) -> impl IntoElement {
-    let (title, outcome) = {
-        let job = job.read(cx);
-        (job.title().clone(), job.phase().clone())
-    };
-    let outcome = match outcome {
-        JobPhase::Finished(outcome) => outcome,
-        _ => return div().into_any_element(),
-    };
-    let text: SharedString = match &outcome {
-        JobOutcome::Succeeded => "完成".into(),
-        JobOutcome::Cancelled => "已取消".into(),
-        JobOutcome::Failed(..) => format!("失败：{}", failure_text(&outcome)).into(),
-    };
-    h_flex()
-        .justify_between()
-        .child(
-            div()
-                .text_sm()
-                .text_color(cx.theme().colors.fg_muted)
-                .child(title),
-        )
-        .child(Caption::new(text))
-        .into_any_element()
+            })
+    }
 }
 
 /// Opens the tasks panel over the process-wide job service.
 pub(crate) fn open_jobs_panel(cx: &mut App) {
     let panel = cx.new(|cx| JobsPanel::new(cx));
-    open_hosted("任务", size(px(480.0), px(360.0)), panel, cx).log_err();
+    cx.open_hosted("任务", size(px(560.0), px(420.0)), panel).log_err();
 }
 
 #[cfg(test)]

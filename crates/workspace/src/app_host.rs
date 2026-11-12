@@ -34,9 +34,10 @@ use app_action::ToggleSettings;
 use crate::components::app_titlebar::{About, AppTitleBar};
 use crate::components::jobs_panel::finish_toast;
 use crate::components::left_panel::FilesPanel;
+use crate::components::preview_panel::PreviewPanel;
 use crate::components::settings_panel::SettingsPanel;
 use crate::components::status_items::{
-    ActiveItemSummary, JobsSegment, LeftDockToggle, SettingsButton,
+    ActiveItemSummary, JobsSegment, LeftDockToggle, RightDockToggle, SettingsButton,
 };
 use crate::components::toolbar_items::WelcomeToolbarItem;
 use crate::components::welcome::WelcomeScreen;
@@ -75,6 +76,8 @@ pub struct AppHost {
     /// Held so the panel entity outlives any dock re-arrangement; the
     /// status-bar dock buttons read it in the components step.
     _files_panel: Entity<FilesPanel>,
+    /// The preview's dock panel; held for the same outlives reason.
+    _preview_panel: Entity<PreviewPanel>,
     /// This window's toast stack: the job service's finish events surface
     /// here, so a job outliving its window is still announced.
     toaster: Entity<Toaster>,
@@ -100,8 +103,13 @@ impl AppHost {
         let workspace = cx.new(|cx| Workspace::new(Some(model), config, window, cx));
 
         let files_panel = cx.new(|cx| FilesPanel::new(workspace.clone(), cx));
+        // The preview is its own dock panel (ADR-0004 DL4): the right dock's
+        // first panel — the pipeline is asked only while the dock has it on
+        // duty (`Panel::set_active`), the status-bar toggle opens the dock.
+        let preview_panel = cx.new(|cx| PreviewPanel::new(workspace.clone(), cx));
         workspace.update(cx, |workspace, cx| {
             workspace.add_panel(files_panel.clone(), window, cx);
+            workspace.add_panel(preview_panel.clone(), window, cx);
         });
 
         // Document windows carry exactly one archive and no strip chrome.
@@ -124,9 +132,12 @@ impl AppHost {
                 cx,
             );
             bar.add_left_item(cx.new(|_| ActiveItemSummary::new()), window, cx);
-            bar.add_left_item(cx.new(|cx| JobsSegment::new(cx)), window, cx);
+            // The right row renders reversed on top of itself, so the first
+            // right item lands at the far right corner — where the live-job
+            // ring sits.
+            bar.add_right_item(cx.new(|cx| JobsSegment::new(cx)), window, cx);
             // bar.add_center_item(cx.new(|_| BottomDockToggle::new(...)), window, cx);
-            // bar.add_right_item(cx.new(|_| RightDockToggle::new(...)), window, cx);
+            bar.add_right_item(cx.new(|_| RightDockToggle::new(workspace.clone())), window, cx);
             bar.add_right_item(cx.new(|_| SettingsButton), window, cx);
         });
 
@@ -155,8 +166,15 @@ impl AppHost {
                 &workspace,
                 window,
                 |this: &mut Self, _workspace, event, window, cx| match event {
-                    // The toolbar row follows the focused pane across splits.
-                    WorkspaceEvent::ActivePaneChanged => cx.notify(),
+                    // The toolbar row follows the focused pane across splits;
+                    // the status bar also follows same-pane tab switches.
+                    WorkspaceEvent::ActivePaneChanged | WorkspaceEvent::ActiveItemChanged => {
+                        let pane = this.workspace.read(cx).active_pane().clone();
+                        this.status_bar.update(cx, |bar, cx| {
+                            bar.set_active_pane(&pane, window, cx);
+                        });
+                        cx.notify();
+                    }
                     // Closing the last tab in a main window returns to welcome.
                     WorkspaceEvent::ItemRemoved { .. } => {
                         this.maintain_welcome_tab(window, cx);
@@ -205,16 +223,22 @@ impl AppHost {
             title_bar: AppTitleBar::new_app(cx),
             status_bar,
             _files_panel: files_panel,
+            _preview_panel: preview_panel,
             toaster: toaster.clone(),
             _subscriptions: _subscriptions.into_iter().chain(jobs_toasts).collect(),
         };
 
         // Model layers with no window of their own (the archive document's
         // commit refusals) reach this window's toast stack through the hub.
-        app_services::ToastHub::global(cx).register(
-            window.window_handle().window_id().as_u64(),
-            toaster.downgrade(),
-        );
+        let window_id = window.window_handle().window_id().as_u64();
+        app_services::ToastHub::global(cx).register(window_id, toaster.downgrade());
+        // The registry entry must not outlive the window's shell entity.
+        cx.on_release(move |_this, cx| {
+            if let Some(hub) = cx.try_global::<app_services::ToastHub>() {
+                hub.unregister(window_id);
+            }
+        })
+        .detach();
 
         // Every window starts on the welcome state (CONTEXT.md 空态): the
         // main window shows it as a tab, the document window as its content
