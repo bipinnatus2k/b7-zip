@@ -66,6 +66,8 @@ Copy-Item (Join-Path $root 'target/release/bit7z.exe') $dist
 Copy-Item $sevenZip $dist
 Copy-Item (Join-Path $root 'crates/resources/bit7z.ico') $dist
 Copy-Item (Join-Path $root 'crates/explorer-menu-host/appxmanifest.xml') $dist
+Copy-Item (Join-Path $root 'NOTICE') $dist
+Copy-Item -Recurse (Join-Path $root 'THIRD-PARTY-LICENSES') $dist
 
 Write-Host '[3/5] dist assembled'
 Get-ChildItem $dist | ForEach-Object { Write-Host ("    " + $_.Name + "  " + $_.Length + " bytes") }

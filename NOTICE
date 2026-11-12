@@ -1,0 +1,62 @@
+Bit7zFM — third-party notices
+=============================
+
+Bit7zFM itself is licensed under the GNU General Public License v3.0 or later
+(see LICENSE-GPL). This file lists the third-party components bundled with a
+release build, together with their licenses and where to find the license text.
+
+Rust dependencies compiled into the binaries, and their exact versions, are
+recorded in Cargo.lock; their licenses apply to the corresponding compiled
+code and are not repeated here.
+
+Bundled runtime and components
+------------------------------
+
+1. 7-Zip (7z.dll / 7zip.dll)
+   License: GNU LGPL v2.1 or later, with the unRAR license restriction on the
+   RAR decompression code; some files are public domain or BSD-licensed.
+   Copyright (C) 1999-2026 Igor Pavlov.
+   Source: https://www.7-zip.org/
+   License text: THIRD-PARTY-LICENSES/7zip-copyright.txt
+
+2. bit7z (C++ wrapper, statically linked through crates/ffi)
+   License: Mozilla Public License 2.0 (MPL-2.0).
+   Source: https://github.com/rikyoz/bit7z
+   License text: THIRD-PARTY-LICENSES/bit7z-copyright.txt
+
+3. GPUI / gpui-pre (Zed Industries)
+   License: Apache License 2.0.
+   Source: https://github.com/zed-industries/zed
+   License text: THIRD-PARTY-LICENSES/Apache-2.0.txt
+
+4. gpui-kit (longbridge)
+   License: Apache License 2.0.
+   Source: https://github.com/longbridge/gpui-kit
+   License text: THIRD-PARTY-LICENSES/Apache-2.0.txt
+
+5. ely-core
+   License: MIT.
+   Source: https://elygpui.com
+   License text: THIRD-PARTY-LICENSES/ely-core-MIT.txt
+
+Bundled assets
+--------------
+
+6. Lucide icons (assets/icons)
+   License: ISC (portions MIT / Feather).
+   License text: THIRD-PARTY-LICENSES/lucide-icons-ISC.txt
+
+7. IBM Plex Sans (assets/fonts/ibm-plex-sans)
+   License: SIL Open Font License 1.1.
+   License text: THIRD-PARTY-LICENSES/ibm-plex-sans-OFL.txt
+
+8. Lilex (assets/fonts/lilex)
+   License: SIL Open Font License 1.1.
+   License text: THIRD-PARTY-LICENSES/lilex-OFL.txt
+
+9. Themes (assets/themes: Ayu, Gruvbox, One)
+   Licenses: MIT (see the per-theme LICENSE files and assets/themes/LICENSES).
+   License text: THIRD-PARTY-LICENSES/themes.txt
+
+`crates/explorer-menu` is a stand-alone reusable component and remains
+MIT-licensed; its copyright notice is preserved in the crate.

@@ -177,6 +177,9 @@ bit7z shell-uninstall
 
 ## License
 
-GPL-3.0-or-later (see LICENSE-GPL). The bundled bit7z wrapper and 7-Zip
-runtime are distributed under their respective licenses (7-Zip is LGPL /
-public-domain-licensed portions).
+GPL-3.0-or-later (see LICENSE-GPL). Third-party components bundled with the
+release keep their own licenses: the 7-Zip runtime (LGPL-2.1+ with the unRAR
+restriction), bit7z (MPL-2.0), gpui-pre / gpui-kit (Apache-2.0), ely-core
+(MIT), fonts (OFL), icons and themes. See `NOTICE` and
+`THIRD-PARTY-LICENSES/`. `crates/explorer-menu` is kept as a stand-alone
+reusable component and remains MIT-licensed.
