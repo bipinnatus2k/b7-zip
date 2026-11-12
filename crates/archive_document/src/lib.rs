@@ -453,13 +453,13 @@ impl ArchiveDocument {
         explorer.update(cx, |explorer, cx| explorer.navigate(path, cx));
     }
 
-    /// One-line status-bar summary.
     /// The live session's resolved decoding metadata.
     pub(crate) fn name_decoding(&self) -> Option<&NameDecoding> {
         self.name_decoding.as_ref()
     }
 
-    /// The toolbar chip text, or None when the format defines its own names.
+    /// The address-bar chip text, or None when the format defines its own
+    /// names.
     pub(crate) fn encoding_label(&self) -> Option<SharedString> {
         self.name_decoding
             .as_ref()
@@ -593,6 +593,7 @@ impl ArchiveDocument {
         true
     }
 
+    /// One-line status-bar summary.
     pub fn status_summary(&self, _cx: &App) -> SharedString {
         match &self.state {
             DocumentState::Loading => {

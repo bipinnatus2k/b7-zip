@@ -127,27 +127,26 @@ pub mod archives_state {
         });
     }
 
-
-pub(super) fn upsert_override(
-    overrides: &mut Vec<NameEncodingOverride>,
-    key: String,
-    fingerprint: u32,
-    encoding: NameEncoding,
-    now: i64,
-) {
-    overrides.retain(|entry| entry.path != key);
-    overrides.push(NameEncodingOverride {
-        path: key,
-        fingerprint,
-        encoding,
-        last_used_unix: now,
-    });
-    if overrides.len() > MAX_OVERRIDES {
-        overrides.sort_by_key(|entry| entry.last_used_unix);
-        let excess = overrides.len() - MAX_OVERRIDES;
-        overrides.drain(..excess);
+    pub(super) fn upsert_override(
+        overrides: &mut Vec<NameEncodingOverride>,
+        key: String,
+        fingerprint: u32,
+        encoding: NameEncoding,
+        now: i64,
+    ) {
+        overrides.retain(|entry| entry.path != key);
+        overrides.push(NameEncodingOverride {
+            path: key,
+            fingerprint,
+            encoding,
+            last_used_unix: now,
+        });
+        if overrides.len() > MAX_OVERRIDES {
+            overrides.sort_by_key(|entry| entry.last_used_unix);
+            let excess = overrides.len() - MAX_OVERRIDES;
+            overrides.drain(..excess);
+        }
     }
-}
 
     /// Drops an override (explicit "auto" or a stale fingerprint).
     pub fn forget(path: &Path, cx: &mut gpui::App) {
