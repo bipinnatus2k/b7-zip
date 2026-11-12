@@ -11,7 +11,6 @@ use gpui::{
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 use std::path::PathBuf;
-use std::sync::Arc;
 use ui::traits::windows::HostedWindowExt;
 
 /// `n` bytes in the 1024 ladder, one decimal below GB.
@@ -45,6 +44,7 @@ pub(crate) fn archive_rows(
     brief: (usize, bool),
     encrypted: bool,
     header_encrypted: bool,
+    decoding: Option<&bit7z_rs::NameDecoding>,
 ) -> Vec<(SharedString, SharedString)> {
     let (entry_count, has_password) = brief;
     let flag = |value: bool| if value { "是" } else { "-" };
@@ -64,6 +64,13 @@ pub(crate) fn archive_rows(
             } else {
                 "-".into()
             },
+        ),
+        (
+            "文件名编码".into(),
+            decoding
+                .map(crate::decoding_label)
+                .unwrap_or_else(|| "-".into())
+                .into(),
         ),
     ]
 }
@@ -190,6 +197,7 @@ pub(crate) fn open(document: &mut crate::ArchiveDocument, cx: &mut App) {
             let archive = document.archive_path().to_path_buf();
             let engine = document.engine_handle();
             let brief = document.archive_brief(cx).unwrap_or((0, false));
+            let decoding = document.name_decoding().cloned();
             let name = crate::display_name(&archive);
             let page = cx.new(|_| PropertiesPage::loading(name));
             let page_for_task = page.downgrade();
@@ -199,7 +207,13 @@ pub(crate) fn open(document: &mut crate::ArchiveDocument, cx: &mut App) {
                         let encrypted = engine.is_encrypted(&archive).unwrap_or(false);
                         let header_encrypted =
                             engine.is_header_encrypted(&archive).unwrap_or(false);
-                        archive_rows(&archive, brief, encrypted, header_encrypted)
+                        archive_rows(
+                            &archive,
+                            brief,
+                            encrypted,
+                            header_encrypted,
+                            decoding.as_ref(),
+                        )
                     })
                     .await;
                 page_for_task

@@ -22,7 +22,7 @@
 
 use bit7z_rs::{
     ArchiveEngine, ArchiveError, Bit7zEngine, CompressOptions, EngineOp, ExtractOptions,
-    OverwriteMode,
+    NameEncoding, OverwriteMode,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -89,8 +89,9 @@ fn spawn_parked_extract(
         answer_rx.lock().unwrap().recv().unwrap_or(false)
     });
     let indices: Vec<u32> = engine
-        .list(archive, None)
+        .list(archive, None, NameEncoding::Default)
         .expect("list fixture archive")
+        .entries
         .iter()
         .map(|e| e.index)
         .collect();
@@ -170,7 +171,8 @@ fn quick_operations_on_another_archive_respond_while_one_is_parked() {
 
     let engine_b = engine.clone();
     let list_archive = archive_b.clone();
-    let handle_list = std::thread::spawn(move || engine_b.list(&list_archive, None));
+    let handle_list =
+        std::thread::spawn(move || engine_b.list(&list_archive, None, NameEncoding::Default));
     let listed = recv_join_with_timeout(handle_list, Duration::from_secs(5));
     assert!(
         listed.is_some(),
@@ -178,7 +180,7 @@ fn quick_operations_on_another_archive_respond_while_one_is_parked() {
          archive A is parked (path: {conflict}) — quick ops of other \
          documents are stuck behind the parked task"
     );
-    let entries = listed.unwrap().expect("list of archive B");
+    let entries = listed.unwrap().expect("list of archive B").entries;
     assert_eq!(entries.len(), 1);
 
     let engine_b = engine.clone();
@@ -276,14 +278,17 @@ fn concurrent_updates_to_same_archive_serialize_without_corruption() {
                 fs_path: fs_file,
                 archive_path,
             }];
-            engine.update(&archive, &ops, None)
+            engine.update(&archive, &ops, None, NameEncoding::Default)
         }));
     }
     for handle in handles {
         handle.join().unwrap().expect("update op");
     }
 
-    let entries = engine.list(&archive, None).expect("list after updates");
+    let entries = engine
+        .list(&archive, None, NameEncoding::Default)
+        .expect("list after updates")
+        .entries;
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     for name in &writers {
         assert!(
@@ -329,7 +334,10 @@ fn parallel_roundtrips_on_distinct_archives_stay_correct() {
                     },
                 )
                 .map_err(|e| e.to_string())?;
-            let entries = engine.list(&archive, None).map_err(|e| e.to_string())?;
+            let entries = engine
+                .list(&archive, None, NameEncoding::Default)
+                .map_err(|e| e.to_string())?
+                .entries;
             if entries.len() != 1 || entries[0].name != format!("src-{k}.txt") {
                 return Err(format!(
                     "thread {k}: unexpected entries {:?}",

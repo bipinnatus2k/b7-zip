@@ -2,7 +2,7 @@
 //! working dir -> edit the file -> watcher picks it up -> overlay marks it
 //! dirty -> changeset -> commit back -> reopen and verify.
 
-use bit7z_rs::{ArchiveEngine, Bit7zEngine, CompressOptions};
+use bit7z_rs::{ArchiveEngine, Bit7zEngine, CompressOptions, NameEncoding};
 use fs_watcher::{FsEvent, FsEventKind};
 use session::{ArchiveSession, SessionStore};
 use std::path::PathBuf;
@@ -58,7 +58,7 @@ fn edit_and_commit_workflow() {
     let archive = make_archive(dir.path(), &engine);
 
     // 1. Open the archive: overlay contains the entry.
-    let mut session = ArchiveSession::open(101, engine.clone(), &archive, None).expect("open");
+    let mut session = ArchiveSession::open(101, engine.clone(), &archive, None, NameEncoding::Auto).expect("open");
     assert_eq!(session.overlay().base().len(), 2); // root + doc.txt
     assert!(!session.has_changes());
 
@@ -95,7 +95,7 @@ fn edit_and_commit_workflow() {
     assert!(!session.has_changes());
 
     // 6. Reopen and verify the new content.
-    let fresh = ArchiveSession::open(102, engine.clone(), &archive, None).expect("reopen");
+    let fresh = ArchiveSession::open(102, engine.clone(), &archive, None, NameEncoding::Auto).expect("reopen");
     let fresh_index = fresh
         .overlay()
         .base()
@@ -120,7 +120,7 @@ fn add_and_delete_via_session() {
     let dir = tempfile::tempdir().unwrap();
     temp::register_temp_root(dir.path().join("temp2")).unwrap();
     let archive = make_archive(dir.path(), &engine);
-    let mut session = ArchiveSession::open(201, engine.clone(), &archive, None).expect("open");
+    let mut session = ArchiveSession::open(201, engine.clone(), &archive, None, NameEncoding::Auto).expect("open");
 
     // Add a new file into the working dir and sync it into the overlay.
     let new_file = session.work_dir().join("new.txt");
@@ -150,7 +150,7 @@ fn add_and_delete_via_session() {
 
     session.commit().expect("commit");
 
-    let entries = engine.list(&archive, None).expect("list");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list").entries;
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, vec!["new.txt"], "names: {names:?}");
 }
@@ -166,7 +166,7 @@ fn change_list_commits_all_and_discards_one() {
     let dir = tempfile::tempdir().unwrap();
     temp::register_temp_root(dir.path().join("temp3")).unwrap();
     let archive = make_archive(dir.path(), &engine);
-    let mut session = ArchiveSession::open(301, engine.clone(), &archive, None).expect("open");
+    let mut session = ArchiveSession::open(301, engine.clone(), &archive, None, NameEncoding::Auto).expect("open");
 
     // Two edits: an added file and a modified file. The change list holds
     // both; every dirty entry takes part in the next commit.
@@ -207,7 +207,7 @@ fn change_list_commits_all_and_discards_one() {
     // Commit writes every remaining change.
     session.commit().expect("commit");
     assert!(!session.has_changes());
-    let entries = engine.list(&archive, None).expect("list");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list").entries;
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     assert!(!names.contains(&"added.txt"), "names: {names:?}");
     let doc_entry = entries.iter().find(|e| e.name == "doc.txt").unwrap();
@@ -240,7 +240,7 @@ fn deleting_entries_commits_and_renumbers() {
     engine
         .compress(&[a, b, c], &archive, &CompressOptions::default())
         .expect("compress");
-    let mut session = ArchiveSession::open(601, engine.clone(), &archive, None).expect("open");
+    let mut session = ArchiveSession::open(601, engine.clone(), &archive, None, NameEncoding::Auto).expect("open");
 
     // Delete two entries; the full commit rewrites the archive and the
     // re-list must renumber the base indices.
@@ -249,7 +249,7 @@ fn deleting_entries_commits_and_renumbers() {
     session.commit().expect("commit");
     assert!(!session.has_changes());
 
-    let entries = engine.list(&archive, None).expect("list");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list").entries;
     let names: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(names, vec!["a.txt"], "names: {names:?}");
 
@@ -257,7 +257,7 @@ fn deleting_entries_commits_and_renumbers() {
     // renumber.
     session.overlay_mut().remove_path("a.txt");
     session.commit().expect("second commit");
-    let entries = engine.list(&archive, None).expect("list");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list").entries;
     assert!(entries.is_empty(), "entries: {entries:?}");
     assert!(!session.has_changes());
 }
@@ -315,7 +315,7 @@ fn session_store_roundtrip() {
         return;
     };
     let archive = make_archive(dir.path(), &engine);
-    let session = ArchiveSession::open(501, engine.clone(), &archive, None).expect("open");
+    let session = ArchiveSession::open(501, engine.clone(), &archive, None, NameEncoding::Auto).expect("open");
     let handle = store.insert(session).expect("insert");
     assert!(store.contains(501));
     assert_eq!(store.all(), vec![501]);
@@ -327,7 +327,7 @@ fn session_store_roundtrip() {
 
     // register_shared: the document layer's path — the caller already owns
     // the shared `Arc`. Registering twice on the same id is refused loudly.
-    let other = ArchiveSession::open(502, engine.clone(), &archive, None).expect("open");
+    let other = ArchiveSession::open(502, engine.clone(), &archive, None, NameEncoding::Auto).expect("open");
     let shared = Arc::new(Mutex::new(other));
     assert_eq!(
         store.register_shared(&shared).expect("register_shared"),
@@ -358,7 +358,7 @@ fn discarding_a_renamed_directory_removes_the_renamed_copy() {
     engine
         .compress(&[folder], &archive, &CompressOptions::default())
         .expect("compress folder");
-    let mut session = ArchiveSession::open(401, engine.clone(), &archive, None).expect("open");
+    let mut session = ArchiveSession::open(401, engine.clone(), &archive, None, NameEncoding::Auto).expect("open");
 
     let dir_index = session
         .overlay()
@@ -436,6 +436,7 @@ fn create_folder_marks_pending_addition() {
         engine.clone(),
         &archive,
         None,
+        NameEncoding::Auto,
     )
     .expect("open archive");
 

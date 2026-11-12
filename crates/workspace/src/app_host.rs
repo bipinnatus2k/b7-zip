@@ -577,7 +577,7 @@ impl AppHost {
         if !self.gate_archive_action(cx) {
             return;
         }
-        extract_ui::open_for(archive, Vec::new(), window, cx);
+        extract_ui::open_for(archive, Vec::new(), bit7z_rs::NameEncoding::Auto, window, cx);
     }
 
     /// The shell's test verb: an integrity test submitted straight as a job —

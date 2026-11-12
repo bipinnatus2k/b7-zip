@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use task::{JobSpec, OverwriteSpec, TaskEvent, TaskRunner};
+use task::{JobSpec, NameEncoding, OverwriteSpec, TaskEvent, TaskRunner};
 
 fn engine() -> Option<Arc<dyn ArchiveEngine>> {
     let dll = bit7z_rs::locate_dll()?;
@@ -85,6 +85,7 @@ fn park_extract_job(
         target: dest,
         overwrite: OverwriteSpec::Ask,
         password_hint: false,
+        encoding: NameEncoding::Auto,
     };
     let rx = runner.run(spec, None);
     loop {
@@ -133,6 +134,7 @@ fn job_on_another_archive_completes_while_one_awaits_conflict() {
         JobSpec::Test {
             archive: archive_b,
             password_hint: false,
+            encoding: NameEncoding::Auto,
         },
         None,
     );
@@ -203,6 +205,7 @@ fn parallel_jobs_stream_events_without_cross_wiring() {
             target: dir.path().join("out_x"),
             overwrite: OverwriteSpec::Overwrite,
             password_hint: false,
+            encoding: NameEncoding::Auto,
         },
         None,
     );
@@ -213,6 +216,7 @@ fn parallel_jobs_stream_events_without_cross_wiring() {
             target: dir.path().join("out_y"),
             overwrite: OverwriteSpec::Overwrite,
             password_hint: false,
+            encoding: NameEncoding::Auto,
         },
         None,
     );

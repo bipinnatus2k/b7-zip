@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bit7z_rs::{
-    ArchiveEngine, ArchiveEntry, ArchiveEntryBuilder, ArchiveError, CompressOptions, EngineOp,
-    ExtractOptions, TestResult,
+    ArchiveEngine, ArchiveEntryBuilder, ArchiveError, ArchiveListing, CompressOptions, EngineOp,
+    ExtractOptions, NameEncoding, TestResult,
 };
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 use password::Password;
@@ -29,18 +29,22 @@ impl ArchiveEngine for NestedMockEngine {
         &self,
         _path: &Path,
         _password: Option<&Password>,
-    ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
-        Ok(vec![
-            ArchiveEntryBuilder::new(0, "src/main.rs", "src/main.rs").build(),
-            ArchiveEntryBuilder::new(1, "src/lib.rs", "src/lib.rs").build(),
-            // Two levels below src: ui holds deep/, so both are pending
-            // folder rows in the tree.
-            ArchiveEntryBuilder::new(2, "src/ui/pane.rs", "src/ui/pane.rs").build(),
-            ArchiveEntryBuilder::new(3, "src/ui/deep/hold.txt", "src/ui/deep/hold.txt")
-                .build(),
-            // pkg also carries a sub-directory, so its row keeps a chevron.
-            ArchiveEntryBuilder::new(4, "pkg/notes/todo.md", "pkg/notes/todo.md").build(),
-        ])
+        _encoding: NameEncoding,
+    ) -> Result<ArchiveListing, ArchiveError> {
+        Ok(ArchiveListing {
+            entries: vec![
+                ArchiveEntryBuilder::new(0, "src/main.rs", "src/main.rs").build(),
+                ArchiveEntryBuilder::new(1, "src/lib.rs", "src/lib.rs").build(),
+                // Two levels below src: ui holds deep/, so both are pending
+                // folder rows in the tree.
+                ArchiveEntryBuilder::new(2, "src/ui/pane.rs", "src/ui/pane.rs").build(),
+                ArchiveEntryBuilder::new(3, "src/ui/deep/hold.txt", "src/ui/deep/hold.txt")
+                    .build(),
+                // pkg also carries a sub-directory, so its row keeps a chevron.
+                ArchiveEntryBuilder::new(4, "pkg/notes/todo.md", "pkg/notes/todo.md").build(),
+            ],
+            decoding: None,
+        })
     }
 
     fn archive_comment(
@@ -98,6 +102,7 @@ impl ArchiveEngine for NestedMockEngine {
         _: &Path,
         _: &[EngineOp],
         _: Option<&Password>,
+        _: NameEncoding,
     ) -> Result<(), ArchiveError> {
         Err(ArchiveError::UnsupportedOperation("mock".into()))
     }

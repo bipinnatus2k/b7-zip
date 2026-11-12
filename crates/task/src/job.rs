@@ -7,11 +7,12 @@
 //! must not travel on a process command line: argv is readable by any
 //! same-user process (e.g. via `Win32_Process`).
 
+use bit7z_rs::NameEncoding;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Current job file schema version.
-pub const JOB_FILE_VERSION: u32 = 2;
+pub const JOB_FILE_VERSION: u32 = 3;
 
 /// A job file: schema version + id + the operation to perform.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,13 +36,19 @@ impl JobFile {
         serde_json::to_string_pretty(self)
     }
 
-    /// Parse a job file from JSON, checking the schema version.
+    /// Parse a job file from JSON, checking the schema version before
+    /// deserializing the rest (an old/new spec must fail on the version,
+    /// not on a missing field).
     pub fn from_json(json: &str) -> Result<Self, JobFileError> {
-        let file: JobFile = serde_json::from_str(json)?;
-        if file.version != JOB_FILE_VERSION {
-            return Err(JobFileError::UnsupportedVersion(file.version));
+        #[derive(serde::Deserialize)]
+        struct VersionProbe {
+            version: u32,
         }
-        Ok(file)
+        let probe: VersionProbe = serde_json::from_str(json)?;
+        if probe.version != JOB_FILE_VERSION {
+            return Err(JobFileError::UnsupportedVersion(probe.version));
+        }
+        Ok(serde_json::from_str(json)?)
     }
 }
 
@@ -142,6 +149,8 @@ pub enum JobSpec {
         items: Vec<u32>,
         target: PathBuf,
         overwrite: OverwriteSpec,
+        /// How the archive's entry names are decoded (see ADR-0005).
+        encoding: NameEncoding,
         password_hint: bool,
     },
     Compress {
@@ -160,6 +169,8 @@ pub enum JobSpec {
     Update {
         archive: PathBuf,
         ops: Vec<bit7z_rs::EngineOp>,
+        /// Keeps the rewrite's read side on the session's code page.
+        encoding: NameEncoding,
         password_hint: bool,
     },
     /// Creates a new archive from an explicit fs-path → archive-path item
@@ -178,27 +189,32 @@ pub enum JobSpec {
     },
     Test {
         archive: PathBuf,
+        encoding: NameEncoding,
         password_hint: bool,
     },
     Add {
         archive: PathBuf,
         items: Vec<AddItem>,
+        encoding: NameEncoding,
         password_hint: bool,
     },
     Delete {
         archive: PathBuf,
         indices: Vec<u32>,
+        encoding: NameEncoding,
         password_hint: bool,
     },
     Rename {
         archive: PathBuf,
         index: u32,
         new_path: String,
+        encoding: NameEncoding,
         password_hint: bool,
     },
     NewFolder {
         archive: PathBuf,
         folder_path: String,
+        encoding: NameEncoding,
         password_hint: bool,
     },
     Checksum {

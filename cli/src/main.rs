@@ -2,7 +2,7 @@ mod arg;
 mod shell_menu;
 
 use arg::{Cli, Commands};
-use bit7z_rs::{ArchiveEngine, Bit7zEngine, OverwriteMode};
+use bit7z_rs::{ArchiveEngine, Bit7zEngine, NameEncoding, OverwriteMode};
 use clap::Parser;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,7 +26,21 @@ fn main() {
         });
     let runner = TaskRunner::new(engine.clone());
 
-    let result = run(command, &runner, &engine, cli.gui, cli.password_stdin);
+    let encoding = match arg::parse_encoding(cli.encoding.as_deref()) {
+        Ok(encoding) => encoding,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    let result = run(
+        command,
+        &runner,
+        &engine,
+        cli.gui,
+        cli.password_stdin,
+        encoding,
+    );
     if let Err(error) = result {
         eprintln!("error: {error}");
         std::process::exit(1);
@@ -63,6 +77,7 @@ fn run(
     engine: &Arc<dyn ArchiveEngine>,
     gui: bool,
     password_stdin: bool,
+    encoding: NameEncoding,
 ) -> Result<(), String> {
     match command {
         Commands::Open { path } => {
@@ -70,7 +85,7 @@ fn run(
         }
         Commands::List { path, password } => {
             let password = maybe_read_password(password, password_stdin)?;
-            return list_archive(&path, password, engine);
+            return list_archive(&path, password, engine, encoding);
         }
         Commands::Extract {
             path,
@@ -90,6 +105,7 @@ fn run(
                 items,
                 target,
                 overwrite: OverwriteSpec::Overwrite,
+                encoding,
                 password_hint: password.is_some(),
             };
             run_job_or_launch(job, password, runner, gui)
@@ -98,6 +114,7 @@ fn run(
             let password = maybe_read_password(password, password_stdin)?;
             let job = JobSpec::Test {
                 archive: PathBuf::from(&path),
+                encoding,
                 password_hint: password.is_some(),
             };
             run_job_or_launch(job, password, runner, gui)
@@ -148,7 +165,7 @@ fn run(
             let password = maybe_read_password(password, password_stdin)?;
             let pw = password.as_deref().map(password::Password::new);
             let (extracted, total_size) =
-                extract_entry_to_temp(engine, Path::new(&path), index, pw.as_ref())?;
+                extract_entry_to_temp(engine, Path::new(&path), index, pw.as_ref(), encoding)?;
             let mut file = std::fs::File::open(&extracted).map_err(|e| e.to_string())?;
             let mut shown = vec![0u8; max_bytes];
             let n = std::io::Read::read(&mut file, &mut shown).map_err(|e| e.to_string())?;
@@ -188,6 +205,7 @@ fn run(
                             .unwrap_or_else(|| f.clone()),
                     })
                     .collect(),
+                encoding,
                 password_hint: password.is_some(),
             };
             run_job_or_launch(job, password, runner, gui)
@@ -201,6 +219,7 @@ fn run(
             let job = JobSpec::Delete {
                 archive: PathBuf::from(&path),
                 indices,
+                encoding,
                 password_hint: password.is_some(),
             };
             run_job_or_launch(job, password, runner, gui)
@@ -216,6 +235,7 @@ fn run(
                 archive: PathBuf::from(&path),
                 index,
                 new_path: name,
+                encoding,
                 password_hint: password.is_some(),
             };
             run_job_or_launch(job, password, runner, gui)
@@ -233,7 +253,7 @@ fn run(
             let pw = password.as_deref().map(password::Password::new);
             let algo = parse_algorithm(algorithm.as_deref())?;
             let (extracted, _) =
-                extract_entry_to_temp(engine, Path::new(&path), index, pw.as_ref())?;
+                extract_entry_to_temp(engine, Path::new(&path), index, pw.as_ref(), encoding)?;
             let result = checksum::checksum_file(&extracted, algo).map_err(|e| e.to_string())?;
             println!("{}  {}", algo.name(), result.digest);
             let _ = std::fs::remove_dir_all(extracted.parent().unwrap_or(Path::new(".")));
@@ -250,9 +270,13 @@ fn list_archive(
     path: &PathBuf,
     password: Option<String>,
     engine: &Arc<dyn ArchiveEngine>,
+    encoding: NameEncoding,
 ) -> Result<(), String> {
     let pw = password.as_deref().map(password::Password::new);
-    let entries = engine.list(path, pw.as_ref()).map_err(|e| e.to_string())?;
+    let entries = engine
+        .list(path, pw.as_ref(), encoding)
+        .map_err(|e| e.to_string())?
+        .entries;
     println!("{:>6}  {:>12}  {:>12}  {}", "#", "Size", "Packed", "Name");
     for entry in &entries {
         println!(
@@ -493,8 +517,12 @@ fn extract_entry_to_temp(
     archive: &Path,
     index: u32,
     password: Option<&password::Password>,
+    encoding: NameEncoding,
 ) -> Result<(PathBuf, u64), String> {
-    let entries = engine.list(archive, password).map_err(|e| e.to_string())?;
+    let entries = engine
+        .list(archive, password, encoding)
+        .map_err(|e| e.to_string())?
+        .entries;
     let entry = entries
         .iter()
         .find(|e| e.index == index)
@@ -515,6 +543,7 @@ fn extract_entry_to_temp(
             password,
             &bit7z_rs::ExtractOptions {
                 overwrite: OverwriteMode::Overwrite,
+                name_encoding: encoding,
                 ..Default::default()
             },
         )

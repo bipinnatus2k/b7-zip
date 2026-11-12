@@ -3,7 +3,7 @@
 //! These tests require the 7-Zip DLL (7zip.dll from vcpkg) to be
 //! discoverable via `VCPKG_ROOT`; they are skipped otherwise.
 
-use bit7z_rs::{ArchiveEngine, Bit7zEngine, CompressOptions, WriterFormat};
+use bit7z_rs::{ArchiveEngine, Bit7zEngine, CompressOptions, NameEncoding, WriterFormat};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The engine serializes operations per archive file and runs different
@@ -63,7 +63,7 @@ fn roundtrip_7z_with_chinese_names() {
         .expect("compress");
 
     // List and verify entries.
-    let entries = engine.list(&archive, None).expect("list");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list").entries;
     assert_eq!(entries.len(), 2);
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     assert!(names.contains(&"中文 文件.txt"), "names: {names:?}");
@@ -118,7 +118,7 @@ fn roundtrip_zip() {
         .compress(&[src.clone()], &archive, &options)
         .expect("compress zip");
 
-    let entries = engine.list(&archive, None).expect("list zip");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list zip").entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "data.bin");
 
@@ -157,7 +157,7 @@ fn extract_to_buffer() {
     engine
         .compress(&[src], &archive, &CompressOptions::default())
         .expect("compress");
-    let entries = engine.list(&archive, None).unwrap();
+    let entries = engine.list(&archive, None, NameEncoding::Auto).unwrap().entries;
     let bytes = engine
         .extract_to_buffer(&archive, entries[0].index, None)
         .expect("buffer");
@@ -186,7 +186,7 @@ fn update_add_delete_rename() {
         )
         .expect("compress");
 
-    let entries = engine.list(&archive, None).unwrap();
+    let entries = engine.list(&archive, None, NameEncoding::Auto).unwrap().entries;
     assert_eq!(entries.len(), 2);
     let a_entry = entries.iter().find(|e| e.name == "a.txt").unwrap();
     let b_entry = entries.iter().find(|e| e.name == "b.txt").unwrap();
@@ -207,9 +207,9 @@ fn update_add_delete_rename() {
             archive_path: "new.txt".into(),
         },
     ];
-    engine.update(&archive, &ops, None).expect("update");
+    engine.update(&archive, &ops, None, NameEncoding::Auto).expect("update");
 
-    let after = engine.list(&archive, None).unwrap();
+    let after = engine.list(&archive, None, NameEncoding::Auto).unwrap().entries;
     let names: Vec<&str> = after.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names.len(), 2, "names: {names:?}");
     assert!(names.contains(&"c.txt"), "names: {names:?}");
@@ -242,8 +242,9 @@ fn password_protected_roundtrip() {
     // Listing requires the password.
     let pw = bit7z_rs::password::Password::new("hunter2");
     let entries = engine
-        .list(&archive, Some(&pw))
-        .expect("list with password");
+        .list(&archive, Some(&pw), NameEncoding::Auto)
+        .expect("list with password")
+        .entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "secret.txt");
 }
@@ -271,7 +272,7 @@ fn header_encrypted_open_without_password_classifies_wrong_password() {
     // generic open failure: the document layer offers the password retry
     // only on WrongPassword (ADR-0004 决定 2, Q5).
     let error = engine
-        .list(&archive, None)
+        .list(&archive, None, bit7z_rs::NameEncoding::Auto)
         .err()
         .expect("list without password must fail");
     assert!(
@@ -305,7 +306,7 @@ fn content_encrypted_extract_without_password_classifies_wrong_password() {
     assert!(!engine.is_header_encrypted(&archive).unwrap());
 
     // Listing works without a password (headers are plaintext).
-    let entries = engine.list(&archive, None).expect("list");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list").entries;
     assert_eq!(entries.len(), 1);
 
     // Extraction must classify the failure as WrongPassword, not Engine, so
@@ -336,7 +337,7 @@ fn extract_empty_file_to_buffer() {
     engine
         .compress(&[src], &archive, &CompressOptions::default())
         .expect("compress");
-    let entries = engine.list(&archive, None).unwrap();
+    let entries = engine.list(&archive, None, NameEncoding::Auto).unwrap().entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].size, 0);
     let bytes = engine
@@ -360,7 +361,7 @@ fn auto_rename_keeps_existing_file() {
     engine
         .compress(&[src], &archive, &CompressOptions::default())
         .expect("compress");
-    let index = engine.list(&archive, None).unwrap()[0].index;
+    let index = engine.list(&archive, None, NameEncoding::Auto).unwrap().entries[0].index;
     let dest = dir.path().join("out");
     std::fs::create_dir_all(&dest).unwrap();
     std::fs::write(dest.join("a.txt"), "OLD").unwrap();
@@ -435,7 +436,7 @@ fn archive_comment_roundtrip() {
     );
 
     // The surgery left a valid archive behind.
-    let entries = engine.list(&archive, None).expect("list after comment");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list after comment").entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "file.txt");
 
@@ -470,7 +471,7 @@ fn listed_entries_carry_mtimes_attributes_and_method() {
         .compress(&[src], &archive, &CompressOptions::default())
         .expect("compress");
 
-    let entries = engine.list(&archive, None).expect("list");
+    let entries = engine.list(&archive, None, NameEncoding::Auto).expect("list").entries;
     let entry = entries
         .iter()
         .find(|e| e.name == "doc.txt")
@@ -492,4 +493,269 @@ fn listed_entries_carry_mtimes_attributes_and_method() {
         .as_deref()
         .expect("7z stores a per-item method");
     assert!(!method.is_empty(), "method string must be non-empty");
+}
+
+
+fn gbk(value: &str) -> Vec<u8> {
+    encoding_rs::GBK.encode(value).0.into_owned()
+}
+
+/// Minimal stored ZIP with raw (non-UTF-8-flagged) names.
+fn legacy_zip_bytes(entries: &[(Vec<u8>, bool)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, utf8) in entries {
+        let offset = out.len() as u32;
+        let flags: u16 = if *utf8 { 0x0800 } else { 0 };
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name);
+
+        central.extend_from_slice(b"PK\x01\x02");
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&flags.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn legacy_gbk_zip_detects_extracts_and_rewrites() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source_names = [
+        "中文文件一.txt",
+        "中文文件二.txt",
+        "项目计划说明.pdf",
+        "第一季度报告.xlsx",
+        "目录中的资料.doc",
+    ];
+    let entries: Vec<(Vec<u8>, bool)> = source_names
+        .iter()
+        .map(|name| (gbk(name), false))
+        .collect();
+    let archive = dir.path().join("legacy.zip");
+    std::fs::write(&archive, legacy_zip_bytes(&entries)).unwrap();
+
+    let listing = engine
+        .list(&archive, None, bit7z_rs::NameEncoding::Auto)
+        .expect("list legacy zip");
+    let names: Vec<&str> = listing.entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert!(names.contains(&"中文文件一.txt"), "names: {names:?}");
+    let decoding = listing.decoding.expect("decoding metadata");
+    assert_eq!(
+        decoding.code_page.map(|cp| cp.value()),
+        Some(936),
+        "decoding: {decoding:?}"
+    );
+    assert!(matches!(
+        decoding.source,
+        bit7z_rs::DecodingSource::Detected { .. }
+    ));
+
+    let indices: Vec<u32> = listing.entries.iter().map(|entry| entry.index).collect();
+    let dest = dir.path().join("out");
+    std::fs::create_dir_all(&dest).unwrap();
+    engine
+        .extract(
+            &archive,
+            &indices,
+            &dest,
+            None,
+            &bit7z_rs::ExtractOptions {
+                overwrite: bit7z_rs::OverwriteMode::Overwrite,
+                name_encoding: bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+                ..Default::default()
+            },
+        )
+        .expect("extract legacy zip");
+    assert!(dest.join("中文文件一.txt").is_file());
+
+    let preview = engine
+        .preview_names(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+            5,
+        )
+        .expect("preview");
+    assert!(
+        preview.iter().any(|name| name.contains("中文")),
+        "preview: {preview:?}"
+    );
+
+    let wrong_preview = engine
+        .preview_names(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(65001)),
+            5,
+        )
+        .expect("wrong-cp preview");
+    assert_ne!(
+        preview, wrong_preview,
+        "preview must follow the selected code page"
+    );
+
+    let first = engine
+        .name_fingerprint(&archive)
+        .expect("fingerprint")
+        .expect("zip fingerprint");
+    let second = engine
+        .name_fingerprint(&archive)
+        .expect("fingerprint")
+        .expect("zip fingerprint");
+    assert_eq!(first, second);
+
+    engine
+        .update(
+            &archive,
+            &[bit7z_rs::EngineOp::Delete { archive_index: 0 }],
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+        )
+        .expect("delete under the selected code page");
+
+    let after = engine
+        .list(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+        )
+        .expect("list after update");
+    let after_names: Vec<&str> = after.entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert!(
+        after_names.contains(&"中文文件二.txt"),
+        "names after rewrite: {after_names:?}"
+    );
+
+    // The update-mode writer copies the unchanged legacy entries through a
+    // second handle; it must carry the same code page or those names get
+    // re-encoded during the add.
+    let added = dir.path().join("added.txt");
+    std::fs::write(&added, b"added").unwrap();
+    engine
+        .update(
+            &archive,
+            &[bit7z_rs::EngineOp::Add {
+                fs_path: added,
+                archive_path: "新增文件.txt".into(),
+            }],
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+        )
+        .expect("add under the selected code page");
+
+    let after_add = engine
+        .list(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+        )
+        .expect("list after add");
+    let after_add_names: Vec<&str> = after_add
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert!(
+        after_add_names.contains(&"中文文件二.txt"),
+        "legacy names changed after add: {after_add_names:?}"
+    );
+    assert!(
+        after_add_names.contains(&"新增文件.txt"),
+        "new name missing after add: {after_add_names:?}"
+    );
+}
+
+
+#[test]
+fn preview_samples_legacy_entries_in_a_mixed_zip() {
+    let _engine_guard = engine_lock();
+    let _process_guard = engine_process_lock();
+    let Some(engine) = engine() else {
+        eprintln!("skipped: 7zip.dll not found");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut entries: Vec<(Vec<u8>, bool)> = (0..5)
+        .map(|index| (format!("已标记-{index}.txt").into_bytes(), true))
+        .collect();
+    for name in [
+        "中文文件一.txt",
+        "中文文件二.txt",
+        "项目计划说明.pdf",
+        "第一季度报告.xlsx",
+        "目录中的资料.doc",
+    ] {
+        entries.push((gbk(name), false));
+    }
+    let archive = dir.path().join("mixed.zip");
+    std::fs::write(&archive, legacy_zip_bytes(&entries)).unwrap();
+
+    let preview = engine
+        .preview_names(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(936)),
+            5,
+        )
+        .expect("preview 936");
+    assert!(
+        preview.iter().any(|name| name.contains("中文")),
+        "preview should sample the legacy entries: {preview:?}"
+    );
+    assert!(
+        !preview.iter().any(|name| name.contains("已标记")),
+        "authoritative entries are not useful preview samples: {preview:?}"
+    );
+
+    let wrong = engine
+        .preview_names(
+            &archive,
+            None,
+            bit7z_rs::NameEncoding::code_page(bit7z_rs::CodePage(65001)),
+            5,
+        )
+        .expect("preview 65001");
+    assert_ne!(preview, wrong, "legacy preview must follow the code page");
 }

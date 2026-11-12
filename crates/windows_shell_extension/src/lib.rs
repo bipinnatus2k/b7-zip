@@ -825,6 +825,7 @@ fn run_command(command_id: u32, files: &[String]) -> Result<(), String> {
             items: Vec::new(),
             target: parent,
             overwrite: task::OverwriteSpec::Ask,
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         }),
         CMD_EXTRACT_TO => launch_job(task::JobSpec::Extract {
@@ -832,10 +833,12 @@ fn run_command(command_id: u32, files: &[String]) -> Result<(), String> {
             items: Vec::new(),
             target: parent.join(&folder),
             overwrite: task::OverwriteSpec::Ask,
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         }),
         CMD_TEST => launch_job(task::JobSpec::Test {
             archive: first,
+            encoding: task::NameEncoding::Auto,
             password_hint: false,
         }),
         CMD_ADD => {

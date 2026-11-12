@@ -1,12 +1,13 @@
-//! The address bar: navigate-up plus the archive path breadcrumb, as an
-//! independent entity (it used to share the toolbar's button row). The
-//! document hosts this bar and renders it as the full-width header line
-//! above the file browser — directly below the pane's tab strip. Live
-//! updates ride the document's notify (state changes and navigations both
-//! announce through the document, observed here).
+//! The address bar: navigate-up, the archive path breadcrumb and the
+//! document's filename-encoding chip, as an independent entity (it used to
+//! share the toolbar's button row). The document hosts this bar and renders
+//! it as the full-width header line above the file browser — directly below
+//! the pane's tab strip. Live updates ride the document's notify (state
+//! changes and navigations both announce through the document, observed
+//! here).
 
 use crate::{ArchiveDocument, display_name as display_name_of};
-use ely_core::buttons::IconButton;
+use ely_core::buttons::{Button, IconButton};
 use ely_core::navigation::{Breadcrumb, Crumb};
 use ely_core::primitives::IconName;
 use gpui::{
@@ -67,6 +68,19 @@ impl Render for DocumentAddressBar {
                 }
             });
 
+        // The encoding chip belongs to the document's header row: it shows
+        // the decoding the current session resolved and opens the selector
+        // (ADR-0005 §6). Hidden while loading/failed/blank/unsupported —
+        // `encoding_label` returns `None` in those states.
+        let encoding_chip = document.read(cx).encoding_label().map(|label| {
+            let document = document.clone();
+            Button::new("document-encoding", format!("{label}…")).on_click(move |_, window, cx| {
+                document.update(cx, |document, cx| {
+                    document.open_encoding_dialog(window, cx);
+                });
+            })
+        });
+
         h_flex()
             .w_full()
             .flex_shrink_0()
@@ -89,7 +103,8 @@ impl Render for DocumentAddressBar {
                                 });
                             }
                         }),
-                    ),
+                    )
+                    .children(encoding_chip),
             )
             .into_any_element()
     }

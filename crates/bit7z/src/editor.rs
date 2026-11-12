@@ -2,6 +2,7 @@
 use crate::handle::BitArchiveHandle;
 use crate::library::Bit7zLibrary;
 use crate::writer::WriterFormat;
+use name_encoding::CodePage;
 
 // ============================================================================
 // Editor
@@ -49,6 +50,14 @@ impl ArchiveEditor {
             Ok(())
         } else {
             Err("rename failed".into())
+        }
+    }
+
+    /// Set the code page the editor uses when it re-reads existing names
+    /// during an update. Must precede rename/delete/apply.
+    pub fn set_code_page(&self, code_page: CodePage) {
+        unsafe {
+            bit7z_ffi::bit7z_editor_set_code_page(self.raw.as_ptr(), code_page.value());
         }
     }
 

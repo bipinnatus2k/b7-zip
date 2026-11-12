@@ -27,8 +27,10 @@ ui.workspace = true
 gpui_util.workspace = true
 log.workspace = true
 password.workspace = true
+serde.workspace = true
 session.workspace = true
 settings.workspace = true
+settings_leaf.workspace = true
 smol.workspace = true
 task.workspace = true
 vfs.workspace = true
@@ -39,5 +41,6 @@ test-support = []
 
 [dev-dependencies]
 app_services = { workspace = true, features = ["test-support"] }
+ely-core = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 vfs.workspace = true

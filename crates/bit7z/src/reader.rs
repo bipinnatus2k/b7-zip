@@ -4,6 +4,7 @@ use bit7z_ffi::{
     bit7z_reader_extract_to_buffer_c, bit7z_reader_extract_to_cb_c,
     bit7z_reader_extract_with_rename_c, bit7z_reader_has_encrypted_items, c_void,
 };
+use name_encoding::CodePage;
 use password::Password;
 use std::ffi::CStr;
 use std::ptr;
@@ -49,6 +50,58 @@ impl ArchiveReader {
 
     pub fn item_count(&self) -> u32 {
         unsafe { bit7z_ffi::bit7z_reader_item_count(self.raw.as_ptr()) }
+    }
+
+    /// Force the 7-Zip `cp` format property for non-authoritative entry
+    /// names. Returns false when the format does not expose
+    /// `ISetProperties` (7z/RAR, ...).
+    pub fn set_code_page(&self, code_page: CodePage) -> bool {
+        unsafe {
+            bit7z_ffi::bit7z_reader_set_code_page(self.raw.as_ptr(), code_page.value()) == 0
+        }
+    }
+
+    /// Whether this format accepts a filename code page (ZIP in v1).
+    pub fn name_encoding_supported(&self) -> bool {
+        unsafe { bit7z_ffi::bit7z_reader_name_encoding_supported(self.raw.as_ptr()) == 1 }
+    }
+
+    /// Read paths for the given entry indices. The FFI returns NUL-separated
+    /// UTF-8; the two-call protocol sizes the buffer first.
+    pub fn paths_at(&self, indices: &[u32]) -> Vec<String> {
+        if indices.is_empty() {
+            return Vec::new();
+        }
+        let required = unsafe {
+            bit7z_ffi::bit7z_reader_paths_at(
+                self.raw.as_ptr(),
+                indices.as_ptr(),
+                indices.len() as u32,
+                ptr::null_mut(),
+                0,
+            )
+        };
+        if required <= 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u8; required as usize];
+        let written = unsafe {
+            bit7z_ffi::bit7z_reader_paths_at(
+                self.raw.as_ptr(),
+                indices.as_ptr(),
+                indices.len() as u32,
+                buf.as_mut_ptr() as *mut _,
+                required as u32,
+            )
+        };
+        if written < 0 {
+            return Vec::new();
+        }
+        buf.truncate(written as usize);
+        buf.split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect()
     }
 
     pub fn item(&self, index: u32) -> Item<'_> {

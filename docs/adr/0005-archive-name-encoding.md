@@ -1,6 +1,6 @@
 # ADR-0005 归档文件名编码：自动检测、手动选择与全链路贯穿
 
-- 状态：accepted rev.3（2026-11-04 grill 全部按推荐裁决：v1 仅 ZIP、auto 默认开启、全量编码目录、工具栏 chip + 歧义横幅、文本预览编码不并入本期、`confident == false` 即提示；另增格式扩展缝，待实施）
+- 状态：accepted rev.3（2026-11-04 grill 全部按推荐裁决；同日实施 M1-M3：`name_encoding` crate、engine/FFI、session/task/executor/CLI、文档 UI 与设置。全工作区测试通过）
 - 起因：旧 ZIP（以及少量 TAR）把文件名按创建机器的本地代码页存放，且未置 UTF-8 标志。7-Zip 对这类条目按 `CP_OEMCP` 解码（`ZipItem.h` 的 `GetCodePage`），结果随系统 locale 漂移：日文 ZIP 在中文 Windows 上乱码，GBK ZIP 在英文 Windows 上变成制表符/重音字母。bit7z 目前把解码后的名字直接交给 Rust，原始字节不可见，`ArchiveEngine::list` 也没有编码参数；UI 只能显示乱码，解压落盘同样是乱码，提交（update 重写）还可能把未改动的名字二次转码。本 ADR 定义“打开时自动检测 + 手动选择 + 会话内固定 + 贯穿 extract/update/job/executor”的完整接缝。
 
 ## 前置事实（2026-11-04 已核实）
@@ -48,7 +48,7 @@ pub struct NameDecoding {
 - 新增 `preview_names(path, password, encoding, limit) -> Result<Vec<String>>`：编码选择对话框的实时预览（一次性查询，直接走 engine port，符合 ADR-0004 的分工判据）。
 - 新增 `name_fingerprint(path) -> Result<Option<NameFingerprint>>`：持久化覆盖的校验查询（见第 7 条）。
 - `ExtractOptions`、`TestOptions` 增加 `name_encoding: NameEncoding`；`update(path, ops, password, name_encoding)`；`archive_comment` 不增加（ZIP 归档注释在 `GetArchiveProperty` 里硬编码按 `CP_ACP` 解码，`cp` 属性对它无效，列为已知边界）。
-- 显式 `CodePage` 在格式不支持时返回 `ArchiveError::UnsupportedOperation`，不静默降级；`Auto` 遇到不支持格式则回落 `Default` + `FormatDefined`。
+- `CodePage` 在格式不支持时回落 `Default` + `FormatDefined`（全局设置可能把它带到 7z/RAR；逐档选择器只对支持的格式显示）；格式支持但设置失败时回落 `Unavailable`。`Auto` 遇到不支持格式同样回落 `Default` + `FormatDefined`。
 - 删除测试：删掉这个参数，每个消费面（文档、CLI、executor、extract、update）都要自己找 7-Zip 的 FFI 开关并各自处理乱码；复杂度会扩散到 N 个调用点，因此它是在挣接口深度。
 
 ### 2. 检测是一个深模块，内核用现成检测器
@@ -105,7 +105,7 @@ pub enum DecodingStrategy {
 3. 把剩余的非 ASCII 名字（取 basename/目录名，去掉纯 ASCII 名字）用 `\n` 连接，截断到 256 KiB，喂给 `chardetng::EncodingDetector`；`guess_assess(None, true)` 得到 `(encoding, confident)`。
 4. 用 `encoding_rs` 按猜测解码该样本做一次合理性检查：解码错误率 > 2% 或样本非 ASCII 字节 < 8 时降级为 `confident = false`。这是校验，不是重新训练；检测逻辑仍全部来自 `chardetng`。
 5. `Encoding` → Windows 代码页的映射是一张静态表（UTF-8→65001、GBK→936、gb18030→54936、Big5→950、Shift_JIS→932、EUC-JP→51932、ISO-2022-JP→50220、EUC-KR→949、windows-125x→125x、IBM866→866、KOI8-R/U、ISO-8859-*、macintosh…）。无法映射的猜测不采纳。
-6. 指纹：对参与检测的原始名字字节（含权威标志字节、按目录顺序、以 NUL 分隔）计算 CRC32，封顶 4 MiB，并混入条目数。见第 7 条。
+6. 指纹：对目录里的原始名字字节（权威名字也参与，含权威标志、按目录顺序、以 NUL 分隔）计算 CRC32，封顶 4 MiB，并混入条目数。见第 7 条。
 
 为什么用 `chardetng`：它是 Firefox 在用的成熟检测器，自带 27 个候选的统计模型，不需要我们准备训练集或调阈值；许可证兼容；纯 Rust、无 C 依赖；本地缓存完备。我们只在它外面加“ZIP 目录读取 + 权威标志跳过 + 解码错误校验 + 代码页映射”，不重写检测算法。
 
@@ -176,7 +176,7 @@ extern "C" int32_t bit7z_code_page_is_valid(uint32_t code_page);        // IsVal
 
 - `ArchiveSession::open(id, engine, path, password, encoding)` 把 `Auto` 解析一次，保存解析后的 `NameEncoding` 与 `NameDecoding`；`reload()`、`refresh_archive_indices()`、`extract_to_workdir()` 全部复用解析后的编码。会话生命周期内不再检测。
 - `ArchiveSession` 暴露 `name_encoding()` / `name_decoding()`。
-- 用户在文档层换编码时不改会话，而是 `ArchiveDocument::start_open(password, Fixed(choice))` 重开：ready → loading → ready，复用已验证的打开链路。重开前若有未提交修改，先弹确认（“更改编码会重新加载归档，未保存的修改将丢失”）；有提交作业在飞时直接拒绝并 toast。
+- 用户在文档层换编码时不改会话，而是 `ArchiveDocument::start_open(password, Fixed(choice))` 重开：ready → loading → ready，复用已验证的打开链路。有未提交修改或提交在飞时直接拒绝并 toast（v1；确认对话框后续补）。
 - 密码从旧 session 的 `password()` 取，不新增文档字段。
 
 ### 5. 全链路贯穿（否则只修了显示）
@@ -189,15 +189,15 @@ extern "C" int32_t bit7z_code_page_is_valid(uint32_t code_page);        // IsVal
 - `Add/Delete/Rename/NewFolder` 这些 job 变体同样携带 `encoding`（shell/CLI 触发时传 `Auto`；若 GUI 直接提交它们，传会话解析值）。
 - `task::runner` 把 spec 的 encoding 传给 `list/extract/test/update`；`cli` 默认 `Auto` 并提供 `--encoding auto|system|<label>|cpNNN`。
 - `JOB_FILE_VERSION` 2 → 3：旧 executor 干净拒绝（沿用 ADR-0003 的先例），不做缺省兼容。
-- `NameEncoding` 直接 serde（`auto` / `default` / `{ kind = "code_page", code_page = 936 }`），因为它与 `EngineOp` 一样是跨进程值语义。
+- `NameEncoding` 直接 serde（`{"kind":"auto"}` / `{"kind":"default"}` / `{"kind":"code_page","code_page":936}`），因为它与 `EngineOp` 一样是跨进程值语义。
 
 ### 6. UI：检测结果可见，选择一键可达，列表全量
 
 - 文档状态增加 `encoding_policy: NameEncoding` 与 `name_decoding: Option<NameDecoding>`。
-- 工具栏新增独立段 `EncodingToolbarItem`（`ToolbarItemLocation::PrimaryRight`）：ghost chip 显示“编码：GBK（自动）/ 编码：系统默认 / 编码：格式定义”，点击打开选择对话框；Loading/Failed/空白工作区/不支持格式时隐藏。
+- 编码 chip 合并进现有文档工具栏 `DocumentToolbarItem`（面包屑之后），不新增独立 `ToolbarItemLocation::PrimaryRight` 段（避免再向 workspace 注册一段；chip 是文档作用域）：显示“编码：GBK（自动）… / 编码：系统默认… / 编码：格式定义…”，点击打开选择对话框；Loading/Failed/空白工作区/不支持格式时隐藏。
 - 低置信度（`confident == false`）时在 explorer 上方显示内联条：“文件名编码可能识别有误（已按 GBK 显示）[选择编码…] [忽略]”；忽略只作用于当前文档会话。
 - 选择对话框（hosted，复用 `password_dialog` 的挂载方式）：
-  - 列表来自 `name_encoding::choices()` 的**全量 Windows 代码页目录**（约 60–70 项：Unicode、简体/繁体/日/韩、西欧、中欧、西里尔、希腊、土耳其、希伯来、阿拉伯、波罗的海、越南、DOS/OEM、ISO-8859、Mac），按组分区、可搜索（标签/代码页号/WHATWG 名）。
+  - 列表来自 `name_encoding::choices()` 的**全量 Windows 代码页目录**（约 60–70 项：Unicode、简体/繁体/日/韩、西欧、中欧、西里尔、希腊、土耳其、希伯来、阿拉伯、波罗的海、越南、DOS/OEM、ISO-8859、Mac），可搜索（标签/代码页号/WHATWG 名）；v1 平铺按权重排序，检测结果与系统 ACP/OEM 置顶，组头留待后续。
   - 排序：检测结果置顶并标注“检测结果（置信度：高/低）”；其次系统 ACP/OEM；余下按 `weight` 降序，再按组与代码页号。`weight` 是静态流行度（UTF-8 100、GBK 95、Big5 85、Shift-JIS 85、EUC-KR 80、1252 70、437 60…），不是检测置信度。
   - 底部提供“其他代码页 (CP____)”输入，经 `IsValidCodePage` 校验；校验通过即可预览与应用。
   - 高亮项用 `preview_names` 展示最多 5 个真实条目名（120ms 防抖 + 代数计数丢弃过期回复）。预览由 7-Zip 执行，所以目录里没有的代码页（包括 437/850 和自定义 cp）也能正确预览——这是选择 `preview_names` 而不是本地 `encoding_rs` 解码的原因。
@@ -306,3 +306,14 @@ impl ArchiveDocument {
 4. **UI 入口**：工具栏 chip + 低置信度歧义横幅；属性对话框保留只读行。
 5. **文本预览内容编码不并入本期**；检测器与 `encoding_rs` 留作后续复用。
 6. **低置信度判定**：`chardetng` 的 `confident == false` 即提示，不额外叠加“猜测 ≠ 系统默认”。
+
+## 实施记录（2026-11-04）
+
+- 实施 commit：`5f459d4a`（M1-M3）、`4e4b0769`（review 修正）。
+- 崩溃修复：选择框曾从 `document.update` 闭包内回读同一实体，触发 GPUI double-lease panic；改为调用方预先捕获 decoding/preview context，选择框构造与渲染不再回读文档。
+- 预览取样修正：选择框只取原始目录中“非权威且非 ASCII”的名字索引（`Inspection.legacy_indices`），避免前几条恰好是 UTF-8 标记条目时换编码看起来无变化；ZIP 没有可变名字时隐藏编码入口（Auto 报 `FormatDefined`）。
+
+- `crates/name_encoding`：ZIP 中央目录读取（ZIP64/SFX/权威标志/0x7075）、`chardetng` 检测、WHATWG → Windows 代码页映射、全量目录与 CRC32 指纹；12 个单元测试。
+- `crates/bit7z`：`NameEncoding`/`ArchiveListing`/`NameDecoding`；FFI `set_code_page`、`paths_at`、`name_encoding_supported`、`editor_set_code_page`、`writer_set_code_page`、`system_code_pages`、`is_valid_code_page`；`list`/`preview_names`/`name_fingerprint`；extract/test/update 传播（editor 与 update-mode writer 都设 cp）。集成测试覆盖 GBK 旧 ZIP 的检测、解压落盘、删除后名字保持、以及 add 时未改动名字不被二次转码。
+- `session`/`task`/`executor`/`cli`：会话内固定编码；JobSpec v3 携带编码；runner 全链路传入；CLI `--encoding`。
+- `archive_document`：`archives.name_encoding` 设置键、`archives_state.name_encoding_overrides` CRC 覆盖、工具栏编码 chip、低置信度横幅、全量可搜索选择对话框（7-Zip 预览）、属性页只读行；格式扩展缝 `NameFormat` + `DecodingStrategy` 已就位（v1 只注册 ZIP）。

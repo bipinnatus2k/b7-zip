@@ -33,6 +33,7 @@ members = [
     "crates/fs",
     "crates/fs_watcher",
     "crates/net",
+    "crates/name_encoding",
     "crates/password",
     "crates/paths",
     "crates/platform_title_bar",
@@ -116,6 +117,7 @@ http_client = { path = "crates/http_client" }
 http_client_tls = { path = "crates/http_client_tls" }
 multi-workspace-core = { path = "crates/multi-workspace-core" }
 net = { path = "crates/net" }
+name_encoding = { path = "crates/name_encoding" }
 about_ui = { path = "crates/dialogs/about_ui" }
 extract_ui = { path = "crates/dialogs/extract_ui" }
 new_archive_ui = { path = "crates/dialogs/new_archive_ui" }
@@ -174,10 +176,12 @@ async-tungstenite = "0.33"
 async_zip = { version = "0.0.18", features = ["deflate", "deflate64"] }
 bytes = "1.12"
 chrono = { version = "0.4", features = ["serde"] }
+chardetng = "0.1.17"
 clap = { version = "4", features = ["derive"] }
 collections = { package = "gpui-pre-collections", version = "0.3.10" }
 const_format = "0.2"
 crash-handler = "0.7"
+crc32fast = "1"
 criterion = { version = "0.5", features = ["html_reports"] }
 ctor = "1"
 derive_more = { version = "2.1.1", features = [
@@ -195,6 +199,7 @@ derive_more = { version = "2.1.1", features = [
 dirs = "6.0"
 dunce = "1.0"
 ely-core = "0.2.0"
+encoding_rs = "0.8"
 futures = "0.3"
 futures-lite = "1.13"
 globset = "0.4"

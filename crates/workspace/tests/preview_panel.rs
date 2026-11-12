@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bit7z_rs::{
-    ArchiveEngine, ArchiveEntry, ArchiveEntryBuilder, ArchiveError, CompressOptions, EngineOp,
-    ExtractOptions, TestResult,
+    ArchiveEngine, ArchiveEntryBuilder, ArchiveError, ArchiveListing, CompressOptions, EngineOp,
+    ExtractOptions, NameEncoding, TestResult,
 };
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use password::Password;
@@ -28,11 +28,15 @@ impl ArchiveEngine for ListingOnlyEngine {
         &self,
         _path: &Path,
         _password: Option<&Password>,
-    ) -> Result<Vec<ArchiveEntry>, ArchiveError> {
-        Ok(vec![
-            ArchiveEntryBuilder::new(0, "src/main.rs", "src/main.rs").build(),
-            ArchiveEntryBuilder::new(1, "src/lib.rs", "src/lib.rs").build(),
-        ])
+        _encoding: NameEncoding,
+    ) -> Result<ArchiveListing, ArchiveError> {
+        Ok(ArchiveListing {
+            entries: vec![
+                ArchiveEntryBuilder::new(0, "src/main.rs", "src/main.rs").build(),
+                ArchiveEntryBuilder::new(1, "src/lib.rs", "src/lib.rs").build(),
+            ],
+            decoding: None,
+        })
     }
 
     fn archive_comment(
@@ -90,6 +94,7 @@ impl ArchiveEngine for ListingOnlyEngine {
         _: &Path,
         _: &[EngineOp],
         _: Option<&Password>,
+        _: NameEncoding,
     ) -> Result<(), ArchiveError> {
         Err(ArchiveError::UnsupportedOperation("mock".into()))
     }

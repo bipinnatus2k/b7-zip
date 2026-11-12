@@ -13,6 +13,7 @@
 #include "bit7z/bittypes.hpp"
 #include <bit7z/bitwindows.hpp>
 #include <sys/stat.h>
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <type_traits>
@@ -48,6 +49,69 @@ extern "C" inline void* bit7z_create_library(const char* dll_path) {
 }
 extern "C" inline void bit7z_destroy_library(void* lib) {
     delete static_cast<bit7z::Bit7zLibrary*>(lib);
+}
+
+// ===== Filename code-page helpers =====
+
+// Asks 7-Zip to decode non-authoritative entry names with `code_page`
+// (the format's `cp` property). Must be called after opening and before
+// reading names/extracting. Returns 0 on success, -1 when the format does
+// not expose ISetProperties.
+extern "C" inline int32_t bit7z_reader_set_code_page(void* reader_ptr, uint32_t code_page) {
+    try {
+        static_cast<bit7z::BitArchiveReader*>(reader_ptr)->useFormatProperty(L"cp", code_page);
+        return 0;
+    } catch (...) { return -1; }
+}
+
+extern "C" inline int32_t bit7z_reader_name_encoding_supported(void* reader_ptr) {
+    try {
+        auto& reader = *static_cast<bit7z::BitArchiveReader*>(reader_ptr);
+        return reader.detectedFormat() == bit7z::BitFormat::Zip ? 1 : 0;
+    } catch (...) { return 0; }
+}
+
+// Writes NUL-separated UTF-8 paths for the given indices. When out_buf is
+// null or too small, returns the required byte count (two-call protocol).
+extern "C" inline int32_t bit7z_reader_paths_at(
+    void* reader_ptr,
+    const uint32_t* indices,
+    uint32_t count,
+    char* out_buf,
+    uint32_t out_size
+) {
+    try {
+        auto& reader = *static_cast<bit7z::BitArchiveReader*>(reader_ptr);
+        std::string out;
+        for (uint32_t i = 0; i < count; ++i) {
+            auto item = reader.itemAt(indices[i]);
+            out.append(item.path());
+            out.push_back('\0');
+        }
+        if (out.size() > 0x7fffffff) return -1;
+        const auto required = static_cast<int32_t>(out.size());
+        if (!out_buf || out_size < out.size()) return required;
+        std::copy(out.begin(), out.end(), out_buf);
+        return required;
+    } catch (...) { return -1; }
+}
+
+extern "C" inline void bit7z_system_code_pages(uint32_t* ansi, uint32_t* oem) {
+#ifdef _WIN32
+    if (ansi) *ansi = static_cast<uint32_t>(GetACP());
+    if (oem) *oem = static_cast<uint32_t>(GetOEMCP());
+#else
+    if (ansi) *ansi = 65001;
+    if (oem) *oem = 65001;
+#endif
+}
+
+extern "C" inline int32_t bit7z_code_page_is_valid(uint32_t code_page) {
+#ifdef _WIN32
+    return IsValidCodePage(code_page) ? 1 : 0;
+#else
+    return 1;
+#endif
 }
 
 // ===== Reader wrappers =====
@@ -774,6 +838,14 @@ extern "C" void bit7z_writer_set_password(void* writer_ptr, const char* password
         bit7z::tstring(password ? password : ""));
 }
 
+// Update-mode writers re-read existing names while copying unchanged
+// entries; keep that side on the same code page as the session.
+extern "C" inline void bit7z_writer_set_code_page(void* writer_ptr, uint32_t code_page) {
+    try {
+        static_cast<bit7z::BitArchiveWriter*>(writer_ptr)->setFormatProperty(L"cp", code_page);
+    } catch (...) { /* no panic may cross the C boundary */ }
+}
+
 extern "C" void bit7z_writer_set_update_mode(void* writer_ptr, int mode) {
     auto modeEnum = bit7z::UpdateMode::None;
     if (mode == 1) modeEnum = bit7z::UpdateMode::Append;
@@ -967,6 +1039,15 @@ extern "C" int32_t bit7z_editor_apply(void* editor_ptr) {
         static_cast<bit7z::BitArchiveEditor*>(editor_ptr)->applyChanges();
         return 0;
     } catch (...) { return -1; }
+}
+
+// Applied before rename/delete/apply so the editor's own re-read of
+// existing names uses the same code page (the update-mode out archive is
+// the same 7-Zip handler object as the input).
+extern "C" inline void bit7z_editor_set_code_page(void* editor_ptr, uint32_t code_page) {
+    try {
+        static_cast<bit7z::BitArchiveEditor*>(editor_ptr)->setFormatProperty(L"cp", code_page);
+    } catch (...) { /* no panic may cross the C boundary */ }
 }
 
 // ===== Callback-based extract (supports per-file overwrite, progress, cancel) =====

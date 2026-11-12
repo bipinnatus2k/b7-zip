@@ -2,7 +2,7 @@
 //! background thread, streaming progress events.
 
 use crate::job::{JobSpec, OverwriteSpec};
-use bit7z_rs::{ArchiveEngine, CompressOptions, EngineOp, ExtractOptions, OverwriteMode};
+use bit7z_rs::{ArchiveEngine, CompressOptions, EngineOp, ExtractOptions, NameEncoding, OverwriteMode};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -43,8 +43,9 @@ fn rename_ops(
     index: u32,
     new_path: &str,
     password: Option<&password::Password>,
+    encoding: NameEncoding,
 ) -> Result<Vec<EngineOp>, bit7z_rs::ArchiveError> {
-    let entries = engine.list(archive, password)?;
+    let entries = engine.list(archive, password, encoding)?.entries;
     let Some(entry) = entries.iter().find(|e| e.index == index) else {
         return Err(bit7z_rs::ArchiveError::Engine(format!(
             "rename: entry index {index} not found"
@@ -224,6 +225,7 @@ fn run_job_with_pause(
             items,
             target,
             overwrite,
+            encoding,
             ..
         } => {
             std::fs::create_dir_all(target)?;
@@ -262,12 +264,14 @@ fn run_job_with_pause(
                 progress: Some(progress),
                 file: Some(file),
                 on_conflict,
+                name_encoding: *encoding,
             };
             // An empty item list means "extract everything"; resolve it to the
             // full index set (an empty slice would be UB at the FFI boundary).
             let indices: Vec<u32> = if items.is_empty() {
                 engine
-                    .list(archive, password)?
+                    .list(archive, password, *encoding)?
+                    .entries
                     .iter()
                     .map(|entry| entry.index)
                     .collect()
@@ -379,7 +383,7 @@ fn run_job_with_pause(
                 .collect();
             engine.compress_items(&items, target, &options)
         }
-        JobSpec::Test { archive, .. } => {
+        JobSpec::Test { archive, encoding, .. } => {
             let progress = {
                 let tx = tx.clone();
                 Arc::new(move |processed: u64, total: u64| {
@@ -399,6 +403,7 @@ fn run_job_with_pause(
                 pause: Some(pause.clone()),
                 progress: Some(progress),
                 file: Some(file),
+                name_encoding: *encoding,
             };
             let result = engine.test_with_options(archive, password, &options)?;
             // A passing `Ok` only means the test ran; integrity failures come
@@ -411,8 +416,18 @@ fn run_job_with_pause(
             }
             Ok(())
         }
-        JobSpec::Update { archive, ops, .. } => engine.update(archive, ops, password),
-        JobSpec::Add { archive, items, .. } => {
+        JobSpec::Update {
+            archive,
+            ops,
+            encoding,
+            ..
+        } => engine.update(archive, ops, password, *encoding),
+        JobSpec::Add {
+            archive,
+            items,
+            encoding,
+            ..
+        } => {
             let ops: Vec<EngineOp> = items
                 .iter()
                 .map(|item| EngineOp::Add {
@@ -420,25 +435,29 @@ fn run_job_with_pause(
                     archive_path: item.archive_path.clone(),
                 })
                 .collect();
-            engine.update(archive, &ops, password)
+            engine.update(archive, &ops, password, *encoding)
         }
         JobSpec::Delete {
-            archive, indices, ..
+            archive,
+            indices,
+            encoding,
+            ..
         } => {
             let ops: Vec<EngineOp> = indices
                 .iter()
                 .map(|i| EngineOp::Delete { archive_index: *i })
                 .collect();
-            engine.update(archive, &ops, password)
+            engine.update(archive, &ops, password, *encoding)
         }
         JobSpec::Rename {
             archive,
             index,
             new_path,
+            encoding,
             ..
         } => {
-            let ops = rename_ops(engine, archive, *index, new_path, password)?;
-            engine.update(archive, &ops, password)
+            let ops = rename_ops(engine, archive, *index, new_path, password, *encoding)?;
+            engine.update(archive, &ops, password, *encoding)
         }
         JobSpec::NewFolder { .. } => {
             // Creating empty folders is not representable as a file op yet;
@@ -560,8 +579,12 @@ mod rename_ops_tests {
             &self,
             _path: &std::path::Path,
             _password: Option<&password::Password>,
-        ) -> Result<Vec<ArchiveEntry>, bit7z_rs::ArchiveError> {
-            Ok(self.0.clone())
+            _encoding: NameEncoding,
+        ) -> Result<bit7z_rs::ArchiveListing, bit7z_rs::ArchiveError> {
+            Ok(bit7z_rs::ArchiveListing {
+                entries: self.0.clone(),
+                decoding: None,
+            })
         }
         fn archive_comment(
             &self,
@@ -608,6 +631,7 @@ mod rename_ops_tests {
             _: &std::path::Path,
             _: &[EngineOp],
             _: Option<&password::Password>,
+            _: NameEncoding,
         ) -> Result<(), bit7z_rs::ArchiveError> {
             Err(bit7z_rs::ArchiveError::UnsupportedOperation("mock".into()))
         }
@@ -661,7 +685,7 @@ mod rename_ops_tests {
             dir(5, "other/"),
         ]);
         // The directory entry itself keeps its trailing slash in the listing.
-        let ops = rename_ops(&engine, Path::new("a.7z"), 1, "manual", None).unwrap();
+        let ops = rename_ops(&engine, Path::new("a.7z"), 1, "manual", None, NameEncoding::Auto).unwrap();
         assert_eq!(
             sorted_ops(ops),
             vec![
@@ -676,13 +700,13 @@ mod rename_ops_tests {
     #[test]
     fn file_rename_stays_a_single_op() {
         let engine = ListOnlyEngine(vec![dir(1, "docs/"), file(2, "docs/a.txt")]);
-        let ops = rename_ops(&engine, Path::new("a.7z"), 2, "docs/b.txt", None).unwrap();
+        let ops = rename_ops(&engine, Path::new("a.7z"), 2, "docs/b.txt", None, NameEncoding::Auto).unwrap();
         assert_eq!(sorted_ops(ops), vec![(2, "docs/b.txt".to_string())]);
     }
 
     #[test]
     fn rename_of_missing_index_is_an_error() {
         let engine = ListOnlyEngine(vec![file(0, "a.txt")]);
-        assert!(rename_ops(&engine, Path::new("a.7z"), 9, "b.txt", None).is_err());
+        assert!(rename_ops(&engine, Path::new("a.7z"), 9, "b.txt", None, NameEncoding::Auto).is_err());
     }
 }

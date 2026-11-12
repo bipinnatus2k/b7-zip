@@ -29,7 +29,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 use password::Password;
 use settings::Json;
-use task::{ExtractJob, JobSpec, OverwriteSpec};
+use task::{ExtractJob, JobSpec, NameEncoding, OverwriteSpec};
 use ui::traits::windows::HostedWindowExt;
 
 /// Why the form refuses to commit.
@@ -53,6 +53,7 @@ fn compose_spec(
     destination: &str,
     overwrite: OverwriteSpec,
     items: Vec<u32>,
+    encoding: NameEncoding,
 ) -> Result<JobSpec, FormError> {
     if destination.is_empty() {
         return Err(FormError::MissingDestination);
@@ -61,6 +62,7 @@ fn compose_spec(
         .to(destination)
         .overwrite(overwrite)
         .items(items)
+        .encoding(encoding)
         .into_spec()
         .expect("destination checked above"))
 }
@@ -101,8 +103,14 @@ fn field(label: &str, control: impl IntoElement) -> impl IntoElement {
 
 /// Opens the hosted dialog over `archive`, restricted to `items` when the
 /// caller carries a selection (empty means the whole archive).
-pub fn open_for(archive: PathBuf, items: Vec<u32>, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| ExtractDialog::new(archive, items, window, cx));
+pub fn open_for(
+    archive: PathBuf,
+    items: Vec<u32>,
+    encoding: NameEncoding,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = cx.new(|cx| ExtractDialog::new(archive, items, encoding, window, cx));
     cx.open_hosted("解压", size(px(520.0), px(400.0)), view).log_err();
 }
 
@@ -112,6 +120,8 @@ pub struct ExtractDialog {
     archive: PathBuf,
     /// The selected entry indices, or empty for the whole archive.
     items: Vec<u32>,
+    /// The session's resolved filename decoding, carried into the job.
+    encoding: NameEncoding,
     destination: Entity<TextInput>,
     password: Entity<TextInput>,
     overwrite: OverwriteSpec,
@@ -123,6 +133,7 @@ impl ExtractDialog {
     pub fn new(
         archive: PathBuf,
         items: Vec<u32>,
+        encoding: NameEncoding,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -131,6 +142,7 @@ impl ExtractDialog {
         Self {
             archive,
             items,
+            encoding,
             destination,
             password,
             // Policy seeding (ADR-0003 决定 5): the previous run's choice;
@@ -158,6 +170,7 @@ impl ExtractDialog {
             &destination,
             self.overwrite,
             self.items.clone(),
+            self.encoding,
         ) {
             Ok(spec) => spec,
             Err(error) => return self.veto(error, cx),
@@ -259,6 +272,7 @@ mod tests {
             "C:/out",
             OverwriteSpec::Skip,
             Vec::new(),
+            NameEncoding::Auto,
         )
         .expect("form is complete");
         match spec {
@@ -286,7 +300,8 @@ mod tests {
                 &PathBuf::from("C:/a.7z"),
                 "",
                 OverwriteSpec::Ask,
-                Vec::new()
+                Vec::new(),
+                NameEncoding::Auto
             ),
             Err(FormError::MissingDestination)
         );
@@ -299,6 +314,7 @@ mod tests {
             "C:/out",
             OverwriteSpec::Overwrite,
             vec![3, 7],
+            NameEncoding::Auto,
         )
         .expect("form is complete");
         match spec {
@@ -311,6 +327,7 @@ mod tests {
             "C:/out",
             OverwriteSpec::Ask,
             Vec::new(),
+            NameEncoding::Auto,
         )
         .expect("form is complete");
         match whole {
