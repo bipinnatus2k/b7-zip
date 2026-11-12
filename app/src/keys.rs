@@ -2,7 +2,7 @@
 //! keys live here because the app binary owns the crash-reporting wiring;
 //! the `telemetry` crate only sends events and stays settings-free.
 
-use settings::keys;
+
 
 settings::keys! {
     /// 遥测与崩溃上报

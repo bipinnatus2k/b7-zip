@@ -261,7 +261,11 @@ fn main() {
     check_for_conpty_dll();
 
     let app = build_application().with_assets(ely_core::Assets::before(assets::Chained::new(
-        gpui_kit::assets::Assets,
+        // AllAssets, not Assets: `Assets` embeds only the curated default
+        // icon list, while `assets::IconName` enumerates the whole catalog —
+        // any non-default icon (e.g. X, Pin) would type-check but fail to
+        // load at draw time and paint nothing.
+        gpui_kit::assets::AllAssets,
         assets::Assets,
     )));
 
