@@ -12,6 +12,7 @@
 
 mod code_page;
 mod detect;
+mod tar;
 mod zip;
 
 pub use code_page::{
@@ -143,7 +144,8 @@ pub enum InspectError {
 }
 
 static ZIP_FORMAT: zip::ZipFormat = zip::ZipFormat;
-static FORMATS: &[&dyn NameFormat] = &[&ZIP_FORMAT];
+static TAR_FORMAT: tar::TarFormat = tar::TarFormat;
+static FORMATS: &[&dyn NameFormat] = &[&ZIP_FORMAT, &TAR_FORMAT];
 
 /// Inspect `path`; `Ok(None)` when no registered format owns it.
 ///

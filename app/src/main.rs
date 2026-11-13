@@ -57,7 +57,7 @@ fn build_application() -> Application {
 }
 
 fn files_not_created_on_launch(errors: HashMap<io::ErrorKind, Vec<&Path>>) {
-    let message = format!("{} failed to launch", APP_NAME);
+    let message = format!("{} 启动失败", APP_NAME);
     let error_details = errors
         .into_iter()
         .flat_map(|(kind, paths)| {
@@ -119,7 +119,7 @@ fn fail_to_open_window_async(e: anyhow::Error, cx: &mut AsyncApp) {
 
 fn fail_to_open_window(e: anyhow::Error, _cx: &mut App) {
     eprintln!(
-        "{APP_NAME:?} failed to open a window: {e:?}. See https://zed.dev/docs/linux for troubleshooting steps."
+        "{APP_NAME} 打开窗口失败：{e:?}"
     );
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     {
@@ -139,10 +139,10 @@ fn fail_to_open_window(e: anyhow::Error, _cx: &mut App) {
             proxy
                 .add_notification(
                     notification_id,
-                    Notification::new("Zed failed to launch")
+                    Notification::new(format!("{APP_NAME} 启动失败"))
                         .body(Some(
                             format!(
-                                "{e:?}. See https://zed.dev/docs/linux for troubleshooting steps."
+                                "{e:?}".to_string()
                             )
                             .as_str(),
                         ))
@@ -633,14 +633,6 @@ struct Args {
     )]
     #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
     user_data_dir: Option<String>,
-
-    /// Prints system specs.
-    ///
-    /// Useful for submitting issues on GitHub when encountering a bug that
-    /// prevents Zed from starting, so you can't run `zed: copy system specs to
-    /// clipboard`
-    #[arg(long)]
-    system_specs: bool,
 
     /// Used for recording minidumps on crashes by having Zed run a separate
     /// process communicating over a socket.

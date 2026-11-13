@@ -11,6 +11,7 @@ path = "src/lib.rs"
 
 [dependencies]
 checksum.workspace = true
+shell_contract.workspace = true
 task.workspace = true
 windows-core.workspace = true
 windows = { workspace = true, features = [

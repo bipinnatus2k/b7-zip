@@ -67,7 +67,9 @@ extern "C" inline int32_t bit7z_reader_set_code_page(void* reader_ptr, uint32_t 
 extern "C" inline int32_t bit7z_reader_name_encoding_supported(void* reader_ptr) {
     try {
         auto& reader = *static_cast<bit7z::BitArchiveReader*>(reader_ptr);
-        return reader.detectedFormat() == bit7z::BitFormat::Zip ? 1 : 0;
+        // ZIP and TAR both accept 7-Zip's `cp` property (ADR-0005 M4).
+        const auto& format = reader.detectedFormat();
+        return (format == bit7z::BitFormat::Zip || format == bit7z::BitFormat::Tar) ? 1 : 0;
     } catch (...) { return 0; }
 }
 

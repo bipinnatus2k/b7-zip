@@ -3,19 +3,11 @@ use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
-    name = "bit7z_archiver",
+    name = "bit7z",
     version,
     about = "Cross-platform compressed file viewer and editor"
 )]
 pub struct Cli {
-    /// Enable debug output in processes launched by this CLI.
-    #[arg(long, global = true)]
-    pub debug: bool,
-
-    /// Optional config file handed to launched GUI processes.
-    #[arg(long, global = true)]
-    pub config: Option<PathBuf>,
-
     /// Run long tasks in a detached bit7z-executor window instead of the
     /// current process.
     #[arg(long, global = true)]

@@ -25,7 +25,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use windows::core::{implement, Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_NOTIMPL, E_OUTOFMEMORY,
-    E_POINTER, HMODULE, HWND, S_FALSE,
+    E_POINTER, HMODULE, S_FALSE,
 };
 use windows::Win32::System::Com::{
     CoTaskMemAlloc, CoTaskMemFree, IBindCtx, IClassFactory, IClassFactory_Impl,

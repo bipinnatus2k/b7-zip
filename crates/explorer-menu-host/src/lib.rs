@@ -65,19 +65,6 @@ fn open_in_manager(paths: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-fn archive_extensions() -> &'static Vec<String> {
-    static EXTENSIONS: OnceLock<Vec<String>> = OnceLock::new();
-    EXTENSIONS.get_or_init(|| {
-        [
-            "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "wim",
-            "cab", "iso", "lzma",
-        ]
-        .iter()
-        .map(|ext| ext.to_string())
-        .collect()
-    })
-}
-
 fn all_archives(selection: Option<&Selection>) -> bool {
     selection.is_some_and(|sel| !sel.is_empty() && sel.paths().iter().all(|p| is_archive_path(p)))
 }
@@ -96,17 +83,19 @@ fn parent_of(path: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The composite-suffix-aware stem (`a.tar.gz` → `a`), from the shared
+/// contract (ADR-0008); the old local `file_stem` dropped only `.gz`.
 fn stem_of(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_else(|| "archive".into())
+    shell_contract::strip_archive_suffix(
+        &path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "archive".into()),
+    )
 }
 
 fn is_archive_path(path: &Path) -> bool {
-    path.is_file()
-        && path.extension().is_some_and(|ext| {
-            archive_extensions().contains(&ext.to_string_lossy().to_lowercase())
-        })
+    shell_contract::is_archive_path(&path.to_string_lossy())
 }
 
 fn compress_target_stem(path: &Path) -> String {
@@ -129,7 +118,7 @@ struct OpenInManager;
 
 impl MenuAction for OpenInManager {
     fn title(&self, _selection: Option<&Selection>) -> String {
-        "Open with Bit7zFM".into()
+        shell_contract::MENU_OPEN.into()
     }
     fn state(&self, selection: Option<&Selection>) -> CommandState {
         if any_selection(selection) {
@@ -151,7 +140,7 @@ struct ExtractHere;
 
 impl MenuAction for ExtractHere {
     fn title(&self, _selection: Option<&Selection>) -> String {
-        "Extract Here".into()
+        shell_contract::MENU_EXTRACT_HERE.into()
     }
     fn state(&self, selection: Option<&Selection>) -> CommandState {
         if all_archives(selection) {
@@ -184,7 +173,7 @@ impl MenuAction for ExtractToFolder {
             .and_then(Selection::first)
             .map(|path| stem_of(path))
             .unwrap_or_else(|| "archive".into());
-        format!("Extract to \"{stem}\\\"")
+        format!("解压到 \"{stem}\\\"")
     }
     fn state(&self, selection: Option<&Selection>) -> CommandState {
         if all_archives(selection) {
@@ -199,7 +188,8 @@ impl MenuAction for ExtractToFolder {
         };
         let mut target = parent_of(path);
         target.push(format!("{}\\", stem_of(path)));
-        std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        // ADR-0008 决定 3: no filesystem work inside a COM Invoke — the job
+        // side (`task`'s runner) creates the target directory.
         launch_job(JobSpec::Extract {
             archive: path.to_path_buf(),
             items: vec![],
@@ -216,7 +206,7 @@ struct TestArchive;
 
 impl MenuAction for TestArchive {
     fn title(&self, _selection: Option<&Selection>) -> String {
-        "Test archive".into()
+        shell_contract::MENU_TEST.into()
     }
     fn state(&self, selection: Option<&Selection>) -> CommandState {
         if all_archives(selection) {
@@ -248,7 +238,7 @@ impl MenuAction for CompressTo {
             .and_then(Selection::first)
             .map(|path| compress_target_stem(path))
             .unwrap_or_else(|| "archive".into());
-        format!("Add to \"{stem}.{}\"", self.extension)
+        format!("添加到 \"{stem}.{}\"", self.extension)
     }
     fn state(&self, selection: Option<&Selection>) -> CommandState {
         if any_selection(selection) {

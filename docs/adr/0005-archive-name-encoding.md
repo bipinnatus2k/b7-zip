@@ -1,6 +1,6 @@
 # ADR-0005 归档文件名编码：自动检测、手动选择与全链路贯穿
 
-- 状态：accepted rev.3（2026-11-04 grill 全部按推荐裁决；同日实施 M1-M3：`name_encoding` crate、engine/FFI、session/task/executor/CLI、文档 UI 与设置。全工作区测试通过）
+- 状态：accepted rev.4（2026-11-04 grill 全部按推荐裁决；同日实施 M1-M3：`name_encoding` crate、engine/FFI、session/task/executor/CLI、文档 UI 与设置。2026-11-13 实施 M4：TAR `NameFormat` 适配器（ustar prefix + GNU LongLink）、FFI `name_encoding_supported` 扩展到 Tar、格式语料回归测试、`is_tar_path` 判定。M4 的置信度阈值文案并入既有歧义横幅，无新增键）
 - 起因：旧 ZIP（以及少量 TAR）把文件名按创建机器的本地代码页存放，且未置 UTF-8 标志。7-Zip 对这类条目按 `CP_OEMCP` 解码（`ZipItem.h` 的 `GetCodePage`），结果随系统 locale 漂移：日文 ZIP 在中文 Windows 上乱码，GBK ZIP 在英文 Windows 上变成制表符/重音字母。bit7z 目前把解码后的名字直接交给 Rust，原始字节不可见，`ArchiveEngine::list` 也没有编码参数；UI 只能显示乱码，解压落盘同样是乱码，提交（update 重写）还可能把未改动的名字二次转码。本 ADR 定义“打开时自动检测 + 手动选择 + 会话内固定 + 贯穿 extract/update/job/executor”的完整接缝。
 
 ## 前置事实（2026-11-04 已核实）
