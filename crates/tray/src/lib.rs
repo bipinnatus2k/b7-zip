@@ -38,9 +38,9 @@ pub fn init(cx: &mut App, show_window: ShowWindow) {
                 .double_click(TrayClickAction::EmitEvent)
                 .right(TrayClickAction::OpenMenu),
         )
-        .submenu(TrayMenuItem::menu("show", "Open Bit7zFM", vec![]))
+        .submenu(TrayMenuItem::menu("show", "打开 Bit7zFM", vec![]))
         .submenu(TrayMenuItem::separator())
-        .submenu(TrayMenuItem::menu("quit", "Quit", vec![]));
+        .submenu(TrayMenuItem::menu("quit", "退出", vec![]));
 
     let show_for_events = show_window.clone();
     let result = set_up_tray(

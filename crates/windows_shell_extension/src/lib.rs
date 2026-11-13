@@ -127,12 +127,6 @@ const FLAG_HASH: u32 = (1 << CMD_HASH_CRC32)
     | (1 << CMD_HASH_MD5);
 const FLAG_ALL: u32 = (1 << CMD_COUNT) - 1;
 
-/// Well-known archive extensions (extension-only; no I/O inside Explorer).
-const ARCHIVE_EXTENSIONS: &[&str] = &[
-    "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz", "wim", "iso", "cab",
-    "arj", "lzh", "lha", "dmg", "vhd", "vhdx", "wim", "001", "z", "lzma",
-];
-
 /// Context captured by `IShellExtInit::Initialize`.
 struct MenuContext {
     files: Vec<String>,
@@ -433,20 +427,20 @@ fn command_id_from_verb(verb: &str) -> Option<u32> {
 
 fn command_help(id_cmd: usize) -> Option<&'static str> {
     match id_cmd as u32 {
-        CMD_OPEN => Some("Open the archive in Bit7zFM"),
-        CMD_TEST => Some("Test archive integrity"),
-        CMD_EXTRACT => Some("Extract files to a chosen folder"),
-        CMD_EXTRACT_HERE => Some("Extract files to the current folder"),
-        CMD_EXTRACT_TO => Some("Extract files to a subfolder"),
-        CMD_ADD => Some("Add files to a new archive"),
-        CMD_ADD_TO_7Z => Some("Compress to a .7z archive"),
-        CMD_ADD_TO_ZIP => Some("Compress to a .zip archive"),
-        CMD_ADD_EACH_7Z => Some("Compress each item to a separate .7z archive"),
-        CMD_HASH_CRC32 => Some("Compute CRC-32"),
-        CMD_HASH_CRC64 => Some("Compute CRC-64"),
-        CMD_HASH_SHA1 => Some("Compute SHA-1"),
-        CMD_HASH_SHA256 => Some("Compute SHA-256"),
-        CMD_HASH_MD5 => Some("Compute MD5"),
+        CMD_OPEN => Some("在 Bit7zFM 中打开该压缩包"),
+        CMD_TEST => Some("测试压缩包完整性"),
+        CMD_EXTRACT => Some("解压文件到指定文件夹"),
+        CMD_EXTRACT_HERE => Some("解压文件到当前文件夹"),
+        CMD_EXTRACT_TO => Some("解压文件到子文件夹"),
+        CMD_ADD => Some("把文件添加到新压缩包"),
+        CMD_ADD_TO_7Z => Some("压缩为 .7z 压缩包"),
+        CMD_ADD_TO_ZIP => Some("压缩为 .zip 压缩包"),
+        CMD_ADD_EACH_7Z => Some("每项分别压缩为单独的 .7z 压缩包"),
+        CMD_HASH_CRC32 => Some("计算 CRC-32"),
+        CMD_HASH_CRC64 => Some("计算 CRC-64"),
+        CMD_HASH_SHA1 => Some("计算 SHA-1"),
+        CMD_HASH_SHA256 => Some("计算 SHA-256"),
+        CMD_HASH_MD5 => Some("计算 MD5"),
         _ => None,
     }
 }
@@ -497,47 +491,24 @@ enum MenuEntry {
 }
 
 fn is_archive_path(path: &str) -> bool {
-    let name = Path::new(path)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(path)
-        .to_ascii_lowercase();
-    if name.ends_with(".tar.gz")
-        || name.ends_with(".tar.bz2")
-        || name.ends_with(".tar.xz")
-        || name.ends_with(".tgz")
-        || name.ends_with(".tbz2")
-        || name.ends_with(".tbz")
-        || name.ends_with(".txz")
-    {
-        return true;
-    }
-    let ext = name.rsplit('.').next().unwrap_or("");
-    ARCHIVE_EXTENSIONS.iter().any(|e| *e == ext)
+    shell_contract::is_archive_path(path)
 }
 
 fn selection_has_archive(files: &[String]) -> bool {
-    files.iter().any(|f| is_archive_path(f))
+    shell_contract::selection_has_archive(files)
 }
 
 fn archive_folder_name(path: &str) -> String {
-    let p = Path::new(path);
-    let name = p
+    shell_contract::strip_archive_suffix(&shell_contract_file_name(path))
+}
+
+/// The extension's file-name helper lives in the contract's private module;
+/// the thin wrapper keeps the rest of this crate's call sites unchanged.
+fn shell_contract_file_name(path: &str) -> String {
+    Path::new(path)
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("archive")
-        .to_string();
-    let lower = name.to_ascii_lowercase();
-    for suffix in [
-        ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".tbz", ".txz",
-    ] {
-        if lower.ends_with(suffix) {
-            return name[..name.len() - suffix.len()].to_string();
-        }
-    }
-    p.file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("archive")
+        .unwrap_or(path)
         .to_string()
 }
 
@@ -604,50 +575,50 @@ fn build_menu_plan(files: &[String], settings: &MenuSettings) -> Vec<MenuEntry> 
     };
 
     if has_archive {
-        push_cmd(&mut plan, CMD_OPEN, FLAG_OPEN, "Open archive".into());
+        push_cmd(&mut plan, CMD_OPEN, FLAG_OPEN, shell_contract::MENU_OPEN.into());
         push_sep(&mut plan);
         push_cmd(
             &mut plan,
             CMD_EXTRACT,
             FLAG_EXTRACT,
-            "Extract files...".into(),
+            shell_contract::MENU_EXTRACT.into(),
         );
         push_cmd(
             &mut plan,
             CMD_EXTRACT_HERE,
             FLAG_EXTRACT_HERE,
-            "Extract Here".into(),
+            shell_contract::MENU_EXTRACT_HERE.into(),
         );
         push_cmd(
             &mut plan,
             CMD_EXTRACT_TO,
             FLAG_EXTRACT_TO,
-            format!("Extract to \"{folder}\\\""),
+            format!("解压到 \"{folder}\\\""),
         );
         push_sep(&mut plan);
-        push_cmd(&mut plan, CMD_TEST, FLAG_TEST, "Test archive".into());
+        push_cmd(&mut plan, CMD_TEST, FLAG_TEST, shell_contract::MENU_TEST.into());
         push_sep(&mut plan);
     }
 
-    push_cmd(&mut plan, CMD_ADD, FLAG_ADD, "Add to archive...".into());
+    push_cmd(&mut plan, CMD_ADD, FLAG_ADD, shell_contract::MENU_ADD.into());
     push_cmd(
         &mut plan,
         CMD_ADD_TO_7Z,
         FLAG_ADD_TO_7Z,
-        format!("Add to \"{stem}.7z\""),
+        format!("添加到 \"{stem}.7z\""),
     );
     push_cmd(
         &mut plan,
         CMD_ADD_TO_ZIP,
         FLAG_ADD_TO_ZIP,
-        format!("Add to \"{stem}.zip\""),
+        format!("添加到 \"{stem}.zip\""),
     );
     if multi || files.iter().any(|f| Path::new(f).is_dir()) {
         push_cmd(
             &mut plan,
             CMD_ADD_EACH_7Z,
             FLAG_ADD_EACH_7Z,
-            "Add each to separate .7z".into(),
+            "每个分别压缩到单独的 .7z".into(),
         );
     }
 
@@ -1378,10 +1349,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(labels.iter().any(|l| *l == "Open archive"));
-        assert!(labels.iter().any(|l| *l == "Extract Here"));
-        assert!(labels.iter().any(|l| l.starts_with("Extract to \"demo")));
-        assert!(labels.iter().any(|l| *l == "Test archive"));
+        assert!(labels.iter().any(|l| *l == shell_contract::MENU_OPEN));
+        assert!(labels.iter().any(|l| *l == shell_contract::MENU_EXTRACT_HERE));
+        assert!(labels.iter().any(|l| l.starts_with("解压到 \"demo")));
+        assert!(labels.iter().any(|l| *l == shell_contract::MENU_TEST));
         assert!(labels.iter().any(|l| l.contains(".7z")));
     }
 
@@ -1397,7 +1368,7 @@ mod tests {
             })
             .collect();
         assert!(!labels.iter().any(|l| l.contains("Extract")));
-        assert!(labels.iter().any(|l| l.starts_with("Add to \"photo")));
+        assert!(labels.iter().any(|l| l.starts_with("添加到 \"photo")));
     }
 
     #[test]

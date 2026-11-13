@@ -101,7 +101,7 @@ pub const COLUMN_MIN_WIDTH: f32 = 40.0;
 /// sits right behind it, 7-Zip style. New columns append at the end so
 /// existing column identities (the rank-derived table ids) stay stable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColumnKind {
+pub enum ColumnId {
     // Type,
     Size,
     Packed,
@@ -120,81 +120,81 @@ pub enum ColumnKind {
     Extension,
 }
 
-pub const ALL_COLUMN_KINDS: [ColumnKind; 15] = [
-    // ColumnKind::Type,
-    ColumnKind::Size,
-    ColumnKind::Packed,
-    ColumnKind::Modified,
-    ColumnKind::Attributes,
-    ColumnKind::Crc,
-    ColumnKind::Method,
-    ColumnKind::Created,
-    ColumnKind::Accessed,
-    ColumnKind::HostOs,
-    ColumnKind::User,
-    ColumnKind::Group,
-    ColumnKind::PosixMode,
-    ColumnKind::Hardlink,
-    ColumnKind::Comment,
-    ColumnKind::Extension,
+pub const ALL_COLUMN_KINDS: [ColumnId; 15] = [
+    // ColumnId::Type,
+    ColumnId::Size,
+    ColumnId::Packed,
+    ColumnId::Modified,
+    ColumnId::Attributes,
+    ColumnId::Crc,
+    ColumnId::Method,
+    ColumnId::Created,
+    ColumnId::Accessed,
+    ColumnId::HostOs,
+    ColumnId::User,
+    ColumnId::Group,
+    ColumnId::PosixMode,
+    ColumnId::Hardlink,
+    ColumnId::Comment,
+    ColumnId::Extension,
 ];
 
 /// The columns a fresh table starts with: every column visible, in
 /// canonical order.
-pub const DEFAULT_COLUMN_KINDS: [ColumnKind; 15] = ALL_COLUMN_KINDS;
+pub const DEFAULT_COLUMN_KINDS: [ColumnId; 15] = ALL_COLUMN_KINDS;
 
 /// The column's position in the canonical order. Display order, column
 /// identity ([`super::explorer`] maps this to the `TableView` id), the
 /// show/hide menu, and the re-show slot all derive from it.
-pub fn column_rank(kind: ColumnKind) -> usize {
+pub fn column_rank(kind: ColumnId) -> usize {
     ALL_COLUMN_KINDS
         .iter()
         .position(|candidate| *candidate == kind)
         .unwrap_or(usize::MAX)
 }
 
-impl ColumnKind {
+impl ColumnId {
     /// Header caption.
     pub fn title(self) -> &'static str {
         match self {
-            // ColumnKind::Type => "Type",
-            ColumnKind::Size => "Size",
-            ColumnKind::Packed => "Packed",
-            ColumnKind::Modified => "Modified",
-            ColumnKind::Attributes => "Attributes",
-            ColumnKind::Crc => "CRC",
-            ColumnKind::Method => "Method",
-            ColumnKind::Created => "Created",
-            ColumnKind::Accessed => "Accessed",
-            ColumnKind::HostOs => "Host OS",
-            ColumnKind::User => "User",
-            ColumnKind::Group => "Group",
-            ColumnKind::PosixMode => "Posix",
-            ColumnKind::Hardlink => "Hardlink",
-            ColumnKind::Comment => "Comment",
-            ColumnKind::Extension => "Extension",
+            // ColumnId::Type => "类型",
+            ColumnId::Size => "大小",
+            ColumnId::Packed => "已压缩",
+            ColumnId::Modified => "修改时间",
+            ColumnId::Attributes => "属性",
+            ColumnId::Crc => "CRC",
+            ColumnId::Method => "方法",
+            ColumnId::Created => "创建时间",
+            ColumnId::Accessed => "访问时间",
+            ColumnId::HostOs => "宿主 OS",
+            ColumnId::User => "用户",
+            ColumnId::Group => "组",
+            ColumnId::PosixMode => "Posix",
+            ColumnId::Hardlink => "硬链接",
+            ColumnId::Comment => "注释",
+            ColumnId::Extension => "扩展名",
         }
     }
 
     /// Width a fresh column starts at.
     pub fn default_width(self) -> f32 {
         match self {
-            // ColumnKind::Type => TYPE_WIDTH,
-            ColumnKind::Size => SIZE_WIDTH,
-            ColumnKind::Packed => PACKED_WIDTH,
-            ColumnKind::Modified => MODIFIED_WIDTH,
-            ColumnKind::Attributes => ATTRIBUTES_WIDTH,
-            ColumnKind::Crc => CRC_WIDTH,
-            ColumnKind::Method => METHOD_WIDTH,
-            ColumnKind::Created => CREATED_WIDTH,
-            ColumnKind::Accessed => ACCESSED_WIDTH,
-            ColumnKind::HostOs => HOST_OS_WIDTH,
-            ColumnKind::User => USER_WIDTH,
-            ColumnKind::Group => GROUP_WIDTH,
-            ColumnKind::PosixMode => POSIX_WIDTH,
-            ColumnKind::Hardlink => HARDLINK_WIDTH,
-            ColumnKind::Comment => COMMENT_WIDTH,
-            ColumnKind::Extension => EXTENSION_WIDTH,
+            // ColumnId::Type => TYPE_WIDTH,
+            ColumnId::Size => SIZE_WIDTH,
+            ColumnId::Packed => PACKED_WIDTH,
+            ColumnId::Modified => MODIFIED_WIDTH,
+            ColumnId::Attributes => ATTRIBUTES_WIDTH,
+            ColumnId::Crc => CRC_WIDTH,
+            ColumnId::Method => METHOD_WIDTH,
+            ColumnId::Created => CREATED_WIDTH,
+            ColumnId::Accessed => ACCESSED_WIDTH,
+            ColumnId::HostOs => HOST_OS_WIDTH,
+            ColumnId::User => USER_WIDTH,
+            ColumnId::Group => GROUP_WIDTH,
+            ColumnId::PosixMode => POSIX_WIDTH,
+            ColumnId::Hardlink => HARDLINK_WIDTH,
+            ColumnId::Comment => COMMENT_WIDTH,
+            ColumnId::Extension => EXTENSION_WIDTH,
         }
     }
 }
@@ -202,7 +202,7 @@ impl ColumnKind {
 /// One visible column with its user-chosen width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Column {
-    pub kind: ColumnKind,
+    pub kind: ColumnId,
     pub width: f32,
 }
 
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn hiding_a_column_shrinks_the_total() {
         let mut columns = default_columns();
-        columns.retain(|column| column.kind != ColumnKind::Method);
+        columns.retain(|column| column.kind != ColumnId::Method);
         let expected = TOTAL_TABLE_WIDTH - (METHOD_WIDTH + CELL_PADDING);
         assert!((total_table_width(&columns, None) - expected).abs() < f32::EPSILON);
     }
@@ -608,9 +608,9 @@ mod tests {
 
     // #[test]
     // fn canonical_order_puts_type_right_after_the_name() {
-    //     assert_eq!(ALL_COLUMN_KINDS[0], ColumnKind::Type);
-    //     assert_eq!(column_rank(ColumnKind::Type), 0);
-    //     assert_eq!(column_rank(ColumnKind::Extension), ALL_COLUMN_KINDS.len() - 1);
+    //     assert_eq!(ALL_COLUMN_KINDS[0], ColumnId::Type);
+    //     assert_eq!(column_rank(ColumnId::Type), 0);
+    //     assert_eq!(column_rank(ColumnId::Extension), ALL_COLUMN_KINDS.len() - 1);
     //     // Every default width is positive: a fresh table cannot hide a
     //     // column behind a zero-width slot.
     //     for kind in ALL_COLUMN_KINDS {

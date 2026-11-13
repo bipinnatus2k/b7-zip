@@ -60,7 +60,7 @@ impl Render for LeftDockToggle {
         let workspace = self.workspace.clone();
         Button::new("status-toggle-left-dock")
             .ghost()
-            .icon(Icon::new(IconName::PanelLeft).size(px(14.)))
+            .icon(Icon::new(IconName::PanelLeft).small())
             .on_click(move |_event, window, cx| {
                 if let Some(workspace) = workspace.upgrade() {
                     workspace.update(cx, |workspace, cx| {
@@ -105,7 +105,7 @@ impl Render for RightDockToggle {
         let workspace = self.workspace.clone();
         Button::new("status-toggle-right-dock")
             .ghost()
-            .icon(Icon::new(IconName::PanelRight).size(px(14.)))
+            .icon(Icon::new(IconName::PanelRight).small())
             .tooltip("预览面板")
             .on_click(move |_event, window, cx| {
                 if let Some(workspace) = workspace.upgrade() {
@@ -136,7 +136,7 @@ impl Render for SettingsButton {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         Button::new("status-settings")
             .ghost()
-            .icon(Icon::new(IconName::Settings).size(px(14.)))
+            .icon(Icon::new(IconName::Settings).small())
             .on_click(|_event, window, cx| {
                 window.dispatch_action(Box::new(app_action::ToggleSettings), cx);
             })
@@ -202,7 +202,7 @@ impl StatusItemView for ActiveItemSummary {
 
 impl Render for ActiveItemSummary {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().text_size(px(12.)).child(self.label.clone())
+        div().text_sm().child(self.label.clone())
     }
 }
 
@@ -350,7 +350,7 @@ impl Render for JobsSegment {
                     .child(h_flex().justify_end().child({
                         let popover = cx.entity();
                         Button::new("open-jobs-dialog")
-                            .label("查看所有任务")
+                            .label("查看所有任务…")
                             .on_click(move |_, window, cx| {
                                 popover.update(cx, |state, cx| state.dismiss(window, cx));
                                 open_jobs_panel(cx);

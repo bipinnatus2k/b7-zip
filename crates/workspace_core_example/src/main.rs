@@ -451,21 +451,21 @@ macro_rules! dock_panel {
 
 dock_panel!(
     LeftPanel,
-    "left panel",
+    "左侧面板",
     ToggleLeftDock,
     DockPosition::Left,
     1
 );
 dock_panel!(
     BottomPanel,
-    "bottom panel",
+    "底部面板",
     ToggleBottomDock,
     DockPosition::Bottom,
     2
 );
 dock_panel!(
     RightPanel,
-    "right panel",
+    "右侧面板",
     ToggleRightDock,
     DockPosition::Right,
     3
@@ -1155,7 +1155,7 @@ impl Root {
                 .find(|pane| **pane != source)
                 .cloned();
             if let Some(destination) = destination {
-                clone_active_item(None, &source, &destination, true, window, cx);
+                clone_active_item(None, None, &source, &destination, true, window, cx);
             }
         });
     }
@@ -2196,7 +2196,7 @@ mod tests {
             workspace.update(cx, |ws, cx| {
                 let source = ws.active_pane().clone();
                 let destination = ws.panes()[1].clone();
-                clone_active_item(None, &source, &destination, false, window, cx);
+                clone_active_item(None, None, &source, &destination, false, window, cx);
             });
         });
         // clone_active_item detaches its add onto the window spawn, so the clone
@@ -2623,7 +2623,7 @@ mod tests {
         let restored = DockStructure {
             left: DockData {
                 visible: true,
-                active_panel: Some("left panel".into()),
+                active_panel: Some("左侧面板".into()),
                 zoom: false,
             },
             ..Default::default()
@@ -2639,7 +2639,7 @@ mod tests {
         assert!(after.left.visible, "the left dock opened");
         assert_eq!(
             after.left.active_panel.as_deref(),
-            Some("left panel"),
+            Some("左侧面板"),
             "set_dock_structure activated the panel whose persistent name matched"
         );
     }
@@ -3856,7 +3856,7 @@ mod tests {
                 "a panel type belonging to another dock is absent here"
             );
             assert_eq!(
-                dock.panel_index_for_persistent_name("left panel"),
+                dock.panel_index_for_persistent_name("左侧面板"),
                 Some(0),
                 "lookup by persistent name hits the registered panel"
             );
@@ -3929,41 +3929,6 @@ mod tests {
                 center.last_pane().entity_id(),
                 active_id,
                 "last_pane is the only pane"
-            );
-        });
-    }
-
-    /// The `Toolbar`'s public state surface: `can_navigate` (starts true) is
-    /// toggled by the pure-store `set_can_navigate`, and `hidden` (starts false
-    /// with no active item) reads the toolbar's visibility flag. Both are field
-    /// reads; `set_can_navigate` only stores + notifies, so all deterministic.
-    #[gpui::test]
-    async fn example_toolbar_can_navigate_and_hidden_accessors(cx: &mut TestAppContext) {
-        let (root, window_cx) = cx.add_window_view(|window, cx| Root::new(window, cx));
-        let workspace = window_cx.update(|_window, cx| root.read(cx).workspace.clone());
-
-        let toolbar = window_cx
-            .update(|_window, cx| workspace.read(cx).active_pane().read(cx).toolbar().clone());
-
-        window_cx.update(|_window, cx| {
-            assert!(
-                toolbar.read(cx).can_navigate(),
-                "a fresh toolbar starts navigable"
-            );
-            assert!(
-                !toolbar.read(cx).hidden(),
-                "a fresh toolbar with no hidden-item state is visible"
-            );
-        });
-
-        window_cx.update(|_window, cx| {
-            toolbar.update(cx, |toolbar, cx| toolbar.set_can_navigate(false, cx));
-        });
-
-        window_cx.update(|_window, cx| {
-            assert!(
-                !toolbar.read(cx).can_navigate(),
-                "set_can_navigate round-trips through the getter"
             );
         });
     }

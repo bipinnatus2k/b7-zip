@@ -10,7 +10,7 @@
 use std::fs::read;
 use std::ops::Deref;
 use crate::model::{
-    self, ColumnKind, EntryRow, attr_string, natural_cmp, collect_indices, crc_string,
+    self, ColumnId, EntryRow, attr_string, natural_cmp, collect_indices, crc_string,
     format_size, rows_for_path, total_table_width,
 };
 use gpui::prelude::FluentBuilder as _;
@@ -42,11 +42,11 @@ gpui::actions!(
 /// payload picks the column; re-shown columns return to their canonical slot.
 #[derive(Clone, Debug, PartialEq, Eq, gpui::Action)]
 #[action(namespace = explorer, no_json)]
-pub struct ToggleColumn(pub ColumnKind);
+pub struct ToggleColumn(pub ColumnId);
 
 #[derive(Clone, Debug, PartialEq, Eq, gpui::Action)]
 #[action(namespace = explorer, no_json)]
-pub struct SortBy(pub ColumnKind);
+pub struct SortBy(pub ColumnId);
 
 /// Events forwarded to the host.
 #[derive(Debug, Clone)]
@@ -103,15 +103,15 @@ impl Focusable for ArchiveExplorer {
 }
 
 /// Column identity in the `TableView`: the Name column is 0, data columns
-/// follow the canonical [`ColumnKind`] order (`model::column_rank`), so
+/// follow the canonical [`ColumnId`] order (`model::column_rank`), so
 /// identity and display order both derive from the enum.
 const NAME_COLUMN_ID: u64 = 0;
 
-fn column_id(kind: ColumnKind) -> u64 {
+fn column_id(kind: ColumnId) -> u64 {
     model::column_rank(kind) as u64 + 1
 }
 
-fn column_kind_by_id(id: u64) -> Option<ColumnKind> {
+fn column_kind_by_id(id: u64) -> Option<ColumnId> {
     model::ALL_COLUMN_KINDS.get(id.checked_sub(1)? as usize).copied()
 }
 
@@ -145,48 +145,48 @@ fn build_table_columns(
         // mixes directories into the files (the model's own order keeps
         // them separated when no sort is active).
         let column = match kind {
-            ColumnKind::Size => base
+            ColumnId::Size => base
                 .align(Align::End)
                 .text(|row| format_size(row.size).into())
                 .sortable_by(model::dirs_first(|a, b| a.size.cmp(&b.size))),
-            ColumnKind::Packed => base
+            ColumnId::Packed => base
                 .align(Align::End)
                 .text(|row| format_size(row.packed).into())
                 .sortable_by(model::dirs_first(|a, b| a.packed.cmp(&b.packed))),
-            ColumnKind::Modified => base
+            ColumnId::Modified => base
                 .text(|row| row.modified.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.modified.cmp(&b.modified))),
-            ColumnKind::Attributes => base.text(|row| attr_string(row).into()),
-            ColumnKind::Crc => base
+            ColumnId::Attributes => base.text(|row| attr_string(row).into()),
+            ColumnId::Crc => base
                 .align(Align::End)
                 .text(|row| crc_string(row).into())
                 .sortable_by(model::dirs_first(|a, b| a.crc.cmp(&b.crc))),
-            ColumnKind::Method => base.text(|row| row.method.clone().into()),
-            ColumnKind::Created => base
+            ColumnId::Method => base.text(|row| row.method.clone().into()),
+            ColumnId::Created => base
                 .text(|row| row.created.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.created.cmp(&b.created))),
-            ColumnKind::Accessed => base
+            ColumnId::Accessed => base
                 .text(|row| row.accessed.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.accessed.cmp(&b.accessed))),
-            ColumnKind::HostOs => base
+            ColumnId::HostOs => base
                 .text(|row| row.host_os.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.host_os.cmp(&b.host_os))),
-            ColumnKind::User => base
+            ColumnId::User => base
                 .text(|row| row.user.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.user.cmp(&b.user))),
-            ColumnKind::Group => base
+            ColumnId::Group => base
                 .text(|row| row.group.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.group.cmp(&b.group))),
-            ColumnKind::PosixMode => base
+            ColumnId::PosixMode => base
                 .text(|row| row.posix_mode.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.posix_mode.cmp(&b.posix_mode))),
-            ColumnKind::Hardlink => base
+            ColumnId::Hardlink => base
                 .text(|row| row.hardlink.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.hardlink.cmp(&b.hardlink))),
-            ColumnKind::Comment => base
+            ColumnId::Comment => base
                 .text(|row| row.comment.clone().into())
                 .sortable_by(model::dirs_first(|a, b| a.comment.cmp(&b.comment))),
-            ColumnKind::Extension => base
+            ColumnId::Extension => base
                 .text(|row| model::extension_label(row).into())
                 .sortable_by(model::dirs_first(|a, b| a.type_key.cmp(&b.type_key))),
         };
@@ -224,27 +224,27 @@ impl ArchiveExplorer {
                                 .read(cx)
                                 .get(source)
                                 .is_some_and(|row| row.is_directory);
-                            menu.menu("Open", Box::new(app_action::OpenSelected))
+                            menu.menu("打开", Box::new(app_action::OpenSelected))
                                 .separator()
-                                .menu("Rename", Box::new(app_action::RenameEntry))
-                                .menu("Delete", Box::new(app_action::DeleteSelected))
+                                .menu("重命名", Box::new(app_action::RenameEntry))
+                                .menu("删除", Box::new(app_action::DeleteSelected))
                                 .separator()
-                                .menu("Extract", Box::new(app_action::ExtractSelected))
-                                .menu("Copy full paths", Box::new(app_action::CopySelectedPaths))
+                                .menu("解压…", Box::new(app_action::ExtractSelected))
+                                .menu("复制完整路径", Box::new(app_action::CopySelectedPaths))
                                 .when(!is_directory, |menu| {
-                                    menu.menu("Checksum", Box::new(app_action::ChecksumSelected))
+                                    menu.menu("校验和…", Box::new(app_action::ChecksumSelected))
                                 })
                                 .separator()
-                                .submenu("Sort", window, cx, |menu, _window, cx| {
+                                .submenu("排序", window, cx, |menu, _window, cx| {
                                     menu
-                                        .menu("Type",Box::new(SortBy(ColumnKind::Extension)))
-                                        .menu("Size",Box::new(SortBy(ColumnKind::Size)))
-                                        .menu("Modified Date",Box::new(SortBy(ColumnKind::Modified)))
-                                        .menu("Created Date",Box::new(SortBy(ColumnKind::Created)))
+                                        .menu("类型",Box::new(SortBy(ColumnId::Extension)))
+                                        .menu("大小",Box::new(SortBy(ColumnId::Size)))
+                                        .menu("修改日期",Box::new(SortBy(ColumnId::Modified)))
+                                        .menu("创建日期",Box::new(SortBy(ColumnId::Created)))
                                 })
-                                .menu("Clear selection", Box::new(ClearSelection))
+                                .menu("取消选择", Box::new(ClearSelection))
                                 .separator()
-                                .menu_with_icon("Properties", IconName::Info, Box::new(app_action::ShowProperties))
+                                .menu_with_icon("属性…", IconName::Info, Box::new(app_action::ShowProperties))
                         }
                     })
                     .header_menu({
@@ -450,6 +450,8 @@ impl ArchiveExplorer {
                 let _ = weak.update(cx, |this, cx| this.refresh(cx));
             }
         })
+        // G12 one-shot: the ingest result lands via the weak handle; a
+        // dropped view loses only the refresh.
         .detach();
     }
 
@@ -540,7 +542,7 @@ impl ArchiveExplorer {
     /// Shows a hidden column or hides a visible one, rebuilding the table's
     /// columns. A re-shown column returns to its canonical slot
     /// (`model::column_rank` order, right behind the Name column).
-    fn toggle_column(&mut self, kind: ColumnKind, cx: &mut Context<Self>) {
+    fn toggle_column(&mut self, kind: ColumnId, cx: &mut Context<Self>) {
         if let Some(at) = self.columns.iter().position(|column| column.kind == kind) {
             self.columns.remove(at);
         } else {
@@ -553,7 +555,7 @@ impl ArchiveExplorer {
 
     /// Makes a hidden column visible at its canonical slot. No-op when it is
     /// already visible.
-    fn show_column(&mut self, kind: ColumnKind) {
+    fn show_column(&mut self, kind: ColumnId) {
         if self
             .columns
             .iter()

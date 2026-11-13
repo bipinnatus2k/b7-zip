@@ -71,7 +71,7 @@ impl ExecutorApp {
             Ok(json) => json,
             Err(error) => {
                 return Self::failed(
-                    format!("cannot read job file {}: {error}", job_path.display()),
+                    format!("无法读取作业文件 {}: {error}", job_path.display()),
                     window,
                     cx,
                 );
@@ -84,7 +84,7 @@ impl ExecutorApp {
         let job = match JobFile::from_json(&json) {
             Ok(job) => job,
             Err(error) => {
-                return Self::failed(format!("invalid job file: {error}"), window, cx);
+                return Self::failed(format!("作业文件无效：{error}"), window, cx);
             }
         };
         let _ = std::fs::remove_file(&job_path);
@@ -93,7 +93,7 @@ impl ExecutorApp {
             match Bit7zEngine::new(bit7z_rs::locate_dll().as_deref()) {
                 Ok(engine) => Arc::new(engine),
                 Err(error) => {
-                    return Self::failed(format!("engine load failed: {error}"), window, cx);
+                    return Self::failed(format!("引擎加载失败：{error}"), window, cx);
                 }
             };
         let runner = TaskRunner::new(engine.clone());
@@ -104,7 +104,7 @@ impl ExecutorApp {
 
         let password_state = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Password")
+                .placeholder("密码")
                 .masked(true)
         });
         let app = Self {
@@ -144,7 +144,7 @@ impl ExecutorApp {
     fn failed(message: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let password_state = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Password")
+                .placeholder("密码")
                 .masked(true)
         });
         Self {
@@ -195,7 +195,7 @@ impl ExecutorApp {
                     error,
                 }) => {
                     eprintln!("executor: finished success={success} message={message}");
-                    if !success && error == Some(task::TaskErrorKind::WrongPassword) {
+                    if !success && error == Some(task::TaskErrorClass::WrongPassword) {
                         self.password_required = true;
                         self.state = ExecutorState::Running;
                         self.overwrite_query = None;
@@ -210,7 +210,7 @@ impl ExecutorApp {
                     eprintln!("executor: task channel disconnected unexpectedly");
                     self.state = ExecutorState::Finished {
                         success: false,
-                        message: "task worker stopped unexpectedly".into(),
+                        message: "作业线程异常退出".into(),
                     };
                     done = true;
                 }
@@ -249,7 +249,7 @@ impl ExecutorApp {
         self.password_required = false;
         self.state = ExecutorState::Finished {
             success: false,
-            message: "operation cancelled".into(),
+            message: "操作已取消".into(),
         };
         cx.notify();
     }
@@ -297,20 +297,20 @@ fn ops_count(spec: &JobSpec) -> usize {
 
 fn spec_title(spec: &JobSpec) -> SharedString {
     let title = match spec {
-        JobSpec::Extract { archive, .. } => format!("Extracting {}", archive.display()),
-        JobSpec::Compress { target, .. } => format!("Compressing to {}", target.display()),
-        JobSpec::CompressItems { target, .. } => format!("Compressing to {}", target.display()),
-        JobSpec::Test { archive, .. } => format!("Testing {}", archive.display()),
-        JobSpec::Add { archive, .. } => format!("Updating {}", archive.display()),
+        JobSpec::Extract { archive, .. } => format!("正在解压 {}", archive.display()),
+        JobSpec::Compress { target, .. } => format!("正在压缩到 {}", target.display()),
+        JobSpec::CompressItems { target, .. } => format!("正在压缩到 {}", target.display()),
+        JobSpec::Test { archive, .. } => format!("正在测试 {}", archive.display()),
+        JobSpec::Add { archive, .. } => format!("正在更新 {}", archive.display()),
         JobSpec::Update { archive, .. } => format!(
-            "Applying {} changes to {}",
+            "正在应用 {} 项变更到 {}",
             ops_count(spec),
             archive.display()
         ),
-        JobSpec::Delete { archive, .. } => format!("Deleting from {}", archive.display()),
-        JobSpec::Rename { archive, .. } => format!("Renaming in {}", archive.display()),
-        JobSpec::NewFolder { archive, .. } => format!("Updating {}", archive.display()),
-        JobSpec::Checksum { path, .. } => format!("Checksum {}", path.display()),
+        JobSpec::Delete { archive, .. } => format!("正在从 {} 删除", archive.display()),
+        JobSpec::Rename { archive, .. } => format!("正在在 {} 内重命名", archive.display()),
+        JobSpec::NewFolder { archive, .. } => format!("正在更新 {}", archive.display()),
+        JobSpec::Checksum { path, .. } => format!("校验和 {}", path.display()),
     };
     title.into()
 }
@@ -348,14 +348,14 @@ impl Render for ExecutorApp {
                         .gap(px(8.0))
                         .child(
                             Button::new("pw-cancel")
-                                .label("Cancel")
+                                .label("取消")
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_password(cx))),
                         )
                         .child(
                             Button::new("pw-retry")
-                                .label("Retry")
+                                .label("重试")
                                 .primary()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_password(cx))),
@@ -370,7 +370,7 @@ impl Render for ExecutorApp {
                         .flex()
                         .flex_col()
                         .gap(px(12.0))
-                        .child(div().text_sm().child(format!("{path} already exists.")))
+                        .child(div().text_sm().child(format!("{path} 已存在。")))
                         .child(
                             div()
                                 .flex()
@@ -378,7 +378,7 @@ impl Render for ExecutorApp {
                                 .gap(px(8.0))
                                 .child(
                                     Button::new("overwrite")
-                                        .label("Overwrite")
+                                        .label("覆盖")
                                         .primary()
                                         .xsmall()
                                         .on_click(
@@ -388,7 +388,7 @@ impl Render for ExecutorApp {
                                         ),
                                 )
                                 .child(
-                                    Button::new("skip").label("Skip").ghost().xsmall().on_click(
+                                    Button::new("skip").label("跳过").ghost().xsmall().on_click(
                                         cx.listener(|this, _, _, _| this.answer_overwrite(false)),
                                     ),
                                 ),
@@ -420,7 +420,7 @@ impl Render for ExecutorApp {
                         )
                         .child(div().text_sm().text_color(muted).child(
                             if current_file.is_empty() {
-                                "Working…".to_string()
+                                "进行中…".to_string()
                             } else {
                                 current_file.clone()
                             },
@@ -429,9 +429,9 @@ impl Render for ExecutorApp {
                             div().flex().justify_end().child(
                                 Button::new("cancel")
                                     .label(if supports_cancel {
-                                        "Cancel"
+                                        "取消"
                                     } else {
-                                        "Cancel unavailable"
+                                        "取消不可用"
                                     })
                                     .danger()
                                     .xsmall()
@@ -441,13 +441,13 @@ impl Render for ExecutorApp {
                         )
                 }
                 ExecutorState::Finished { success, message } => {
-                    let cancelled = message == "operation cancelled";
+                    let cancelled = message == "操作已取消";
                     let (headline, accent) = if *success {
-                        ("Completed successfully", cx.theme().success)
+                        ("已完成", cx.theme().success)
                     } else if cancelled {
-                        ("Cancelled", cx.theme().warning)
+                        ("已取消", cx.theme().warning)
                     } else {
-                        ("Failed", cx.theme().danger)
+                        ("失败", cx.theme().danger)
                     };
                     div()
                         .flex()
@@ -468,7 +468,7 @@ impl Render for ExecutorApp {
                         .child(
                             div().flex().justify_end().child(
                                 Button::new("exit")
-                                    .label("Exit")
+                                    .label("关闭")
                                     .primary()
                                     .xsmall()
                                     .on_click(|_, _, cx| cx.quit()),
@@ -546,7 +546,7 @@ fn main() {
         cx.open_window(
             gpui::WindowOptions {
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some(SharedString::new_static("Bit7z executor")),
+                    title: Some(SharedString::new_static("Bit7z 作业执行器")),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -590,7 +590,7 @@ fn redirect_pipe_std_streams_to_nul() {
         }
         let Ok(nul) = (unsafe {
             CreateFileW(
-                w!(r"\.\NUL"),
+                w!(r"\\.\NUL"),
                 GENERIC_WRITE.0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,

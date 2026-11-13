@@ -8,15 +8,15 @@
 //! generic path API (`value_at` / `set_at` / `reset_at`), so no typed key
 //! handles are needed here.
 
-use gpui::{div, hsla, px, App, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, SharedString, Styled as _, Render, Window, Context, Entity, AppContext};
+use ely_core::feedback::Toast;
+use ely_core::primitives::Severity;
+use gpui::{div, App, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, Context, Entity, AppContext};
 use gpui_kit::component::setting::{
     SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
-use gpui_kit::component::{button::{Button, ButtonVariants as _}, h_flex, v_flex, ActiveTheme as _, Icon, IconName, TitleBar};
+use gpui_kit::component::{ActiveTheme as _, TitleBar};
 use serde_json::json;
 use settings::{KvBase, KvValue, RegisteredKey};
-
-use app_action::ToggleSettings;
 
 /// Builds one sidebar page per registered (non-state) key group, ordered by
 /// group name; keys inside a page are ordered by path. Theme-name keys get
@@ -226,19 +226,30 @@ fn text_effective(cx: &App, key: &'static RegisteredKey) -> String {
 }
 
 fn write(path: &'static str, value: KvValue, cx: &mut App) {
-    settings::update(cx, |store| {
-        if let Err(error) = store.set_at(path, value) {
-            log::warn!("settings panel: {error}");
-        }
-    });
+    let refusal = settings::update(cx, |store| store.set_at(path, value).err());
+    report_refusal("设置写入被拒", refusal, cx);
 }
 
 fn reset(path: &'static str, cx: &mut App) {
-    settings::update(cx, |store| {
-        if let Err(error) = store.reset_at(path) {
-            log::warn!("settings panel: {error}");
-        }
-    });
+    let refusal = settings::update(cx, |store| store.reset_at(path).err());
+    report_refusal("设置重置被拒", refusal, cx);
+}
+
+/// G9: a refused write/reset must be visible — the panel reports it over the
+/// toast hub (same channel as commit refusals), not just the log.
+fn report_refusal(title: &'static str, refusal: Option<String>, cx: &mut App) {
+    let Some(error) = refusal else {
+        return;
+    };
+    log::warn!("settings panel: {error}");
+    if cx.has_global::<app_services::ToastHub>() {
+        app_services::push_toast_everywhere(
+            cx,
+            Toast::new(title)
+                .body(error)
+                .severity(Severity::Warning),
+        );
+    }
 }
 
 /// Doc-comment shaping: the first line is the row title, the rest (rare) the
@@ -266,25 +277,24 @@ pub struct SettingsPanel {
 }
 
 impl SettingsPanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        SettingsPanel {
-        }
+    pub fn new() -> Self {
+        SettingsPanel {}
     }
 
     /// The standalone-window entity: settings opens in its own window
     /// (mirroring the About dialog) instead of a modal overlay.
     pub fn view(cx: &mut App) -> Entity<Self> {
-        cx.new(Self::new)
+        cx.new(|_| Self::new())
     }
 }
 impl Render for SettingsPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_row()
             .flex_col()
             .size_full()
-            .child(TitleBar::new().child("Settings"))
+            .child(TitleBar::new().child("设置"))
             .child(
                 div()
                     .flex_1()

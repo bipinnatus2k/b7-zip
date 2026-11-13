@@ -43,7 +43,7 @@ impl Render for WelcomeToolbarItem {
             .child(
                 Button::new("toolbar-new-archive")
                     .ghost()
-                    .label("新建")
+                    .label("新建压缩包…")
                     .on_click(|_event, window, cx| {
                         window.dispatch_action(Box::new(app_action::NewArchiveDialog), cx);
                     }),
@@ -51,7 +51,7 @@ impl Render for WelcomeToolbarItem {
             .child(
                 Button::new("toolbar-open-archive")
                     .ghost()
-                    .label("打开")
+                    .label("打开压缩包…")
                     .on_click(|_event, window, cx| {
                         window.dispatch_action(Box::new(app_action::OpenArchiveDialog), cx);
                     }),

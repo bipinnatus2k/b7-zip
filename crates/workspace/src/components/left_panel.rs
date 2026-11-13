@@ -174,7 +174,7 @@ impl FilesPanel {
                 // Use the snapshot's own revision as the key: the two readers
                 // are lock-free/one-shot and a session change may land between
                 // them.
-                let fresh_revision = fresh.revision;
+                let fresh_revision = fresh.revision();
                 self.cache = Some((document_id, fresh_revision, fresh));
             }
             // A busy session lock keeps the previous snapshot instead of
@@ -209,7 +209,7 @@ impl FilesPanel {
         };
         let mut open = Vec::new();
         let root_label = document.read(cx).tab_content_text(0, cx);
-        let root = root_row(&snapshot.entries, root_label, query, &expanded, &mut open);
+        let root = root_row(snapshot.entries(), root_label, query, &expanded, &mut open);
         let opened = if query.is_empty() { vec![] } else { open };
         TreeRows::Rows(vec![root], opened)
     }
@@ -473,7 +473,7 @@ impl Panel for FilesPanel {
         None
     }
     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
-        Some("left panel")
+        Some("左侧面板")
     }
     fn toggle_action(&self) -> Box<dyn Action> {
         Box::new(workspace_core::dock::ToggleLeftDock)

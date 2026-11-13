@@ -10,11 +10,10 @@ use archive_document::ArchiveDocument;
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::primitives::Severity;
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowKind, WindowOptions, div, px, size,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window, WindowKind,
+    WindowOptions, div, px, size,
 };
-use gpui_kit::component::Root;
 use gpui_util::ResultExt;
 use new_archive_ui::NewArchiveDialog;
 use password::Password;
@@ -451,25 +450,19 @@ impl AppHost {
     }
 
     fn show_setting(&mut self, _: &ToggleSettings, _window: &mut Window, cx: &mut Context<Self>) {
-        let size = size(px(800.0), px(600.0));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
-            titlebar: Option::from(TitlebarOptions {
-                title: Some(SharedString::from("Settings")),
-                appears_transparent: true,
-                traffic_light_position: None,
-            }),
-            kind: WindowKind::Dialog,
-            is_resizable: true,
-            is_minimizable: true,
-            ..Default::default()
-        };
-        cx.open_window(options, |window, cx| {
-            let view = SettingsPanel::view(cx);
-            let focus = cx.focus_handle();
-            window.focus(&focus, cx);
-            cx.new(|cx| Root::new(view, window, cx))
-        })
+        // Mandate D2 (2026-11-12 revision / ADR-0007): every sub-window goes
+        // through the project's hosted seam — no raw `cx.open_window` here.
+        let view = SettingsPanel::view(cx);
+        cx.open_hosted_with(
+            HostedOptions::new("设置", size(px(800.0), px(600.0)))
+                .resizable(true)
+                .minimizable(true)
+                .with_window_options(|options| WindowOptions {
+                    kind: WindowKind::Dialog,
+                    ..options
+                }),
+            view,
+        )
         .log_err();
     }
 

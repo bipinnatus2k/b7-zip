@@ -123,7 +123,7 @@ impl Render for AppTitleBar {
                 .items_center()
                 .gap_1()
                 .px_2()
-                .text_size(px(13.))
+                .text_sm()
                 .child(
                     Button::new("menu-file")
                         .ghost()

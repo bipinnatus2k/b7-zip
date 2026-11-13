@@ -220,7 +220,7 @@ async fn the_open_close_cycle_survives_the_welcome_fallback(cx: &mut TestAppCont
     assert_eq!(tab_texts(window_cx, &host), vec![WELCOME]);
 }
 
-const WELCOME: &str = "New Tab";
+const WELCOME: &str = "新建标签页";
 
 fn open_archive(
     host: &gpui::Entity<AppHost>,

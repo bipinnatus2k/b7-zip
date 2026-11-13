@@ -41,7 +41,7 @@ impl Item for WelcomeScreen {
     type Event = WelcomeScreenEvent;
 
     fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
-        SharedString::new_static("New Tab")
+        SharedString::new_static("新建标签页")
     }
 
     fn to_item_events(event: &Self::Event, _f: &mut dyn FnMut(ItemEvent)) {
@@ -155,14 +155,14 @@ fn welcome_actions() -> gpui::AnyElement {
     EmptyState::new("welcome-empty", IconName::FolderOpen, "欢迎")
         .body("打开一个压缩包开始使用。")
         .action(
-            Button::new("open-archive", "打开压缩包")
+            Button::new("open-archive", "打开压缩包…")
                 .primary()
                 .on_click(|_event, window, cx| {
                     window.dispatch_action(Box::new(app_action::OpenArchiveDialog), cx);
                 }),
         )
         .action(
-            Button::new("new-archive", "新建压缩包")
+            Button::new("new-archive", "新建压缩包…")
                 .variant(ButtonVariant::Secondary)
                 .on_click(|_event, window, cx| {
                     window.dispatch_action(Box::new(app_action::NewArchiveDialog), cx);

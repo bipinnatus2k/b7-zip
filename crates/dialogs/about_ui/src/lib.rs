@@ -5,19 +5,13 @@ use gpui::{
 use gpui_util::ResultExt;
 use ui::traits::windows::{HostedOptions, HostedWindowExt};
 
-pub struct AboutDialog {
-    pub title: String,
-}
+/// The about window's content. Its render is static; the window title comes
+/// from the hosted options (D10: no dead fields).
+pub struct AboutDialog;
 
 impl AboutDialog {
-    pub fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into() }
-    }
-
-    pub fn view(title: SharedString, cx: &mut App) -> Entity<AboutDialog> {
-        cx.new(|_cx| {
-            Self::new(title)
-        })
+    pub fn view(_title: SharedString, cx: &mut App) -> Entity<AboutDialog> {
+        cx.new(|_cx| Self)
     }
 
     /// Opens the about window tallied with the shell's other sub-windows
@@ -25,7 +19,7 @@ impl AboutDialog {
     /// over, and blocking, the window that opened it — rides the
     /// `with_window_options` hook.
     pub fn show(cx: &mut App) {
-        let title = "About";
+        let title = "关于";
         let view = Self::view(SharedString::from(title), cx);
         cx.open_hosted_with(
             HostedOptions::new(title, size(px(360.0), px(400.0))).with_window_options(
@@ -46,10 +40,10 @@ impl Render for AboutDialog {
         /// meaning, not decoration.
         const TAGLINE: &str = "7-Zip 风格的压缩包管理器,基于 GPUI 与 bit7z 构建。";
 
-        let dialog = ely_core::shell::AboutDialog::new("Bit7zFM", "")
-            .description(TAGLINE)
-            .link("Website", "https://example.com")
-            .copyright("© 2026 Ely");
+        let dialog = ely_core::shell::AboutDialog::new("关于 Bit7zFM", "")
+            .description(TAGLINE);
+        // The placeholder `example.com` link and the upstream "© 2026 Ely"
+        // signature are removed (D13): no fake destination ships to users.
 
         div()
             .id("about-dialog")
