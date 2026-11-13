@@ -3,7 +3,7 @@
 //! dirty -> changeset -> commit back -> reopen and verify.
 
 use bit7z_rs::{ArchiveEngine, Bit7zEngine, CompressOptions, NameEncoding};
-use fs_watcher::{FsEvent, FsEventKind};
+use fs_watcher::{FsEvent, FsEventAction};
 use session::{ArchiveSession, SessionStore};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -81,7 +81,7 @@ fn edit_and_commit_workflow() {
 
     // 4. A watcher/fs event arrives; the overlay marks the node dirty.
     session.apply_event(&FsEvent {
-        kind: FsEventKind::Modify,
+        kind: FsEventAction::Modify,
         path: extracted.clone(),
     });
     assert!(session.has_changes());
@@ -126,7 +126,7 @@ fn add_and_delete_via_session() {
     let new_file = session.work_dir().join("new.txt");
     std::fs::write(&new_file, "brand new").unwrap();
     session.apply_event(&FsEvent {
-        kind: FsEventKind::Create,
+        kind: FsEventAction::Create,
         path: new_file.clone(),
     });
     let changeset = session.changeset();
@@ -173,7 +173,7 @@ fn change_list_commits_all_and_discards_one() {
     let added = session.work_dir().join("added.txt");
     std::fs::write(&added, "added body").unwrap();
     session.apply_event(&FsEvent {
-        kind: FsEventKind::Create,
+        kind: FsEventAction::Create,
         path: added.clone(),
     });
 
@@ -189,7 +189,7 @@ fn change_list_commits_all_and_discards_one() {
     let extracted = session.extract_to_workdir(doc_index).expect("extract");
     std::fs::write(&extracted, "EDITED CONTENT\n").unwrap();
     session.apply_event(&FsEvent {
-        kind: FsEventKind::Modify,
+        kind: FsEventAction::Modify,
         path: extracted.clone(),
     });
 
@@ -393,7 +393,7 @@ fn discarding_a_renamed_directory_removes_the_renamed_copy() {
     )
     .unwrap();
     session.apply_event(&FsEvent {
-        kind: FsEventKind::Rename {
+        kind: FsEventAction::Rename {
             from: session.work_dir().join("mydir"),
         },
         path: session.work_dir().join("moved"),

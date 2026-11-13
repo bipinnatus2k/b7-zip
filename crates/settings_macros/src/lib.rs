@@ -341,7 +341,7 @@ fn kind_tokens(ty: &Type) -> Tokens {
         KindBase::StrList => quote!(::settings::KvBase::StrList),
         KindBase::Json => quote!(::settings::KvBase::Json),
     };
-    quote!(::settings::KvKind {
+    quote!(::settings::KvShape {
         base: #base,
         nullable: #nullable,
     })

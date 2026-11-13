@@ -23,7 +23,7 @@ pub enum KvBase {
 /// [`KvBase`] plus the `Option` nullability flag. Copy so that keys stay
 /// const-constructible (a `Box`-carrying enum would not be).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KvKind {
+pub struct KvShape {
     pub base: KvBase,
     pub nullable: bool,
 }
@@ -37,7 +37,7 @@ pub struct KeyMeta {
     pub group: &'static str,
     /// Display label of the group (future settings UI).
     pub label: &'static str,
-    pub kind: KvKind,
+    pub kind: KvShape,
     /// Old paths this key answers to; the store migrates them at load.
     pub aliases: &'static [&'static str],
 }

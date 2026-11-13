@@ -15,7 +15,7 @@ use std::time::Duration;
 use bit7z_rs::ArchiveEngine;
 use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task};
 use password::Password;
-use task::{JobHandle, JobSpec, TaskErrorKind, TaskEvent};
+use task::{JobHandle, JobSpec, TaskErrorClass, TaskEvent};
 
 /// How often the per-job pump drains the engine's event stream. Progress
 /// renders at ~10 Hz; cancel/pause travel on flags and are not delayed by
@@ -42,18 +42,18 @@ pub enum SubmitError {
 pub enum JobOutcome {
     Succeeded,
     Cancelled,
-    Failed(TaskErrorKind, SharedString),
+    Failed(TaskErrorClass, SharedString),
 }
 
 impl JobOutcome {
     /// Classifies a runner `Finished` event. A `Cancelled` classification is
     /// only produced from the engine's typed error — never string-matched.
-    fn classify(success: bool, message: String, error: Option<TaskErrorKind>) -> Self {
+    fn classify(success: bool, message: String, error: Option<TaskErrorClass>) -> Self {
         match (success, error) {
             (true, _) => Self::Succeeded,
-            (false, Some(TaskErrorKind::Cancelled)) => Self::Cancelled,
+            (false, Some(TaskErrorClass::Cancelled)) => Self::Cancelled,
             (false, Some(kind)) => Self::Failed(kind, SharedString::from(message)),
-            (false, None) => Self::Failed(TaskErrorKind::Other, SharedString::from(message)),
+            (false, None) => Self::Failed(TaskErrorClass::Other, SharedString::from(message)),
         }
     }
 }
@@ -143,7 +143,7 @@ impl Job {
                                             JobOutcome::classify(
                                                 false,
                                                 "作业线程异常退出".to_string(),
-                                                Some(TaskErrorKind::Other),
+                                                Some(TaskErrorClass::Other),
                                             ),
                                             cx,
                                         );

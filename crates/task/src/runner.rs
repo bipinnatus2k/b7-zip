@@ -104,13 +104,13 @@ pub enum TaskEvent {
     Finished {
         success: bool,
         message: String,
-        error: Option<TaskErrorKind>,
+        error: Option<TaskErrorClass>,
     },
 }
 
 /// Coarse classification of a failed job, derived from the engine error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskErrorKind {
+pub enum TaskErrorClass {
     /// The supplied (or dialog-entered) password did not unlock the archive.
     WrongPassword,
     /// The archive could not be opened: bad header, or a header-encrypted
@@ -128,17 +128,17 @@ pub enum TaskErrorKind {
     Other,
 }
 
-impl From<&bit7z_rs::ArchiveError> for TaskErrorKind {
+impl From<&bit7z_rs::ArchiveError> for TaskErrorClass {
     fn from(error: &bit7z_rs::ArchiveError) -> Self {
         use bit7z_rs::ArchiveError;
         match error {
-            ArchiveError::WrongPassword => TaskErrorKind::WrongPassword,
-            ArchiveError::OpenFailed(_) => TaskErrorKind::OpenFailed,
-            ArchiveError::Corrupted(_) => TaskErrorKind::Corrupted,
-            ArchiveError::Cancelled => TaskErrorKind::Cancelled,
-            ArchiveError::Io(_) => TaskErrorKind::Io,
-            ArchiveError::Engine(_) => TaskErrorKind::Engine,
-            _ => TaskErrorKind::Other,
+            ArchiveError::WrongPassword => TaskErrorClass::WrongPassword,
+            ArchiveError::OpenFailed(_) => TaskErrorClass::OpenFailed,
+            ArchiveError::Corrupted(_) => TaskErrorClass::Corrupted,
+            ArchiveError::Cancelled => TaskErrorClass::Cancelled,
+            ArchiveError::Io(_) => TaskErrorClass::Io,
+            ArchiveError::Engine(_) => TaskErrorClass::Engine,
+            _ => TaskErrorClass::Other,
         }
     }
 }
@@ -200,7 +200,7 @@ impl TaskRunner {
                 Ok(()) => "ok".to_string(),
                 Err(error) => error.to_string(),
             };
-            let error = result.as_ref().err().map(TaskErrorKind::from);
+            let error = result.as_ref().err().map(TaskErrorClass::from);
             let _ = tx.send(TaskEvent::Finished {
                 success: result.is_ok(),
                 message,

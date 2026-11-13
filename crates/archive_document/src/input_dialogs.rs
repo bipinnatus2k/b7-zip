@@ -15,7 +15,7 @@ use ui::traits::windows::HostedWindowExt;
 
 /// What a confirmed dialog does. The dialogs branch on kind instead of
 /// carrying closures: both flows run inside the document's own update.
-pub(crate) enum InputKind {
+pub(crate) enum InputIntent {
     Rename { old_path: String },
     NewFolder { current: String },
 }
@@ -24,7 +24,7 @@ pub(crate) enum InputKind {
 struct InputDialog {
     input: Entity<TextInput>,
     document: WeakEntity<ArchiveDocument>,
-    kind: InputKind,
+    kind: InputIntent,
     focus: FocusHandle,
 }
 
@@ -32,7 +32,7 @@ impl InputDialog {
     fn new(
         document: WeakEntity<ArchiveDocument>,
         seed: &str,
-        kind: InputKind,
+        kind: InputIntent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -58,7 +58,7 @@ impl InputDialog {
         }
         self.document
             .update(cx, |document, cx| match &self.kind {
-                InputKind::Rename { old_path } => {
+                InputIntent::Rename { old_path } => {
                     let parent = match old_path.rfind('/') {
                         Some(index) => old_path[..index].to_string(),
                         None => String::new(),
@@ -70,7 +70,7 @@ impl InputDialog {
                     };
                     document.rename_entry(old_path, &to, cx);
                 }
-                InputKind::NewFolder { current } => {
+                InputIntent::NewFolder { current } => {
                     let rel = if current.is_empty() {
                         text.clone()
                     } else {
@@ -122,7 +122,7 @@ fn host(
     title: &'static str,
     document: WeakEntity<ArchiveDocument>,
     seed: &str,
-    kind: InputKind,
+    kind: InputIntent,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -143,7 +143,7 @@ pub(crate) fn open_rename(
         "重命名",
         document,
         &name,
-        InputKind::Rename { old_path },
+        InputIntent::Rename { old_path },
         window,
         cx,
     );
@@ -160,7 +160,7 @@ pub(crate) fn open_new_folder(
         "新建文件夹",
         document,
         "",
-        InputKind::NewFolder { current },
+        InputIntent::NewFolder { current },
         window,
         cx,
     );

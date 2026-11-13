@@ -14,7 +14,7 @@
 use archive_vfs as archive_vfs_crate;
 use bit7z_rs::{ArchiveEngine, ArchiveError, NameDecoding, NameEncoding};
 use fs::FsTree;
-use fs_watcher::{FsEvent, FsEventKind, FsWatcher, WatchConfig};
+use fs_watcher::{FsEvent, FsEventAction, FsWatcher, WatchConfig};
 use password::Password;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,53 @@ pub fn stage_ingest(work_dir: &Path, src: &Path, rel_path: &str) -> Result<Stage
 /// sanitizing applies.
 pub fn read_work_file(work_dir: &Path, rel_path: &str) -> std::io::Result<Vec<u8>> {
     std::fs::read(work_dir.join(temp::sanitize_relative(Path::new(rel_path))))
+}
+
+/// Creates the working-directory folder for `rel_path` without touching the
+/// session state; the apply step records the event under the session lock
+/// (G10: no filesystem work while a UI thread holds the session lock).
+pub fn stage_create_folder(work_dir: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let target = work_dir.join(temp::sanitize_relative(Path::new(rel_path)));
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::create_dir(&target).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
+/// Deletes the working-directory copy of `rel_path` without touching the
+/// session state. `Ok(removed)` — a materialized entry was removed from
+/// disk; `Ok(false)` — nothing materialized (the overlay alone handles it).
+pub fn stage_delete_entry(work_dir: &Path, rel_path: &str) -> std::io::Result<bool> {
+    let target = work_dir.join(temp::sanitize_relative(Path::new(rel_path)));
+    if target.is_dir() {
+        std::fs::remove_dir_all(&target)?;
+        Ok(true)
+    } else if target.is_file() {
+        std::fs::remove_file(&target)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+/// Moves the materialized working-directory copy of `from_rel` to `to_rel`
+/// without touching the session state. A missing source is not an error:
+/// entries are extracted lazily.
+pub fn stage_rename_work_dir_entry(
+    work_dir: &Path,
+    from_rel: &str,
+    to_rel: &str,
+) -> std::io::Result<()> {
+    let from = work_dir.join(temp::sanitize_relative(Path::new(from_rel)));
+    let to = work_dir.join(temp::sanitize_relative(Path::new(to_rel)));
+    if !from.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(&from, &to)
 }
 
 /// A live archive editing session.
@@ -249,7 +296,7 @@ impl ArchiveSession {
         // Register the new file in the fs tree so later Modify events can
         // find it (the watcher only sees changes *after* this point).
         let event = FsEvent {
-            kind: fs_watcher::FsEventKind::Create,
+            kind: fs_watcher::FsEventAction::Create,
             path: target.clone(),
         };
         let _ = self.fs_tree.apply_event(&event);
@@ -278,7 +325,7 @@ impl ArchiveSession {
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"));
         let from_rel = match &event.kind {
-            FsEventKind::Rename { from } => from
+            FsEventAction::Rename { from } => from
                 .strip_prefix(&self.work_dir)
                 .ok()
                 .map(|p| p.to_string_lossy().replace('\\', "/")),
@@ -288,12 +335,12 @@ impl ArchiveSession {
         if self.fs_tree.apply_event(event).is_ok() {
             // Explicit filesystem removals must be reflected as overlay
             // deletions; `sync_from` alone only adds/modifies.
-            if matches!(event.kind, FsEventKind::Remove)
+            if matches!(event.kind, FsEventAction::Remove)
                 && let Some(path) = new_rel.as_deref()
             {
                 self.overlay.remove_path(path);
             }
-            if matches!(event.kind, FsEventKind::Rename { .. })
+            if matches!(event.kind, FsEventAction::Rename { .. })
                 && let (Some(from), Some(to)) = (from_rel.as_deref(), new_rel.as_deref())
             {
                 let _ = self.overlay.rename_path(from, to);
@@ -492,7 +539,7 @@ impl ArchiveSession {
                         // additions until the watcher's own Remove events
                         // drain.
                         let _ = self.fs_tree.apply_event(&FsEvent {
-                            kind: fs_watcher::FsEventKind::Remove,
+                            kind: fs_watcher::FsEventAction::Remove,
                             path: fs_path,
                         });
                     }
@@ -532,7 +579,7 @@ impl ArchiveSession {
     /// session overlay. The target must live under this session's work dir.
     pub fn ingest_staged(&mut self, staged: StagedIngest) -> Result<PathBuf, String> {
         self.apply_event(&FsEvent {
-            kind: FsEventKind::Create,
+            kind: FsEventAction::Create,
             path: staged.target.clone(),
         });
         Ok(staged.target)
@@ -569,61 +616,106 @@ impl ArchiveSession {
         read_work_file(&self.work_dir, rel_path)
     }
 
-    /// Creates an empty folder inside the work dir as a pending addition
-    /// (the F7 flow): the directory node enters the working tree marked
-    /// dirty, lands in the change list, and is written into the archive on
-    /// the next commit. Fails when the target already exists on disk.
+    /// Creates an empty folder inside the work dir (F7 flow): the directory
+    /// node enters the working tree marked dirty, lands in the change list,
+    /// and is written into the archive on the next commit. Fails when the
+    /// target already exists on disk. The filesystem work runs on the
+    /// caller's thread without the session lock (G10) — callers holding the
+    /// session lock call the two-step [`Self::stage_folder`]/
+    /// [`Self::apply_folder`] form instead.
     pub fn create_folder(&mut self, rel_path: &str) -> Result<PathBuf, String> {
-        let target = self
-            .work_dir
-            .join(temp::sanitize_relative(Path::new(rel_path)));
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        std::fs::create_dir(&target).map_err(|e| e.to_string())?;
-        self.apply_event(&FsEvent {
-            kind: FsEventKind::Create,
-            path: target.clone(),
-        });
+        let target = stage_create_folder(&self.work_dir, rel_path)?;
+        self.apply_folder(&target);
         Ok(target)
+    }
+
+    /// Creates the folder on disk without touching session state (the lock
+    /// is released for the fs half of the operation).
+    pub fn stage_folder(&self, rel_path: &str) -> Result<PathBuf, String> {
+        stage_create_folder(&self.work_dir, rel_path)
+    }
+
+    /// Records a staged folder creation in the tree and overlay (state
+    /// only; the caller re-acquires the lock afterwards).
+    pub fn apply_folder(&mut self, target: &Path) {
+        self.apply_event(&FsEvent {
+            kind: FsEventAction::Create,
+            path: target.to_path_buf(),
+        });
     }
 
     /// Deletes one entry by archive-relative path (the changeset path): a
     /// materialized work-dir copy goes through the watcher channel so the
     /// fs tree and the overlay agree; an un-materialized one (entries
     /// extract lazily) is removed from the overlay directly — nothing on
-    /// disk to clean. Returns whether something changed.
+    /// disk to clean. Returns whether something changed. The filesystem
+    /// work runs on the caller's thread without the session lock (G10) —
+    /// callers holding the session lock call the two-step
+    /// [`Self::stage_delete`] / [`Self::apply_delete`] form instead.
     pub fn delete_entry(&mut self, path: &str) -> bool {
-        let target = self.work_dir.join(temp::sanitize_relative(Path::new(path)));
-        let removed = if target.is_dir() {
-            std::fs::remove_dir_all(&target).is_ok()
-        } else if target.is_file() {
-            std::fs::remove_file(&target).is_ok()
-        } else {
-            false
+        let removed = match stage_delete_entry(&self.work_dir, path) {
+            Ok(removed) => removed,
+            Err(_) => false,
         };
-        if removed {
+        self.apply_delete(path, removed)
+    }
+
+    /// Deletes the working-directory copy on disk without touching session
+    /// state (the lock is released for the fs half of the operation).
+    /// `Ok(removed)` — a materialized entry was removed from disk.
+    pub fn stage_delete(&self, rel_path: &str) -> std::io::Result<bool> {
+        stage_delete_entry(&self.work_dir, rel_path)
+    }
+
+    /// Records a staged deletion in the tree and overlay (state only).
+    /// `materialized` — the disk copy actually went away (the watcher
+    /// channel cannot see it, so the event is applied here); `false` —
+    /// nothing materialized, only the overlay entry is removed.
+    pub fn apply_delete(&mut self, rel_path: &str, materialized: bool) -> bool {
+        if materialized {
+            let target = self
+                .work_dir
+                .join(temp::sanitize_relative(Path::new(rel_path)));
             self.apply_event(&FsEvent {
-                kind: FsEventKind::Remove,
-                path: target.clone(),
+                kind: FsEventAction::Remove,
+                path: target,
             });
             return true;
         }
         // Un-materialized: the watcher channel cannot see it; mark the
         // overlay directly.
-        self.overlay.remove_path(path)
+        self.overlay.remove_path(rel_path)
     }
 
     /// Renames one entry: the overlay marks it dirty, and the materialized
     /// work-dir copy (if any) moves with it — the move must happen before a
     /// watcher rescan, which would otherwise resurrect the old path as a
-    /// local addition.
+    /// local addition. The filesystem work runs on the caller's thread
+    /// without the session lock (G10) — callers holding the session lock
+    /// call the two-step [`Self::stage_rename`] / [`Self::apply_rename`]
+    /// form instead.
     pub fn rename_entry(&mut self, from: &str, to: &str) -> Result<(), String> {
-        self.overlay_mut()
-            .rename_path(from, to)
-            .map_err(|error| error.to_string())?;
-        self.rename_work_dir_entry(from, to)
-            .map_err(|error| error.to_string())
+        stage_rename_work_dir_entry(&self.work_dir, from, to).map_err(|e| e.to_string())?;
+        self.apply_rename(from, to)
+    }
+
+    /// Moves the materialized working-directory copy on disk without
+    /// touching session state (the lock is released for the fs half).
+    pub fn stage_rename(&self, from_rel: &str, to_rel: &str) -> std::io::Result<()> {
+        stage_rename_work_dir_entry(&self.work_dir, from_rel, to_rel)
+    }
+
+    /// Records a staged rename in the tree and overlay (state only; the
+    /// disk move already happened in the stage step, so the watcher event
+    /// the move produced is not needed here).
+    pub fn apply_rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let target = self.work_dir.join(temp::sanitize_relative(Path::new(to)));
+        let origin = self.work_dir.join(temp::sanitize_relative(Path::new(from)));
+        self.apply_event(&FsEvent {
+            kind: FsEventAction::Rename { from: origin },
+            path: target,
+        });
+        Ok(())
     }
 
     /// Discard pending edits (revert overlay to base).

@@ -37,7 +37,7 @@ mod tests;
 extern crate self as settings;
 
 pub use backend::{BackendError, JsonFileBackend, MemBackend, SettingsBackend};
-pub use key::{Key, KeyMeta, KvBase, KvKind};
+pub use key::{Key, KeyMeta, KvBase, KvShape};
 pub use leaf::{Json, KvLeaf, KvValue, impl_kv_string_enum};
 pub use registry::{RegisteredKey, registered_keys, validate_paths, validate_registry};
 pub use schema::json_schema;

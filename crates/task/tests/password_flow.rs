@@ -6,7 +6,7 @@ use password::Password;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use task::{JobSpec, OverwriteSpec, TaskErrorKind, TaskEvent, TaskRunner};
+use task::{JobSpec, OverwriteSpec, TaskErrorClass, TaskEvent, TaskRunner};
 
 fn engine() -> Option<Arc<dyn bit7z_rs::ArchiveEngine>> {
     let dll = bit7z_rs::locate_dll()?;
@@ -71,7 +71,7 @@ fn task_runner_extracts_header_encrypted_archive_with_password() {
 /// A wrong password on a header-encrypted archive fails at open time (the
 /// header cannot be decrypted). The engine classifies an open failure that
 /// carried a password as `WrongPassword`, and the runner forwards that as a
-/// typed `TaskErrorKind`, so the manager can key its retry prompt on the
+/// typed `TaskErrorClass`, so the manager can key its retry prompt on the
 /// kind rather than the human-readable message.
 #[test]
 fn task_runner_wrong_password_reports_wrong_password() {
@@ -117,7 +117,7 @@ fn task_runner_wrong_password_reports_wrong_password() {
                 assert!(!success);
                 assert_eq!(
                     error,
-                    Some(TaskErrorKind::WrongPassword),
+                    Some(TaskErrorClass::WrongPassword),
                     "expected a typed wrong-password error, got {error:?} ({message})"
                 );
                 break;

@@ -135,7 +135,7 @@ impl Bit7zEngine {
 // ============================================================================
 
 /// User-data passed through the FFI to the C callbacks.
-struct CallbackCtx {
+struct CallbackContext {
     progress: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
     file: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     cancel: Option<Arc<AtomicBool>>,
@@ -143,11 +143,11 @@ struct CallbackCtx {
     /// still honored inside the wait so a paused job can be aborted.
     pause: Option<Arc<AtomicBool>>,
     conflict: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
-    auto_rename: Option<AutoRenameCtx>,
+    auto_rename: Option<AutoRenameContext>,
 }
 
 /// Context for the auto-rename extraction path.
-struct AutoRenameCtx {
+struct AutoRenameContext {
     dest: PathBuf,
     indices: Vec<u32>,
 }
@@ -170,7 +170,7 @@ unsafe extern "C" fn progress_trampoline(
     if ctx.is_null() {
         return 1;
     }
-    let ctx = unsafe { &*(ctx as *const CallbackCtx) };
+    let ctx = unsafe { &*(ctx as *const CallbackContext) };
     if ctx
         .cancel
         .as_ref()
@@ -217,7 +217,7 @@ unsafe extern "C" fn file_trampoline_reader(
     if ctx.is_null() || path.is_null() {
         return;
     }
-    let ctx = unsafe { &*(ctx as *const CallbackCtx) };
+    let ctx = unsafe { &*(ctx as *const CallbackContext) };
     if let Some(file) = &ctx.file {
         let path = unsafe { CStr::from_ptr(path) }.to_string_lossy();
         // Per-file reporting is advisory: a panic here is swallowed rather
@@ -234,7 +234,7 @@ unsafe extern "C" fn file_trampoline_writer(
     if ctx.is_null() || path.is_null() {
         return;
     }
-    let ctx = unsafe { &*(ctx as *const CallbackCtx) };
+    let ctx = unsafe { &*(ctx as *const CallbackContext) };
     if let Some(file) = &ctx.file {
         let path = unsafe { CStr::from_ptr(path) }.to_string_lossy();
         // Per-file reporting is advisory: a panic here is swallowed rather
@@ -269,7 +269,7 @@ unsafe extern "C" fn overwrite_ask_trampoline(
     if ctx.is_null() {
         return 1;
     }
-    let ctx = unsafe { &*(ctx as *const CallbackCtx) };
+    let ctx = unsafe { &*(ctx as *const CallbackContext) };
     let Some(conflict) = &ctx.conflict else {
         return 1;
     };
@@ -298,7 +298,7 @@ unsafe extern "C" fn auto_rename_trampoline(
     if ctx.is_null() || out.is_null() || out_size == 0 {
         return -1;
     }
-    let ctx = unsafe { &*(ctx as *const CallbackCtx) };
+    let ctx = unsafe { &*(ctx as *const CallbackContext) };
     let Some(auto) = &ctx.auto_rename else {
         return -1;
     };
@@ -626,13 +626,13 @@ impl ArchiveEngine for Bit7zEngine {
         if options.overwrite == OverwriteMode::AutoRename {
             let result = self.with_reader(path, password, |reader| {
                 apply_name_encoding(path, reader, options.name_encoding)?;
-                let mut ctx = CallbackCtx {
+                let mut ctx = CallbackContext {
                     progress: options.progress.clone(),
                     file: options.file.clone(),
                     cancel: options.cancel.clone(),
                     pause: options.pause.clone(),
                     conflict: None,
-                    auto_rename: Some(AutoRenameCtx {
+                    auto_rename: Some(AutoRenameContext {
                         dest: dest.to_path_buf(),
                         indices: indices.to_vec(),
                     }),
@@ -640,7 +640,7 @@ impl ArchiveEngine for Bit7zEngine {
                 reader
                     .extract_with_rename(
                         &dest_str,
-                        &mut ctx as *mut CallbackCtx as *mut std::ffi::c_void,
+                        &mut ctx as *mut CallbackContext as *mut std::ffi::c_void,
                         Some(auto_rename_trampoline),
                         Some(progress_trampoline),
                         Some(file_trampoline_writer),
@@ -690,7 +690,7 @@ impl ArchiveEngine for Bit7zEngine {
 
             // Callback-driven path: per-file and byte progress flow through
             // the trampolines; the cancel flag aborts the extraction.
-            let mut ctx = CallbackCtx {
+            let mut ctx = CallbackContext {
                 progress: options.progress.clone(),
                 file: options.file.clone(),
                 cancel: options.cancel.clone(),
@@ -719,7 +719,7 @@ impl ArchiveEngine for Bit7zEngine {
                 .extract_to_cb(
                     indices,
                     &dest_str,
-                    &mut ctx as *mut CallbackCtx as *mut std::ffi::c_void,
+                    &mut ctx as *mut CallbackContext as *mut std::ffi::c_void,
                     on_overwrite,
                     Some(progress_trampoline),
                     Some(file_trampoline_reader),
@@ -761,7 +761,7 @@ impl ArchiveEngine for Bit7zEngine {
         self.with_reader(path, password, |reader| {
             apply_name_encoding(path, reader, options.name_encoding)?;
             let (all_ok, total, failed_count, _, failed_errors) = if has_callbacks {
-                let mut ctx = CallbackCtx {
+                let mut ctx = CallbackContext {
                     progress: options.progress.clone(),
                     file: options.file.clone(),
                     cancel: options.cancel.clone(),
@@ -771,7 +771,7 @@ impl ArchiveEngine for Bit7zEngine {
                 };
                 reader
                     .test_to_cb(
-                        &mut ctx as *mut CallbackCtx as *mut std::ffi::c_void,
+                        &mut ctx as *mut CallbackContext as *mut std::ffi::c_void,
                         Some(progress_trampoline),
                         Some(file_trampoline_reader),
                     )
@@ -838,7 +838,7 @@ impl ArchiveEngine for Bit7zEngine {
             || options.cancel.is_some()
             || options.pause.is_some();
         let result = if with_callbacks {
-            let mut ctx = CallbackCtx {
+            let mut ctx = CallbackContext {
                 progress: options.progress.clone(),
                 file: options.file.clone(),
                 cancel: options.cancel.clone(),
@@ -850,7 +850,7 @@ impl ArchiveEngine for Bit7zEngine {
             unsafe {
                 writer.compress_to_cb(
                     target_str,
-                    &mut ctx as *mut CallbackCtx as *mut std::ffi::c_void,
+                    &mut ctx as *mut CallbackContext as *mut std::ffi::c_void,
                     Some(progress_trampoline),
                     Some(file_trampoline_writer),
                 )
@@ -926,7 +926,7 @@ impl ArchiveEngine for Bit7zEngine {
             || options.cancel.is_some()
             || options.pause.is_some();
         let result = if with_callbacks {
-            let mut ctx = CallbackCtx {
+            let mut ctx = CallbackContext {
                 progress: options.progress.clone(),
                 file: options.file.clone(),
                 cancel: options.cancel.clone(),
@@ -938,7 +938,7 @@ impl ArchiveEngine for Bit7zEngine {
             unsafe {
                 writer.compress_to_cb(
                     target_str,
-                    &mut ctx as *mut CallbackCtx as *mut std::ffi::c_void,
+                    &mut ctx as *mut CallbackContext as *mut std::ffi::c_void,
                     Some(progress_trampoline),
                     Some(file_trampoline_writer),
                 )

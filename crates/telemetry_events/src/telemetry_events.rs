@@ -45,12 +45,12 @@ pub struct EventWrapper {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AssistantKind {
+pub enum AssistantSurface {
     Panel,
     Inline,
     InlineTerminal,
 }
-impl Display for AssistantKind {
+impl Display for AssistantSurface {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -114,7 +114,7 @@ pub struct AssistantEventData {
     /// Server-generated message ID (only supported for some providers)
     pub message_id: Option<String>,
     /// The kind of assistant (Panel, Inline)
-    pub kind: AssistantKind,
+    pub kind: AssistantSurface,
     #[serde(default)]
     pub phase: AssistantPhase,
     /// Name of the AI model used (gpt-4o, claude-3-5-sonnet, etc)

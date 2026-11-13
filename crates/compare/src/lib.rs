@@ -10,8 +10,8 @@
 pub mod content;
 pub mod report;
 
-pub use content::{compare_bytes, is_probably_text, BlobInfo, ContentDiff, DiffLine, LineKind};
-pub use report::{tree_vs_tree, DiffEntry, DiffKind, DiffReport};
+pub use content::{compare_bytes, is_probably_text, BlobInfo, ContentDiff, DiffLine, LineRole};
+pub use report::{tree_vs_tree, DiffEntry, DiffChange, DiffReport};
 
 #[cfg(test)]
 mod tests;

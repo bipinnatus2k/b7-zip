@@ -33,7 +33,7 @@ impl BitArchiveHandle {
 /// Identifies the kind of C++ resource held by an [`FfiArchiveHandle`], so that
 /// `Drop` can call the correct C destructor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArchiveHandleKind {
+pub enum ArchiveHandleCategory {
     Reader,
     Writer,
     Editor,
@@ -46,7 +46,7 @@ pub enum ArchiveHandleKind {
 /// `bit7z_editor_close`), preventing resource leaks even on panic paths.
 pub struct FfiArchiveHandle {
     ptr: *mut std::ffi::c_void,
-    kind: ArchiveHandleKind,
+    kind: ArchiveHandleCategory,
 }
 
 // SAFETY: FfiHandle wraps a raw FFI pointer. All access is serialized
@@ -59,21 +59,21 @@ impl FfiArchiveHandle {
     pub fn reader(ptr: *mut std::ffi::c_void) -> Self {
         Self {
             ptr,
-            kind: ArchiveHandleKind::Reader,
+            kind: ArchiveHandleCategory::Reader,
         }
     }
 
     pub fn writer(ptr: *mut std::ffi::c_void) -> Self {
         Self {
             ptr,
-            kind: ArchiveHandleKind::Writer,
+            kind: ArchiveHandleCategory::Writer,
         }
     }
 
     pub fn editor(ptr: *mut std::ffi::c_void) -> Self {
         Self {
             ptr,
-            kind: ArchiveHandleKind::Editor,
+            kind: ArchiveHandleCategory::Editor,
         }
     }
 
@@ -81,7 +81,7 @@ impl FfiArchiveHandle {
         self.ptr
     }
 
-    pub fn kind(&self) -> ArchiveHandleKind {
+    pub fn kind(&self) -> ArchiveHandleCategory {
         self.kind
     }
 
@@ -97,9 +97,9 @@ impl Drop for FfiArchiveHandle {
         }
         unsafe {
             match self.kind {
-                ArchiveHandleKind::Reader => bit7z_ffi::bit7z_reader_close(self.ptr as *mut _),
-                ArchiveHandleKind::Writer => bit7z_ffi::bit7z_writer_close(self.ptr as *mut _),
-                ArchiveHandleKind::Editor => bit7z_ffi::bit7z_editor_close(self.ptr as *mut _),
+                ArchiveHandleCategory::Reader => bit7z_ffi::bit7z_reader_close(self.ptr as *mut _),
+                ArchiveHandleCategory::Writer => bit7z_ffi::bit7z_writer_close(self.ptr as *mut _),
+                ArchiveHandleCategory::Editor => bit7z_ffi::bit7z_editor_close(self.ptr as *mut _),
             }
         }
     }

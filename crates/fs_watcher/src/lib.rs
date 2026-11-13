@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 /// What happened to a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FsEventKind {
+pub enum FsEventAction {
     Create,
     Modify,
     Remove,
@@ -27,7 +27,7 @@ pub enum FsEventKind {
 /// A normalized file system event. `path` is absolute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsEvent {
-    pub kind: FsEventKind,
+    pub kind: FsEventAction,
     pub path: PathBuf,
 }
 
@@ -160,14 +160,14 @@ fn pump_events(
                 .collect();
             if paths.len() >= 2 {
                 let _ = tx.send(FsEvent {
-                    kind: FsEventKind::Rename {
+                    kind: FsEventAction::Rename {
                         from: paths[0].to_path_buf(),
                     },
                     path: paths[1].to_path_buf(),
                 });
             } else if let Some(path) = paths.first() {
                 let _ = tx.send(FsEvent {
-                    kind: FsEventKind::Create,
+                    kind: FsEventAction::Create,
                     path: (*path).to_path_buf(),
                 });
             }
@@ -180,13 +180,13 @@ fn pump_events(
             match &event.kind {
                 EventKind::Create(_) => {
                     let _ = tx.send(FsEvent {
-                        kind: FsEventKind::Create,
+                        kind: FsEventAction::Create,
                         path: path.clone(),
                     });
                 }
                 EventKind::Remove(_) => {
                     let _ = tx.send(FsEvent {
-                        kind: FsEventKind::Remove,
+                        kind: FsEventAction::Remove,
                         path: path.clone(),
                     });
                 }
@@ -195,7 +195,7 @@ fn pump_events(
                 )) => {
                     // Remember the source; the matching To event follows.
                     pending_rename_from.push_back(FsEvent {
-                        kind: FsEventKind::Rename { from: path.clone() },
+                        kind: FsEventAction::Rename { from: path.clone() },
                         path: path.clone(),
                     });
                 }
@@ -206,17 +206,17 @@ fn pump_events(
                     // necessarily different from the From path, which is why
                     // this used to fail to match a keyed map lookup.
                     if let Some(FsEvent {
-                        kind: FsEventKind::Rename { from },
+                        kind: FsEventAction::Rename { from },
                         ..
                     }) = pending_rename_from.pop_front()
                     {
                         let _ = tx.send(FsEvent {
-                            kind: FsEventKind::Rename { from },
+                            kind: FsEventAction::Rename { from },
                             path: path.clone(),
                         });
                     } else {
                         let _ = tx.send(FsEvent {
-                            kind: FsEventKind::Create,
+                            kind: FsEventAction::Create,
                             path: path.clone(),
                         });
                     }
@@ -232,7 +232,7 @@ fn pump_events(
                     }
                     last_modify.insert(path.clone(), now);
                     let _ = tx.send(FsEvent {
-                        kind: FsEventKind::Modify,
+                        kind: FsEventAction::Modify,
                         path: path.clone(),
                     });
                 }
@@ -274,7 +274,7 @@ mod tests {
         let event = watcher
             .recv_timeout(Duration::from_secs(5))
             .expect("create event");
-        assert_eq!(event.kind, FsEventKind::Create);
+        assert_eq!(event.kind, FsEventAction::Create);
         assert!(event.path.ends_with("new.txt"));
     }
 
@@ -290,7 +290,7 @@ mod tests {
         let event = watcher
             .recv_timeout(Duration::from_secs(5))
             .expect("remove event");
-        assert_eq!(event.kind, FsEventKind::Remove);
+        assert_eq!(event.kind, FsEventAction::Remove);
         assert!(event.path.ends_with("gone.txt"));
     }
 
@@ -308,12 +308,12 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("rename event");
         match event.kind {
-            FsEventKind::Rename { from: f } => {
+            FsEventAction::Rename { from: f } => {
                 assert!(f.ends_with("a.txt"));
                 assert!(event.path.ends_with("b.txt"));
             }
-            FsEventKind::Create | FsEventKind::Remove => {}
-            FsEventKind::Modify => panic!("unexpected modify"),
+            FsEventAction::Create | FsEventAction::Remove => {}
+            FsEventAction::Modify => panic!("unexpected modify"),
         }
     }
 

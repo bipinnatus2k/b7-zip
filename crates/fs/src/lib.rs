@@ -6,7 +6,7 @@
 //! (`size`, `modified`, `fs_path`, `source`) so the generic overlay/diff
 //! machinery can merge them with trees from other sources (e.g. archives).
 
-use fs_watcher::{FsEvent, FsEventKind};
+use fs_watcher::{FsEvent, FsEventAction};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use vfs::{AttrValue, Tree, VfsNode, attr, next_node_id};
@@ -52,7 +52,7 @@ impl FsTree {
         let rel_str = to_forward_slashes(relative);
 
         match &event.kind {
-            FsEventKind::Create => {
+            FsEventAction::Create => {
                 let metadata = std::fs::metadata(&event.path)?;
                 let parent_rel = parent_of(&rel_str);
                 let Some(parent_id) = self.tree.resolve_path(&parent_rel) else {
@@ -71,7 +71,7 @@ impl FsTree {
                 }
                 Ok(Vec::new())
             }
-            FsEventKind::Modify => {
+            FsEventAction::Modify => {
                 // Directory modify events (content changes) carry no useful
                 // size information; only refresh file nodes.
                 if event.path.is_dir() {
@@ -87,7 +87,7 @@ impl FsTree {
                 }
                 Ok(vec![FsChange::Modified(id)])
             }
-            FsEventKind::Remove => {
+            FsEventAction::Remove => {
                 let Some(id) = self.tree.resolve_path(&rel_str) else {
                     self.rescan()?;
                     return Ok(Vec::new());
@@ -95,7 +95,7 @@ impl FsTree {
                 self.tree.remove_node(id)?;
                 Ok(vec![FsChange::Removed(id)])
             }
-            FsEventKind::Rename { from } => {
+            FsEventAction::Rename { from } => {
                 let from_rel = from
                     .strip_prefix(&self.root)
                     .map_err(|_| FsError::OutsideRoot(from.clone()))?;
@@ -246,7 +246,7 @@ fn crc32_file(path: &Path) -> std::io::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fs_watcher::{FsEvent, FsEventKind};
+    use fs_watcher::{FsEvent, FsEventAction};
 
     fn scan_temp() -> (tempfile::TempDir, FsTree) {
         let dir = tempfile::tempdir().unwrap();
@@ -254,7 +254,7 @@ mod tests {
         (dir, tree)
     }
 
-    fn event(kind: FsEventKind, path: PathBuf) -> FsEvent {
+    fn event(kind: FsEventAction, path: PathBuf) -> FsEvent {
         FsEvent { kind, path }
     }
 
@@ -293,7 +293,7 @@ mod tests {
         let file = dir.path().join("new.txt");
         std::fs::write(&file, b"x").unwrap();
         let changes = tree
-            .apply_event(&event(FsEventKind::Create, file.clone()))
+            .apply_event(&event(FsEventAction::Create, file.clone()))
             .unwrap();
         assert_eq!(changes.len(), 1);
         assert!(matches!(changes[0], FsChange::Added(_)));
@@ -313,11 +313,11 @@ mod tests {
         let (dir, mut tree) = scan_temp();
         let file = dir.path().join("m.txt");
         std::fs::write(&file, b"12345").unwrap();
-        tree.apply_event(&event(FsEventKind::Create, file.clone()))
+        tree.apply_event(&event(FsEventAction::Create, file.clone()))
             .unwrap();
         std::fs::write(&file, b"1234567890").unwrap();
         let changes = tree
-            .apply_event(&event(FsEventKind::Modify, file.clone()))
+            .apply_event(&event(FsEventAction::Modify, file.clone()))
             .unwrap();
         assert!(matches!(changes[0], FsChange::Modified(_)));
         let id = tree.tree().resolve_path("m.txt").unwrap();
@@ -336,10 +336,10 @@ mod tests {
         let (dir, mut tree) = scan_temp();
         let file = dir.path().join("r.txt");
         std::fs::write(&file, b"x").unwrap();
-        tree.apply_event(&event(FsEventKind::Create, file.clone()))
+        tree.apply_event(&event(FsEventAction::Create, file.clone()))
             .unwrap();
         std::fs::remove_file(&file).unwrap();
-        let changes = tree.apply_event(&event(FsEventKind::Remove, file)).unwrap();
+        let changes = tree.apply_event(&event(FsEventAction::Remove, file)).unwrap();
         assert!(matches!(changes[0], FsChange::Removed(_)));
         assert!(tree.tree().resolve_path("r.txt").is_none());
     }
@@ -350,11 +350,11 @@ mod tests {
         let from = dir.path().join("old.txt");
         let to = dir.path().join("new.txt");
         std::fs::write(&from, b"x").unwrap();
-        tree.apply_event(&event(FsEventKind::Create, from.clone()))
+        tree.apply_event(&event(FsEventAction::Create, from.clone()))
             .unwrap();
         let changes = tree
             .apply_event(&event(
-                FsEventKind::Rename { from: from.clone() },
+                FsEventAction::Rename { from: from.clone() },
                 to.clone(),
             ))
             .unwrap();
@@ -368,7 +368,7 @@ mod tests {
         let (dir, mut tree) = scan_temp();
         std::fs::create_dir_all(dir.path().join("d")).unwrap();
         let changes = tree
-            .apply_event(&event(FsEventKind::Modify, dir.path().join("d")))
+            .apply_event(&event(FsEventAction::Modify, dir.path().join("d")))
             .unwrap();
         assert!(changes.is_empty());
     }

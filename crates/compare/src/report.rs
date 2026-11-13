@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 /// How an entry differs between the two trees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiffKind {
+pub enum DiffChange {
     /// Present only in the second (working) tree.
     Added,
     /// Present only in the first (base) tree.
@@ -20,7 +20,7 @@ pub enum DiffKind {
 pub struct DiffEntry {
     /// Path inside the tree (forward slashes, no leading slash).
     pub path: String,
-    pub kind: DiffKind,
+    pub kind: DiffChange,
     pub base_size: Option<u64>,
     pub working_size: Option<u64>,
 }
@@ -29,9 +29,9 @@ impl DiffEntry {
     /// One-letter status for the changes list (`A` / `R` / `M`).
     pub fn letter(&self) -> &'static str {
         match self.kind {
-            DiffKind::Added => "A",
-            DiffKind::Removed => "R",
-            DiffKind::Modified => "M",
+            DiffChange::Added => "A",
+            DiffChange::Removed => "R",
+            DiffChange::Modified => "M",
         }
     }
 }
@@ -55,7 +55,7 @@ impl DiffReport {
 /// Aligns `base` and `working` by relative path and reports differing files.
 ///
 /// Directories are skipped: a changed directory shows up through its
-/// differing children. Two files count as [`DiffKind::Modified`] when their
+/// differing children. Two files count as [`DiffChange::Modified`] when their
 /// sizes or CRCs differ; files whose size and CRC both match (or are both
 /// absent on both sides) count as equal — the content layer refines a
 /// suspected modification later if the caller asks for it.
@@ -68,7 +68,7 @@ pub fn tree_vs_tree(base: &Tree, working: &Tree) -> DiffReport {
         match working_files.get(path) {
             None => entries.push(DiffEntry {
                 path: path.clone(),
-                kind: DiffKind::Removed,
+                kind: DiffChange::Removed,
                 base_size: Some(*base_size),
                 working_size: None,
             }),
@@ -77,7 +77,7 @@ pub fn tree_vs_tree(base: &Tree, working: &Tree) -> DiffReport {
                 {
                     entries.push(DiffEntry {
                         path: path.clone(),
-                        kind: DiffKind::Modified,
+                        kind: DiffChange::Modified,
                         base_size: Some(*base_size),
                         working_size: Some(*working_size),
                     });
@@ -89,7 +89,7 @@ pub fn tree_vs_tree(base: &Tree, working: &Tree) -> DiffReport {
         if !base_files.contains_key(path) {
             entries.push(DiffEntry {
                 path: path.clone(),
-                kind: DiffKind::Added,
+                kind: DiffChange::Added,
                 base_size: None,
                 working_size: Some(*working_size),
             });

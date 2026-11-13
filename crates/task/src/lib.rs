@@ -16,7 +16,7 @@ pub use jobs::{
     CompressItemsJob, CompressJob, CompressOptions, DeleteJob, ExtractJob, ExtractOptions,
     JobHandle, Jobs, MissingField, RenameJob, TestJob, UpdateJob,
 };
-pub use runner::{CancelFlag, TaskErrorKind, TaskEvent, TaskRunner, changeset_to_ops};
+pub use runner::{CancelFlag, TaskErrorClass, TaskEvent, TaskRunner, changeset_to_ops};
 
 #[cfg(test)]
 mod tests {

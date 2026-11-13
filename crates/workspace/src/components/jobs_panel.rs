@@ -20,7 +20,7 @@ use gpui::{
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::component::v_flex;
 use gpui_util::ResultExt;
-use task::TaskErrorKind;
+use task::TaskErrorClass;
 use ui::components::file_operation::{FileOperationProgress, OperationPhase};
 use ui::traits::windows::HostedWindowExt;
 
@@ -32,13 +32,13 @@ fn failure_text(outcome: &JobOutcome) -> SharedString {
         return "".into();
     };
     let class = match kind {
-        TaskErrorKind::WrongPassword => "密码不正确",
-        TaskErrorKind::OpenFailed => "无法打开归档",
-        TaskErrorKind::Corrupted => "归档已损坏",
-        TaskErrorKind::Io => "文件读写失败",
+        TaskErrorClass::WrongPassword => "密码不正确",
+        TaskErrorClass::OpenFailed => "无法打开归档",
+        TaskErrorClass::Corrupted => "归档已损坏",
+        TaskErrorClass::Io => "文件读写失败",
         // Cancellation is its own outcome, never a failure; engine/other
         // errors have no class phrase — the message is all there is.
-        TaskErrorKind::Cancelled | TaskErrorKind::Engine | TaskErrorKind::Other => {
+        TaskErrorClass::Cancelled | TaskErrorClass::Engine | TaskErrorClass::Other => {
             return message.clone();
         }
     };
@@ -254,7 +254,7 @@ pub(crate) fn open_jobs_panel(cx: &mut App) {
 mod tests {
     use super::{SharedString, aggregate, failure_text};
     use app_services::JobOutcome;
-    use task::TaskErrorKind;
+    use task::TaskErrorClass;
 
     #[test]
     fn aggregate_sums_snapshots() {
@@ -267,18 +267,18 @@ mod tests {
         let text = |outcome: &JobOutcome| failure_text(outcome).to_string();
         assert_eq!(
             text(&JobOutcome::Failed(
-                TaskErrorKind::WrongPassword,
+                TaskErrorClass::WrongPassword,
                 "wrong password".into()
             )),
             "密码不正确：wrong password"
         );
         assert_eq!(
-            text(&JobOutcome::Failed(TaskErrorKind::Io, "disk full".into())),
+            text(&JobOutcome::Failed(TaskErrorClass::Io, "disk full".into())),
             "文件读写失败：disk full"
         );
         // Engine/other errors carry no class phrase — the message alone.
         assert_eq!(
-            text(&JobOutcome::Failed(TaskErrorKind::Engine, "boom".into())),
+            text(&JobOutcome::Failed(TaskErrorClass::Engine, "boom".into())),
             "boom"
         );
         // Non-failures have no failure text.

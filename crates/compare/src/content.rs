@@ -57,13 +57,13 @@ pub enum ContentDiff {
 /// the row has no counterpart on that side (pure insertion or deletion).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
-    pub kind: LineKind,
+    pub kind: LineRole,
     pub left: Option<(u32, String)>,
     pub right: Option<(u32, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineKind {
+pub enum LineRole {
     Context,
     Added,
     Removed,
@@ -149,7 +149,7 @@ fn split_lines(text: &str) -> Vec<&str> {
 
 /// Pairs equal regions and hunks into side-by-side rows. Within a hunk,
 /// removals and additions are zipped row-wise; the shorter side is padded
-/// with `None` and surplus rows are marked [`LineKind::Changed`].
+/// with `None` and surplus rows are marked [`LineRole::Changed`].
 fn render_side_by_side(
     base_lines: &[&str],
     working_lines: &[&str],
@@ -168,7 +168,7 @@ fn render_side_by_side(
         for _ in 0..common {
             let text = base_lines[*base_pos as usize].to_string();
             rows.push(DiffLine {
-                kind: LineKind::Context,
+                kind: LineRole::Context,
                 left: Some((*base_pos + 1, text.clone())),
                 right: Some((*working_pos + 1, text)),
             });
@@ -189,7 +189,7 @@ fn render_side_by_side(
                 row
             });
             rows.push(DiffLine {
-                kind: LineKind::Changed,
+                kind: LineRole::Changed,
                 left,
                 right,
             });
@@ -212,14 +212,14 @@ fn render_side_by_side(
                 working_lines[after.start as usize + i].to_string(),
             );
             rows.push(DiffLine {
-                kind: LineKind::Changed,
+                kind: LineRole::Changed,
                 left: Some(left),
                 right: Some(right),
             });
         }
         for i in paired..removed {
             rows.push(DiffLine {
-                kind: LineKind::Removed,
+                kind: LineRole::Removed,
                 left: Some((
                     before.start + i as u32 + 1,
                     base_lines[before.start as usize + i].to_string(),
@@ -229,7 +229,7 @@ fn render_side_by_side(
         }
         for i in paired..added {
             rows.push(DiffLine {
-                kind: LineKind::Added,
+                kind: LineRole::Added,
                 left: None,
                 right: Some((
                     after.start + i as u32 + 1,

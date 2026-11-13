@@ -9,7 +9,7 @@ use async_compression::futures::bufread::{BzDecoder, GzipDecoder};
 use futures::{AsyncRead, AsyncSeek, AsyncSeekExt, AsyncWrite, AsyncWriteExt, io::BufReader};
 use sha2::{Digest, Sha256};
 
-use crate::{HttpClient, github::AssetKind};
+use crate::{HttpClient, github::AssetFormat};
 
 fn sha256_matches(actual: &str, expected: &str) -> bool {
     actual.eq_ignore_ascii_case(expected)
@@ -45,7 +45,7 @@ pub async fn download_server_binary(
     url: &str,
     digest: Option<&str>,
     destination_path: &Path,
-    asset_kind: AssetKind,
+    asset_kind: AssetFormat,
 ) -> Result<(), anyhow::Error> {
     log::info!("downloading github artifact from {url}");
     let Some(destination_parent) = destination_path.parent() else {
@@ -135,7 +135,7 @@ async fn extract_to_staging(
     digest: Option<&str>,
     url: &str,
     staging_path: &Path,
-    asset_kind: AssetKind,
+    asset_kind: AssetFormat,
 ) -> Result<()> {
     match digest {
         Some(expected_sha_256) => {
@@ -187,10 +187,10 @@ fn staging_dir_path(parent: &Path) -> Result<PathBuf> {
     Ok(dir.keep())
 }
 
-fn staging_path(parent: &Path, asset_kind: AssetKind) -> Result<PathBuf> {
+fn staging_path(parent: &Path, asset_kind: AssetFormat) -> Result<PathBuf> {
     match asset_kind {
-        AssetKind::TarGz | AssetKind::TarBz2 | AssetKind::Zip => staging_dir_path(parent),
-        AssetKind::Gz => {
+        AssetFormat::TarGz | AssetFormat::TarBz2 | AssetFormat::Zip => staging_dir_path(parent),
+        AssetFormat::Gz => {
             let path = tempfile::Builder::new()
                 .prefix(".tmp-github-download-")
                 .tempfile_in(parent)
@@ -203,14 +203,14 @@ fn staging_path(parent: &Path, asset_kind: AssetKind) -> Result<PathBuf> {
     }
 }
 
-async fn cleanup_staging_path(staging_path: &Path, asset_kind: AssetKind) {
+async fn cleanup_staging_path(staging_path: &Path, asset_kind: AssetFormat) {
     match asset_kind {
-        AssetKind::TarGz | AssetKind::TarBz2 | AssetKind::Zip => {
+        AssetFormat::TarGz | AssetFormat::TarBz2 | AssetFormat::Zip => {
             if let Err(err) = async_fs::remove_dir_all(staging_path).await {
                 log::warn!("failed to remove staging directory {staging_path:?}: {err:?}");
             }
         }
-        AssetKind::Gz => {
+        AssetFormat::Gz => {
             if let Err(err) = async_fs::remove_file(staging_path).await {
                 log::warn!("failed to remove staging file {staging_path:?}: {err:?}");
             }
@@ -230,13 +230,13 @@ async fn stream_response_archive(
     response: impl AsyncRead + Unpin,
     url: &str,
     destination_path: &Path,
-    asset_kind: AssetKind,
+    asset_kind: AssetFormat,
 ) -> Result<()> {
     match asset_kind {
-        AssetKind::TarGz => extract_tar_gz(destination_path, url, response).await?,
-        AssetKind::TarBz2 => extract_tar_bz2(destination_path, url, response).await?,
-        AssetKind::Gz => extract_gz(destination_path, url, response).await?,
-        AssetKind::Zip => {
+        AssetFormat::TarGz => extract_tar_gz(destination_path, url, response).await?,
+        AssetFormat::TarBz2 => extract_tar_bz2(destination_path, url, response).await?,
+        AssetFormat::Gz => extract_gz(destination_path, url, response).await?,
+        AssetFormat::Zip => {
             util::archive::extract_zip(destination_path, response).await?;
         }
     };
@@ -247,18 +247,18 @@ async fn stream_file_archive(
     file_archive: impl AsyncRead + AsyncSeek + Unpin,
     url: &str,
     destination_path: &Path,
-    asset_kind: AssetKind,
+    asset_kind: AssetFormat,
 ) -> Result<()> {
     match asset_kind {
-        AssetKind::TarGz => extract_tar_gz(destination_path, url, file_archive).await?,
-        AssetKind::TarBz2 => extract_tar_bz2(destination_path, url, file_archive).await?,
-        AssetKind::Gz => extract_gz(destination_path, url, file_archive).await?,
+        AssetFormat::TarGz => extract_tar_gz(destination_path, url, file_archive).await?,
+        AssetFormat::TarBz2 => extract_tar_bz2(destination_path, url, file_archive).await?,
+        AssetFormat::Gz => extract_gz(destination_path, url, file_archive).await?,
         #[cfg(not(windows))]
-        AssetKind::Zip => {
+        AssetFormat::Zip => {
             util::archive::extract_seekable_zip(destination_path, file_archive).await?;
         }
         #[cfg(windows)]
-        AssetKind::Zip => {
+        AssetFormat::Zip => {
             util::archive::extract_zip(destination_path, file_archive).await?;
         }
     };
@@ -492,7 +492,7 @@ mod tests {
                 "https://example.com/agent.zip",
                 Some(&expected_sha_256),
                 &destination_path,
-                AssetKind::Zip,
+                AssetFormat::Zip,
             )
             .await
             .unwrap();
@@ -518,7 +518,7 @@ mod tests {
                 "https://example.com/agent.zip",
                 Some("0000000000000000000000000000000000000000000000000000000000000000"),
                 &destination_path,
-                AssetKind::Zip,
+                AssetFormat::Zip,
             )
             .await
             .unwrap_err();

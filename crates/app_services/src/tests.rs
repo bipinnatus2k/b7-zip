@@ -27,7 +27,7 @@ use gpui::{App, AppContext as _, Entity, TestAppContext};
 use password::Password;
 use task::{
     AddItem, CompressItemsJob, CompressJob, DeleteJob, ExtractJob, JobHandle, RenameJob,
-    TaskErrorKind, TaskEvent, TestJob,
+    TaskErrorClass, TaskEvent, TestJob,
 };
 
 use crate::{
@@ -215,7 +215,7 @@ fn disconnected_event_channel_fails_the_job(cx: &mut TestAppContext) {
 
     cx.update(|cx| match job.read(cx).phase() {
         JobPhase::Finished(JobOutcome::Failed(kind, message)) => {
-            assert_eq!(*kind, TaskErrorKind::Other);
+            assert_eq!(*kind, TaskErrorClass::Other);
             assert_eq!(message.as_ref(), "作业线程异常退出");
         }
         other => panic!("unexpected phase: {other:?}"),
@@ -309,7 +309,7 @@ fn cancel_answers_pending_conflict_as_skip(cx: &mut TestAppContext) {
                     .send(TaskEvent::Finished {
                         success: false,
                         message: "operation cancelled".into(),
-                        error: Some(TaskErrorKind::Cancelled),
+                        error: Some(TaskErrorClass::Cancelled),
                     })
                     .unwrap();
             }

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::key::{KvBase, KvKind};
+use crate::key::{KvBase, KvShape};
 use crate::leaf::KvValue;
 use serde_json::{Map, json};
 
@@ -85,7 +85,7 @@ fn leaf_schema(key: &crate::RegisteredKey) -> KvValue {
     KvValue::Object(schema)
 }
 
-fn json_type(kind: KvKind) -> Option<KvValue> {
+fn json_type(kind: KvShape) -> Option<KvValue> {
     let base = match kind.base {
         KvBase::Bool => json!("boolean"),
         KvBase::Int => json!("integer"),

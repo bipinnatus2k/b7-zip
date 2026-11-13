@@ -144,14 +144,14 @@ fn github_api_request(url: &str) -> Result<Request<AsyncBody>> {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum AssetKind {
+pub enum AssetFormat {
     TarGz,
     TarBz2,
     Gz,
     Zip,
 }
 
-pub fn build_asset_url(repo_name_with_owner: &str, tag: &str, kind: AssetKind) -> Result<String> {
+pub fn build_asset_url(repo_name_with_owner: &str, tag: &str, kind: AssetFormat) -> Result<String> {
     let mut url = Url::parse(&format!(
         "https://github.com/{repo_name_with_owner}/archive/refs/tags",
     ))?;
@@ -160,10 +160,10 @@ pub fn build_asset_url(repo_name_with_owner: &str, tag: &str, kind: AssetKind) -
     let asset_filename = format!(
         "{tag}.{extension}",
         extension = match kind {
-            AssetKind::TarGz => "tar.gz",
-            AssetKind::TarBz2 => "tar.bz2",
-            AssetKind::Gz => "gz",
-            AssetKind::Zip => "zip",
+            AssetFormat::TarGz => "tar.gz",
+            AssetFormat::TarBz2 => "tar.bz2",
+            AssetFormat::Gz => "gz",
+            AssetFormat::Zip => "zip",
         }
     );
     url.path_segments_mut()
@@ -176,7 +176,7 @@ pub fn build_asset_url(repo_name_with_owner: &str, tag: &str, kind: AssetKind) -
 mod tests {
     use crate::{
         RequestTimeout,
-        github::{AssetKind, GITHUB_RELEASE_REQUEST_TIMEOUT, build_asset_url, github_api_request},
+        github::{AssetFormat, GITHUB_RELEASE_REQUEST_TIMEOUT, build_asset_url, github_api_request},
     };
 
     #[test]
@@ -195,13 +195,13 @@ mod tests {
         let tag = "release/2.3.5";
         let repo_name_with_owner = "microsoft/vscode-eslint";
 
-        let tarball = build_asset_url(repo_name_with_owner, tag, AssetKind::TarGz).unwrap();
+        let tarball = build_asset_url(repo_name_with_owner, tag, AssetFormat::TarGz).unwrap();
         assert_eq!(
             tarball,
             "https://github.com/microsoft/vscode-eslint/archive/refs/tags/release%2F2.3.5.tar.gz"
         );
 
-        let zip = build_asset_url(repo_name_with_owner, tag, AssetKind::Zip).unwrap();
+        let zip = build_asset_url(repo_name_with_owner, tag, AssetFormat::Zip).unwrap();
         assert_eq!(
             zip,
             "https://github.com/microsoft/vscode-eslint/archive/refs/tags/release%2F2.3.5.zip"

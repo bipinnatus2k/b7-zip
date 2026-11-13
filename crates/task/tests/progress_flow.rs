@@ -4,7 +4,7 @@
 use bit7z_rs::{ArchiveEngine, Bit7zEngine, CompressOptions};
 use password::Password;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
-use task::{JobSpec, OverwriteSpec, TaskErrorKind, TaskEvent, TaskRunner};
+use task::{JobSpec, OverwriteSpec, TaskErrorClass, TaskEvent, TaskRunner};
 
 fn engine() -> Option<Arc<dyn ArchiveEngine>> {
     let dll = bit7z_rs::locate_dll()?;
@@ -239,7 +239,7 @@ fn test_job_fails_on_corrupted_archive() {
     );
     assert_eq!(
         error,
-        Some(TaskErrorKind::Corrupted),
+        Some(TaskErrorClass::Corrupted),
         "integrity failure must classify as Corrupted, got {error:?} ({message})"
     );
     assert!(

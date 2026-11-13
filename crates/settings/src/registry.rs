@@ -2,7 +2,7 @@
 //! [`RegisteredKey`] per key via `inventory`; this crate collects them at
 //! startup without knowing any module.
 
-use crate::key::KvKind;
+use crate::key::KvShape;
 use crate::leaf::KvValue;
 
 /// One registered setting key: everything the store and the (future) UI need
@@ -11,7 +11,7 @@ use crate::leaf::KvValue;
 pub struct RegisteredKey {
     /// Dotted KV path, e.g. `telemetry.enabled`.
     pub path: &'static str,
-    pub kind: KvKind,
+    pub kind: KvShape,
     /// The key's `///` doc comment.
     pub description: &'static str,
     /// Dotted group name (the first path segment).

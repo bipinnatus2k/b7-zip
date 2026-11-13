@@ -64,10 +64,10 @@ fn added_removed_modified_are_reported() {
             .cloned()
             .unwrap_or_else(|| panic!("missing {path} in {:?}", report.entries))
     };
-    assert_eq!(by_path(&report, "gone.txt").kind, DiffKind::Removed);
-    assert_eq!(by_path(&report, "new.txt").kind, DiffKind::Added);
+    assert_eq!(by_path(&report, "gone.txt").kind, DiffChange::Removed);
+    assert_eq!(by_path(&report, "new.txt").kind, DiffChange::Added);
     let changed = by_path(&report, "changed.txt");
-    assert_eq!(changed.kind, DiffKind::Modified);
+    assert_eq!(changed.kind, DiffChange::Modified);
     assert_eq!(changed.base_size, Some(5));
     assert_eq!(changed.working_size, Some(9));
     assert_eq!(changed.letter(), "M");
@@ -89,7 +89,7 @@ fn crc_difference_flags_modified_even_with_equal_size() {
     working.node_mut(working_id).unwrap().set_attr(attr::CRC, AttrValue::UInt(2));
     let report = tree_vs_tree(&base, &working);
     assert_eq!(report.len(), 1);
-    assert_eq!(report.entries[0].kind, DiffKind::Modified);
+    assert_eq!(report.entries[0].kind, DiffChange::Modified);
 }
 
 #[test]
@@ -105,13 +105,13 @@ fn text_diff_rows_pair_removals_and_additions() {
     let ContentDiff::Text(rows) = compare_bytes(base, working) else {
         panic!("expected text diff");
     };
-    let kinds: Vec<LineKind> = rows.iter().map(|r| r.kind).collect();
+    let kinds: Vec<LineRole> = rows.iter().map(|r| r.kind).collect();
     assert_eq!(
         kinds,
         vec![
-            LineKind::Context,
-            LineKind::Changed,
-            LineKind::Context,
+            LineRole::Context,
+            LineRole::Changed,
+            LineRole::Context,
         ],
         "rows: {rows:?}"
     );
@@ -127,11 +127,11 @@ fn pure_addition_has_none_on_the_left() {
     let ContentDiff::Text(rows) = compare_bytes(base, working) else {
         panic!("expected text diff");
     };
-    assert_eq!(rows[0].kind, LineKind::Context);
-    assert_eq!(rows[1].kind, LineKind::Added);
+    assert_eq!(rows[0].kind, LineRole::Context);
+    assert_eq!(rows[1].kind, LineRole::Added);
     assert!(rows[1].left.is_none());
     assert_eq!(rows[1].right.as_ref().unwrap().1, "two\n");
-    assert_eq!(rows[2].kind, LineKind::Added);
+    assert_eq!(rows[2].kind, LineRole::Added);
     assert_eq!(rows[2].right.as_ref().unwrap().1, "three\n");
 }
 
@@ -142,11 +142,11 @@ fn pure_removal_has_none_on_the_right() {
     let ContentDiff::Text(rows) = compare_bytes(base, working) else {
         panic!("expected text diff");
     };
-    assert_eq!(rows[0].kind, LineKind::Context);
-    assert_eq!(rows[1].kind, LineKind::Removed);
+    assert_eq!(rows[0].kind, LineRole::Context);
+    assert_eq!(rows[1].kind, LineRole::Removed);
     assert!(rows[1].right.is_none());
     assert_eq!(rows[1].left.as_ref().unwrap().1, "two\n");
-    assert_eq!(rows[2].kind, LineKind::Removed);
+    assert_eq!(rows[2].kind, LineRole::Removed);
     assert_eq!(rows[2].left.as_ref().unwrap().1, "three\n");
 }
 

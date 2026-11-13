@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::backend::{MemBackend, SettingsBackend};
-use crate::key::{Key, KeyMeta, KvBase, KvKind};
+use crate::key::{Key, KeyMeta, KvBase, KvShape};
 use crate::leaf::{Json, KvLeaf};
 use crate::registry::{RegisteredKey, validate_paths};
 use crate::{flush, init_with_backend, update};
@@ -18,7 +18,7 @@ fn meta(base: KvBase, nullable: bool) -> KeyMeta {
         description: "test key",
         group: "test",
         label: "test",
-        kind: KvKind { base, nullable },
+        kind: KvShape { base, nullable },
         aliases: &[],
     }
 }
@@ -34,7 +34,7 @@ fn opt_key(path: &'static str) -> Key<Option<String>> {
 fn registered(path: &'static str) -> RegisteredKey {
     RegisteredKey {
         path,
-        kind: KvKind {
+        kind: KvShape {
             base: KvBase::Str,
             nullable: false,
         },
