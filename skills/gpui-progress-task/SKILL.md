@@ -142,8 +142,9 @@ Infinite supervision loops must be excluded from tests:
 
 ## Deep dive
 
-- Full analysis with the four real cases compared:
-  `wiki/long-running-tasks-with-progress.md`.
+- Full analysis with the four real cases compared lives in the upstream
+  corpus (the local `wiki/` copy never landed in this repo; see
+  `docs/ui/mandate.md` §6).
 - Related skills: `gpui-async-tasks` (task mechanics), `gpui-state-management`
   (entity/reactive rules).
 - Sources: `crates/auto_update/src/auto_update.rs:123-152, 749-775`,

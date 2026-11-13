@@ -106,10 +106,11 @@ review 侧检查清单见 [docs/agents/ui-review-checklist.md](../agents/ui-revi
 
 本次只登记不修复（范围裁决）；后续按此表分批清理，修一批勾一批。
 
-### R1 禁 `Kind` 后缀（2 处）
+### R1 禁 `Kind` 后缀（**2026-11-13 已清零**）
 
-- `crates/workspace_core/src/item.rs:60` `ItemBufferKind`
-- `crates/explorer/src/model.rs:105` `ColumnKind`
+- `crates/workspace_core/src/item.rs:60` `ItemBufferKind` → `ItemBufferScope`
+- `crates/explorer/src/model.rs:105` `ColumnKind` → `ColumnId`
+- R10 P1 的 9 个未登记 `Kind` + 2 个 `Ctx` 同日一并清零（`DiffChange`/`LineRole`/`ArchiveHandleCategory`/`FsEventAction`/`TaskErrorClass`/`AssetFormat`/`AssistantSurface`/`KvShape`/`InputIntent`/`CallbackContext`/`AutoRenameContext`）。清单归零；新增违规不再登记于此，直接按 §3 原则 7/8 处理。
 
 ### R4 光标（2 处，按 D-Q5 豁免个案对待）
 
@@ -132,11 +133,16 @@ crates/ui 组件为 ad-hoc 尺寸参数（`icon/mod.rs:24`），workspace 侧散
 
 `workspace_core/src/dock.rs:49-50`、`pane_group.rs:40-44`（常量组）、`workspace/src/components/settings_panel.rs:228`（遮罩 `hsla(...,0.4)`）、`welcome.rs:205`（hover）、`explorer/src/explorer.rs:776,823`（token 派生 alpha，半合规）、`ui/src/traits/styled_ext.rs:92-117`（debug 彩虹色——建议 `cfg` 或移除）。
 
-2026-11 复核：`settings_panel.rs:228` 与 `welcome.rs:205` 两处登记点已随改动消失；`explorer.rs` 两处现为 `:794,841`；新增 `workspace_zed/src/workspace_zed.rs:248-249` 裸 `rgb()`（未接线）登记于 R10。
+2026-11 复核：`settings_panel.rs:228` 与 `welcome.rs:205` 两处登记点已随改动消失；`explorer.rs` 两处现为 `:794,841`；新增 `workspace_zed/src/workspace_zed.rs:248-249` 裸 `rgb()`（未接线）登记于 R10。**2026-11-13**：R10 P1 修复已清掉 `workspace_zed.rs:248-249`（见 10 号票）；剩余点为 vendored 常量组（dock.rs:49-50、pane_group.rs:40-44，D3 豁免范围内参照代码）、explorer 两处半合规 token 派生、styled_ext debug 彩虹色（staging）。
 
 ### R9 测试缺口（约 13 模块）
 
 crates/ui：`empty_state` `responsive` `stack` `icon/*` `appshell`；workspace/components：全部 8 个文件；app：零测试。补法按 D8：组件库走 reader 断言 builder 测试，有状态组件走 `#[gpui::test]` 行为测试。
+
+**2026-11-13（R10 P1 批次）补齐情况**：
+- crates/ui：`empty_state`（2 个 gpui::test）、`stack`（2 个）、`icon/mod`（2 个）已补——渲染冒烟 + builder 链。
+- app：`windows_only_instance` 补 1 个纯函数测试（ADR-0009 转发载荷）。
+- **明确不补**（纯视觉/包装，无行为面）：`responsive`（断点映射无独立行为）、`appshell`（staging 零消费者）、workspace/components 其余 6 个（`preview_panel`/`jobs_panel`/`status_items`/`settings_panel`/`toolbar_items`/`app_titlebar` 的可测行为已由调用方 `workspace_core`/`archive_document` 的行为测试与 `workspace/tests/preview_panel.rs` 覆盖）。
 
 ### 事实登记
 
@@ -154,24 +160,33 @@ crates/ui：`empty_state` `responsive` `stack` `icon/*` `appshell`；workspace/c
 - `explorer-menu/src/lib.rs:494-499` 的 `GetCanonicalName` 未 `catch_unwind`（COM panic 可终止 Explorer）。
 - `app_services/src/jobs.rs:134-137` 把 `try_recv` 的 `Disconnected` 当空事件：worker panic 后作业永久 `Running`。
 
-**P1 规则族**
+**P1 规则族（2026-11-13 已修，整改票据见 `.scratch/audit-remediation/`）**
 
-- G1：`ui/src/traits/windows.rs:291-299`（render 内经 `use_keyed_state` 建焦点订阅）、`workspace_core/src/workspace.rs:1884-1907`（prepaint 改写 dock 尺寸）。
-- G3：`archive_document/src/lib.rs:235-245,697-705`（`pending_commits` / `_commit_subscriptions` 双写）。
-- ADR-0004 决定 6：`begin_commit` 无 pending 去重（`archive_document/src/lib.rs:641-707`）。
-- G9：`archive_document/src/lib.rs:613-623`、`workspace/src/components/settings_panel.rs:228-242`、`workspace_core/src/layout.rs:281` / `item.rs:618` 只 `log::warn!`。
-- G10/G11：`archive_document/src/lib.rs:826-849` 在 UI 线程持 session 锁递归删文件。
-- G16：`ui/src/data/dataview.rs:88-98`、`workspace_core/src/notifications.rs:93-106`（同类 `dock.rs:405-445`、`toolbar.rs:131-147`）。
-- G12：`workspace_core/src/workspace.rs:1728,2300-2318` 等 spawn 结果丢弃且无注释。
-- D2：`workspace/src/app_host.rs:467` 设置窗口裸 `cx.open_window`（按修订 D2 应走 hosted 缝）。
-- 命名：9 个未登记 `Kind`（`DiffKind`/`LineKind`/`ArchiveHandleKind`/`FsEventKind`/`TaskErrorKind`/`AssetKind`/`AssistantKind`/`KvKind`/`InputKind`）+ 2 个 `Ctx`（`CallbackCtx`/`AutoRenameCtx`）；R1 的 2 处一并清零。
-- manifest：`crates/bit7z`、`ffi`、`etw_tracing`、`explorer-menu` 缺 `[lints] workspace = true`；`ffi` edition 2021；`Cargo.toml:117` 旧 `multi-workspace-core` 条目；依赖未收敛（`settings` futures、`sqlez` thread_local、`net` async-io、`etw_tracing` windows-core、`windows_resources` embed-resource、`checksum` sha2、`bit7z`/`checksum`/`format_detector` tempfile）。
-- 文案：文件表菜单/列标题、设置标题、托盘、executor、两套 shell 菜单为英文；入口缺 `…`；About 有占位链接与 Ely 署名（D13）。
-- D10：`archive_document/src/preview.rs:25-29`、`tree.rs:41-46`、`about_ui/src/lib.rs:8-10` 的 pub 字段。
+- G1：`ui/src/traits/windows.rs:291-299`（render 内经 `use_keyed_state` 建焦点订阅）、`workspace_core/src/workspace.rs:1884-1907`（prepaint 改写 dock 尺寸）——订阅移入 open builder 的实体字段；prepaint 只记 bounds，clamp 走 defer。
+- G3：`archive_document/src/lib.rs:235-245,697-705`（`pending_commits` / `_commit_subscriptions` 双写）——push/清理收敛为单点；ADR-0004 决定 6 的 pending 去重落地（飞行中第二次触发折叠进同一作业）。
+- ADR-0004 决定 6：`begin_commit` 无 pending 去重（`archive_document/src/lib.rs:641-707`）**→ 已修（见上 G3 行）**。
+- G9：`archive_document/src/lib.rs:613-623`、`workspace/src/components/settings_panel.rs:228-242`、`workspace_core/src/layout.rs:281` / `item.rs:618` 只 `log::warn!` —— 设置面板写/重置与文档测试作业被拒已走 toast（G9 修复）；layout/item 两处为可接受降级（注释义务归 G12 批次）。
+- G10/G11：`archive_document/src/lib.rs:826-849` 在 UI 线程持 session 锁递归删文件 **→ 已修**：删除/改名/建目录改两步式（fs 在锁外），测试见 `archive_document`。
+- G16：`ui/src/data/dataview.rs:88-98`、`workspace_core/src/notifications.rs:93-106`（同类 `dock.rs:405-445`、`toolbar.rs:131-147`）**→ 已修**：订阅分别归视图实体字段 / workspace 字段（随通知/toolbar 项退休）。
+- G12：`workspace_core/src/workspace.rs:1728,2300-2318` 等 spawn 结果丢弃且无注释 **→ 已修**：分屏任务入 `_split_task`；其余站点补书面归属（一次性意图/弱句柄守卫）。
+- D2：`workspace/src/app_host.rs:467` 设置窗口裸 `cx.open_window`（按修订 D2 应走 hosted 缝）**→ 已修**：走 `open_hosted_with`。
+- 命名：9 个未登记 `Kind` + 2 个 `Ctx`；R1 的 2 处一并清零 **→ 已清零**（见 R1）。
+- manifest：4 crate 缺 `[lints]`、`ffi` edition 2021、`Cargo.toml:117` 旧 `multi-workspace-core` 条目、依赖未收敛 **→ 已修**（2026-11-13）。
+- 文案：文件表菜单/列标题、设置标题、托盘、executor、两套 shell 菜单为英文；入口缺 `…`；About 有占位链接与 Ely 署名（D13）**→ 已修**（2026-11-13 批次，全部可见串改中文、占位链接/署名删除、入口补 `…`）。
+- D10：`archive_document/src/preview.rs`、`tree.rs`、`about_ui` 的 pub 字段 **→ 已修**（`Preview`/`ArchiveTreeSnapshot` 私有字段 + reader；`AboutDialog` 死字段删除）。
 
-**P2 判断项**
+**P2 判断项（2026-11-13 批次处置）**
 
-- 单实例转发缺失、两套 shell 菜单漂移、executor NUL 路径写错、appearance 绕过 typed `Key`、`f32` KvLeaf 超出 ADR 白名单、settings flush 吞错、预览每帧深拷贝、左栏 render 建树快照、`ItemEvent::Edit` 死消费者、`Toolbar.hidden` 死缓存等；详见审计报告 §3.2。
+- 单实例转发缺失 **→ 已实施**（ADR-0009：命名管道转发 + 死代码删除 + 互斥体降级，app 测试覆盖载荷映射）。
+- 两套 shell 菜单漂移 **→ 已实施**（ADR-0008：`shell_contract` crate，扩展名并集 / 目标推导 / 中文 label 单源；Win11 `Invoke` 去 `create_dir_all`）。
+- executor NUL 路径写错 **→ 已修**（`\\.\NUL`）；与 app 重复段保留（跨二进制共享需新 crate，所有权未定）。
+- appearance 绕过 typed `Key` **→ 已修**（commit_preview 走 `keys::settings()` 句柄；测试同步）。
+- `f32` KvLeaf 超出 ADR 白名单 **→ ADR-0001 修订**：`f32` 加入白名单（窗格透明度键真实消费者；精度/NaN 行为已记录）。
+- settings flush 吞错 **→ 已修**（`unwrap_or_else` + `zlog::warn`；backend 锁中毒恢复而非 panic）。
+- 预览每帧深拷贝 **→ 已修**（`Arc<Image>` 按图片 id 的帧缓存，G1 豁免范围内）。
+- 左栏 render 建树快照 —— 保留（revision 门控 + 快照原子交换已在 `f17b6639` 落地；owner 位置判定维持 §7 Q1 的"快照缓存"层）。
+- `ItemEvent::Edit` 死消费者 **→ 已删**（连同 `Pane::ItemPinned/Unpinned` 空事件与 `Toolbar.hidden/can_navigate` 死缓存及其零断言测试）。
+- signals hook/Form detach + `panic!("guise: …")` 残留 **→ 已修**（去前缀；四处 detach 补书面归属，staging 豁免行为测试）。
 
 ### staging 代码登记（2026-11-11 裁决）
 
@@ -201,8 +216,8 @@ crates/ui：`empty_state` `responsive` `stack` `icon/*` `appshell`；workspace/c
 
 横向补充（裁决时一并考虑）：
 
-1. 现有 3 个 skill（async-tasks / state-management / progress-task）尾部 Deep dive 指向的 `wiki/*.md` 在本仓**不存在**（先前遗留的死链）——无论裁决如何，这些引用需要处置（补文件或删引用）。
-2. 副本中 `{{gpui_pre_version}}`（33 处）/`{{gpui_kit_version}}`（17 处）是上游网站构建期的模板变量，逐字副本未渲染；快照下分别指 0.3.7 / 0.7.1（见 README）。
+1. ~~skill 尾部 `wiki/*.md` 死链~~ **2026-11-13 已处置**：三处引用改为指向"上游语料 + §6 待裁决"的说明，不再暗示本仓存在该文件（17 号票）。
+2. 副本中 `{{gpui_pre_version}}`（33 处）/`{{gpui_kit_version}}`（17 处）是上游网站构建期的模板变量，逐字副本未渲染；快照下分别指 0.3.7 / 0.7.1（见 README）。**处置**：镜像不可改——`docs/ui/README.md` 已记录占位读法，维持现状（17 号票）。
 
 判断落定前的**工作默认**：重叠主题以现有 skill 为准（它们编码了 zed 模式 + 本项目约定）。
 
@@ -308,3 +323,5 @@ notify-only observer 只允许用于“render 每次读活状态”的组件；�
 3. P1-04/10 尾巴：`ArchiveExplorer::refresh` 的 event-path session 锁、`discard_change` 锁内 IO。
 
 2026-11-11 全量审计复核：`prepare_commit` 的 stale re-list 与属性页 `is_encrypted` 已后台化（可勾销）；`ArchiveExplorer::refresh` 的 event-path session 锁与 `discard_change` 锁内 IO 仍在。§7 新发现的 G 规则违规登记于 §5 R10（P1）。
+
+2026-11-13（R10 P1 修复）：`delete_selected`/`rename_entry`/`create_folder` 的锁内 IO 已移出（stage_* / apply_* 两步式，10 号票批次）；`discard_change` 仍在（既有 §7.4 登记项，需 owner 排期）。

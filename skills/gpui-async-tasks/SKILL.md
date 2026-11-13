@@ -149,7 +149,7 @@ time).
 
 ## Deep dive
 
-- Full analysis with 11 worked examples: `wiki/foreground-background-tasks.md`.
+- Full analysis with 11 worked examples lives in the upstream gpui-kit corpus (`docs/ui/mandate.md` §6 tracks where; the local `wiki/` copy never landed in this repo).
 - Sources: `crates/gpui/src/executor.rs`, `crates/scheduler/src/executor.rs`,
   `crates/gpui/src/app/context.rs` (spawn entry points),
   `crates/gpui_tokio/src/gpui_tokio.rs`.

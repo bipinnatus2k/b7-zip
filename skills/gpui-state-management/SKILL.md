@@ -130,7 +130,8 @@ values, not JSON settings.
 
 ## Deep dive
 
-- Full analysis: `wiki/state-management-and-architecture.md` (this repo).
+- Full analysis: the upstream corpus's state-management document (the
+  `wiki/` path named by the original zed repo never landed here).
 - Sources: `crates/gpui/src/app/entity_map.rs` (storage/lease),
   `crates/gpui/src/app.rs` (`Effect`, flush loop, globals),
   `crates/gpui/src/app/context.rs` (context capabilities),
