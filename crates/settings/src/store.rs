@@ -61,7 +61,12 @@ pub fn flush(cx: &mut App) {
     store.staging.clear();
     let current = store.values.clone();
     let backend = store.backend.clone();
-    let on_disk = backend.load_all().unwrap_or_default();
+    // J7: an unreadable backend must be observable — the flush still treats
+    // the disk as empty (memory wins) but records the failure.
+    let on_disk = backend.load_all().unwrap_or_else(|error| {
+        zlog::warn!("settings flush: backend unreadable, treating disk as empty: {error}");
+        Default::default()
+    });
     let mut batch: DirtyBatch = current
         .iter()
         .map(|(path, value)| (path.clone(), Some(value.clone())))

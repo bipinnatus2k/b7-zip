@@ -224,11 +224,11 @@ async fn the_dock_gates_the_pipeline(cx: &mut TestAppContext) {
     // mock's refusal lands as the reader-facing message in-plane.
     toggle_right_dock(&host, window_cx);
     let said = preview_of(&host, window_cx).expect("the panel asked the pipeline");
-    assert_eq!(said.path, "src/lib.rs", "the selection's first file row");
+    assert_eq!(said.path(), "src/lib.rs", "the selection's first file row");
     assert!(
-        matches!(said.step, archive_document::PreviewStep::Message(..)),
+        matches!(said.step(), archive_document::PreviewStep::Message(..)),
         "the failed buffer lands as a message: {:?}",
-        said.step
+        said.step()
     );
 }
 
@@ -253,5 +253,5 @@ async fn a_dark_dock_keeps_not_extracting(cx: &mut TestAppContext) {
     });
     window_cx.run_until_parked();
     let after = preview_of(&host, window_cx).expect("the kept preview stays");
-    assert_eq!(after.path, loaded.path, "the same body stands, no reload");
+    assert_eq!(after.path(), loaded.path(), "the same body stands, no reload");
 }

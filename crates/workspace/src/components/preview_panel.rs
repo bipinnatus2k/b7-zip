@@ -28,6 +28,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled, StyledImage,
     Subscription, WeakEntity, Window, div, img, px,
 };
+use std::sync::Arc;
 use gpui_kit::component::{h_flex, v_flex};
 use workspace_core::panel::{DockPosition, Panel, PanelEvent};
 use workspace_core::workspace::{Event as WorkspaceEvent, Workspace};
@@ -43,6 +44,11 @@ pub struct PreviewPanel {
     /// Whether the dock has this panel on stage. While false the pipeline is
     /// not asked for new loads — a closed dock must not keep extracting buffers.
     active: bool,
+    /// The rendered image for the current body, keyed by the body's image id
+    /// (the frame cache G1 allows; every input is in the key). Building the
+    /// `Arc<Image>` clones the whole byte buffer, so it must happen once per
+    /// body, not once per frame (J9).
+    cached_image: Option<(u64, Arc<gpui::Image>)>,
     _workspace_subscription: Subscription,
     _document_subscription: Option<Subscription>,
 }
@@ -67,6 +73,7 @@ impl PreviewPanel {
             tracked: document.clone(),
             tracked_document: tracked_document_id,
             active: false,
+            cached_image: None,
             _workspace_subscription: cx.subscribe(&workspace, Self::on_workspace_event),
             _document_subscription: sub,
         }
@@ -158,8 +165,8 @@ fn placeholder(id: &'static str, title: &'static str, body: &'static str) -> Any
 }
 
 /// Renders the pipeline's classified body — stretched to fill the dock.
-fn preview_body(preview: Preview) -> AnyElement {
-    match &preview.step {
+fn preview_body(preview: &Preview, image_cache: &mut Option<(u64, Arc<gpui::Image>)>) -> AnyElement {
+    match preview.step() {
         PreviewStep::Loading => v_flex()
             .flex_1()
             .min_h_0()
@@ -185,12 +192,22 @@ fn preview_body(preview: Preview) -> AnyElement {
             .into_any_element(),
         PreviewStep::Body(body) => match body {
             PreviewBody::Image { format, bytes, id } => {
-                use std::sync::Arc;
-                let image = Arc::new(gpui::Image {
-                    format: *format,
-                    bytes: bytes.as_ref().clone(),
-                    id: *id,
-                });
+                // J9: the whole byte buffer is cloned when the `Arc<Image>`
+                // is built, so the build is cached by the body's image id —
+                // the frame cache G1 allows (all inputs in the key); a
+                // cache miss still clones exactly once.
+                let image = match image_cache {
+                    Some((cached_id, image)) if *cached_id == *id => image.clone(),
+                    _ => {
+                        let built = Arc::new(gpui::Image {
+                            format: *format,
+                            bytes: bytes.as_ref().clone(),
+                            id: *id,
+                        });
+                        *image_cache = Some((*id, built.clone()));
+                        built
+                    }
+                };
                 div()
                     .flex_1()
                     .min_h_0()
@@ -252,10 +269,10 @@ impl Render for PreviewPanel {
                     h_flex()
                         .justify_between()
                         .items_center()
-                        .child(Caption::new(preview.path.clone()))
+                        .child(Caption::new(preview.path().to_string()))
                         .child(close),
                 )
-                .child(preview_body(preview))
+                .child(preview_body(&preview, &mut self.cached_image))
                 .into_any_element();
         }
         // Pick up the standing selection when the dock has no body yet; the
@@ -297,7 +314,7 @@ impl Panel for PreviewPanel {
         None
     }
     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
-        Some("Preview")
+        Some("预览")
     }
     fn toggle_action(&self) -> Box<dyn Action> {
         Box::new(workspace_core::dock::ToggleRightDock)

@@ -37,12 +37,25 @@ impl ArchiveTreeNode {
 
 /// The whole working tree at one moment, top level first, each level
 /// ordered like the file table (directories first, natural names) so the
-/// two surfaces read the same archive the same way.
+/// two surfaces read the same archive the same way. Seam type (D10): the
+/// fields are private; readers expose the revision and the top-level rows.
 pub struct ArchiveTreeSnapshot {
     /// The overlay's revision when this was built; mirrors key their caches
     /// and fold state on it.
-    pub revision: u64,
-    pub entries: Vec<ArchiveTreeNode>,
+    revision: u64,
+    entries: Vec<ArchiveTreeNode>,
+}
+
+impl ArchiveTreeSnapshot {
+    /// The overlay's revision when the snapshot was taken.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The top-level nodes (directories first, natural names).
+    pub fn entries(&self) -> &[ArchiveTreeNode] {
+        &self.entries
+    }
 }
 
 /// Walks the working tree once under the caller's already-held session lock.

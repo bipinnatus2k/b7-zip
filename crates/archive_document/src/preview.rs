@@ -21,11 +21,31 @@ const IMAGE_LIMIT: usize = 5 * 1024 * 1024;
 /// Text previews top out here; bigger payloads stop at the image sniff.
 const TEXT_LIMIT: usize = 500 * 1024;
 
-/// The preview shows the file path plus this state.
+/// The preview shows the file path plus this state. Seam type (D10): the
+/// fields are private; readers expose what the panel and tests need.
 #[derive(Clone, Debug)]
 pub struct Preview {
-    pub path: String,
-    pub step: PreviewStep,
+    path: String,
+    step: PreviewStep,
+}
+
+impl Preview {
+    pub fn new(path: impl Into<String>, step: PreviewStep) -> Self {
+        Self {
+            path: path.into(),
+            step,
+        }
+    }
+
+    /// The previewed file path.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The preview state (loading / body / reader-facing message).
+    pub fn step(&self) -> &PreviewStep {
+        &self.step
+    }
 }
 
 /// What a preview says of itself. Public because the preview panel reads it.

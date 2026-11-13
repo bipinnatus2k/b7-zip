@@ -86,11 +86,21 @@ impl JsonFileBackend {
 
 impl SettingsBackend for JsonFileBackend {
     fn load_all(&self) -> Result<BTreeMap<String, KvValue>, BackendError> {
-        Ok(self.state.lock().expect("settings state").clone())
+        // J7: a poisoned lock still carries self-consistent data (the poison
+        // only means some *other* thread panicked mid-update), so recover
+        // instead of panicking the whole settings stack.
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok(state.clone())
     }
 
     fn write(&self, dirty: &DirtyBatch) -> Result<(), BackendError> {
-        let mut state = self.state.lock().expect("settings state");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for (path, value) in dirty {
             match value {
                 Some(value) => {

@@ -36,7 +36,7 @@ use std::rc::Rc;
 use app_action::{UseDarkMode, UseLightMode, UseSystemMode};
 use gpui::{App, Global, SharedString, Subscription, Window, WindowAppearance};
 use gpui_kit::component::{Theme as KitTheme, ThemeColor, ThemeConfig, ThemeMode};
-use settings::{KvValue, SettingsStore};
+use settings::SettingsStore;
 
 pub use keys::AppearanceMode;
 
@@ -44,10 +44,6 @@ pub use keys::AppearanceMode;
 /// to render registry dropdowns instead of free-text fields.
 pub const LIGHT_THEME_KEY: &str = "appearance.light";
 pub const DARK_THEME_KEY: &str = "appearance.dark";
-
-/// The mode key, written on commit when the picked theme's mode differs from
-/// what the preference currently resolves to.
-const MODE_KEY: &str = "appearance.mode";
 
 /// Registers the embedded theme catalogue and applies the stored selection.
 ///
@@ -170,29 +166,30 @@ pub fn commit_preview(cx: &mut App, name: &str) {
         return;
     }
 
-    let slot = if config.mode.is_dark() {
-        DARK_THEME_KEY
-    } else {
-        LIGHT_THEME_KEY
-    };
     let switch_mode =
         resolve_mode(keys::settings().mode.get(cx), cx.window_appearance()) != config.mode;
 
-    settings::update(cx, |store| {
-        if let Err(error) = store.set_at(slot, KvValue::String(name.to_string())) {
-            log::warn!("appearance: cannot persist theme: {error}");
-        }
-        if switch_mode {
-            let mode = if config.mode.is_dark() {
-                "dark"
-            } else {
-                "light"
-            };
-            if let Err(error) = store.set_at(MODE_KEY, KvValue::String(mode.to_string())) {
-                log::warn!("appearance: cannot persist mode: {error}");
-            }
-        }
-    });
+    // J6: persist through the typed `Key` handles (ADR-0001) — a string
+    // written via the raw path API would bypass the `KvLeaf` validation the
+    // keys themselves carry.
+    let key = if config.mode.is_dark() {
+        &keys::settings().dark
+    } else {
+        &keys::settings().light
+    };
+    key.set(name.to_string(), cx);
+    if switch_mode {
+        // The key stores AppearanceMode (system/light/dark); the theme
+        // config only knows light/dark, so a dark/light commit maps onto
+        // the explicit mode (the "system" preference is dropped when the
+        // user picks a concrete theme pair — same behavior as before, now
+        // through the typed key).
+        let preference = match config.mode {
+            ThemeMode::Light => AppearanceMode::Light,
+            ThemeMode::Dark => AppearanceMode::Dark,
+        };
+        keys::settings().mode.set(preference, cx);
+    }
 }
 
 /// The committed light/dark pair: the settings selection, or the globals when
@@ -372,7 +369,7 @@ mod tests {
     use gpui::{TestAppContext, WindowAppearance};
     use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 
-    use super::{AppearanceMode, resolve_mode};
+    use super::{AppearanceMode, keys, resolve_mode};
 
     #[test]
     fn system_preference_follows_the_appearance() {
@@ -418,19 +415,12 @@ mod tests {
 
     /// Stores a committed light/dark pair and a mode preference, then lets the
     /// store observer settle.
-    fn store_theme_pair(cx: &mut TestAppContext, mode: &str) {
+    fn store_theme_pair(cx: &mut TestAppContext, mode: AppearanceMode) {
         cx.update(|cx| {
-            settings::update(cx, |store| {
-                store
-                    .set_at("appearance.light", serde_json::json!("Ayu Light"))
-                    .unwrap();
-                store
-                    .set_at("appearance.dark", serde_json::json!("Ayu Dark"))
-                    .unwrap();
-                store
-                    .set_at("appearance.mode", serde_json::json!(mode))
-                    .unwrap();
-            });
+            let keys = keys::settings();
+            keys.light.set("Ayu Light".to_string(), cx);
+            keys.dark.set("Ayu Dark".to_string(), cx);
+            keys.mode.set(mode, cx);
         });
         cx.run_until_parked();
     }
@@ -440,7 +430,7 @@ mod tests {
     #[gpui::test]
     async fn stored_selection_drives_both_component_libraries(cx: &mut TestAppContext) {
         boot(cx);
-        store_theme_pair(cx, "dark");
+        store_theme_pair(cx, AppearanceMode::Dark);
 
         cx.read(|cx| {
             let kit = cx.theme();
@@ -463,11 +453,7 @@ mod tests {
 
         // Flipping the mode keeps the stored pair: the light slot now shows.
         cx.update(|cx| {
-            settings::update(cx, |store| {
-                store
-                    .set_at("appearance.mode", serde_json::json!("light"))
-                    .unwrap();
-            });
+            keys::settings().mode.set(AppearanceMode::Light, cx);
         });
         cx.run_until_parked();
 
@@ -495,7 +481,7 @@ mod tests {
     #[gpui::test]
     async fn preview_follows_the_highlight_and_cancel_restores(cx: &mut TestAppContext) {
         boot(cx);
-        store_theme_pair(cx, "light");
+        store_theme_pair(cx, AppearanceMode::Light);
 
         // A preview outside a session is inert.
         cx.update(|cx| super::preview_theme(cx, "Gruvbox Dark"));
@@ -541,7 +527,7 @@ mod tests {
     #[gpui::test]
     async fn commit_persists_the_previewed_theme(cx: &mut TestAppContext) {
         boot(cx);
-        store_theme_pair(cx, "light");
+        store_theme_pair(cx, AppearanceMode::Light);
 
         cx.update(|cx| {
             super::begin_preview(cx);
