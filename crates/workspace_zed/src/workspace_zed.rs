@@ -36,8 +36,9 @@ use any_vec::AnyVec;
 use anyhow::Result;
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, Render, SharedString,
-    Task, WeakEntity, Window, div, prelude::*, rgb,
+    Task, WeakEntity, Window, div, prelude::*,
 };
+use gpui_kit::component::ActiveTheme as _;
 use regex::{Regex, RegexBuilder};
 use thiserror::Error;
 use util::ResultExt as _;
@@ -241,12 +242,13 @@ impl EventEmitter<ItemEvent> for BufferSearchItem {}
 impl EventEmitter<SearchEvent> for BufferSearchItem {}
 
 impl Render for BufferSearchItem {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
         div()
             .size_full()
             .p_4()
-            .bg(rgb(0x10243e))
-            .text_color(rgb(0xffffff))
+            .bg(theme.background)
+            .text_color(theme.foreground)
             .child(SharedString::from(self.text.clone()))
     }
 }
@@ -657,6 +659,8 @@ impl BufferSearchBar {
                     .log_err();
                 })
             })
+            // G12 one-shot: `update_matches` above re-checks the generation,
+            // so a newer find supersedes this landing.
             .detach_and_log_err(cx);
     }
 

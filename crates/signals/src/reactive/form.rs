@@ -282,6 +282,11 @@ impl Form {
                 form.validate_field(cx, name);
             }
         })
+        // G12 one-shot intent: the observer's only job is the touched/error
+        // bookkeeping above; it must live as long as the signal itself, not
+        // as long as one view (the form outlives any single view). Dropping
+        // the signal entity makes every update a no-op through the weak
+        // borrow inside the signal.
         .detach();
         self.inner.order.borrow_mut().push(name);
         self.inner.fields.borrow_mut().insert(name, signal);
@@ -307,13 +312,14 @@ impl Form {
     }
 
     /// The field's value signal — plug it into `TextInput::bind` and friends.
-    /// Panics on an unregistered name (a typo you want loud).
+    /// Panics on an unregistered name (a typo you want loud); the crate is a
+    /// gpui-side form helper, so a hard failure beats a silent empty signal.
     pub fn signal(&self, name: &str) -> Signal<String> {
         self.inner
             .fields
             .borrow()
             .get(name)
-            .unwrap_or_else(|| panic!("guise: unknown form field {name:?}"))
+            .unwrap_or_else(|| panic!("unknown form field {name:?}"))
             .clone()
     }
 

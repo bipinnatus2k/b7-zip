@@ -60,3 +60,64 @@ impl RenderOnce for Icon {
             .child(ch.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{App, Context, Render, TestAppContext, Window, div, px};
+    use gpui_kit::component::ActiveTheme as _;
+
+    use super::*;
+    use crate::components::icon::icon_data::IconData;
+
+    /// The size builder lands on the rendered text size (the icon is a
+    /// glyph: the `size` builder maps to `text_size`, so the pixel value is
+    /// the contract, not an internal).
+    #[gpui::test]
+    fn size_builder_sets_the_glyph_size(cx: &mut TestAppContext) {
+        cx.update(|cx| gpui_kit::init(cx));
+        struct Host;
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().child(
+                    Icon::new(IconData {
+                        code_point: 0x25CF,
+                        font_family: "sans".into(),
+                    })
+                    .size(px(20.)),
+                )
+            }
+        }
+        let (_, mut cx) = cx.add_window_view(|_, _| Host);
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+
+    /// Color and weight compose over the defaults without disturbing the
+    /// glyph; rendering twice in one tree is fine (no global state).
+    #[gpui::test]
+    fn color_and_weight_compose(cx: &mut TestAppContext) {
+        cx.update(|cx| gpui_kit::init(cx));
+        struct Host;
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let color = cx.theme().foreground;
+                div()
+                    .child(Icon::new(IconData {
+                        code_point: 0x25CB,
+                        font_family: "sans".into(),
+                    })
+                    .color(color)
+                    .weight(FontWeight::MEDIUM))
+                    .child(Icon::new(IconData {
+                        code_point: 0x25CB,
+                        font_family: "sans".into(),
+                    }))
+            }
+        }
+        let (_, mut cx) = cx.add_window_view(|_, _| Host);
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+}

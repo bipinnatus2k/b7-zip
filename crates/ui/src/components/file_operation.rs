@@ -222,7 +222,7 @@ impl RenderOnce for FileOperationProgress {
                             .min_w_0()
                             .items_center()
                             .gap_3()
-                            .child(Icon::new(icon).size(px(20.)).text_color(tone))
+                            .child(Icon::new(icon).large().text_color(tone))
                             .child(
                                 div()
                                     .flex_1()

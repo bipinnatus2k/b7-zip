@@ -7,6 +7,7 @@
 
 1. **键模型**：设置是点分路径的 KV 条目（`telemetry.enabled`、`workspace.focus_follows_mouse.debounce_ms`）。声明形态是每模块一个 `keys.rs` 里的 **struct 树**（`settings::keys!` 宏生成）：树的每一级是一个 struct，每个字段是一个 `Key<T>` 类型化句柄，宏同时生成 inventory 注册、schema 条目与 doc 描述。读侧 `telemetry::settings().enabled.get(cx)`，`settings()` 访问器让调用链显形"这是设置"。
 2. **值域白名单**：叶子只能是 KV 基本类型——`bool`、整数（i64/u64）、`f64`、`String`、`Option<原生>`、字符串背书枚举、`Vec<String>`；复杂值用 `Json<T>` 包装退化为 JSON 字符串（Firefox prefs 惯例），由应用层类型化解析。禁止结构体/map 叶子。
+   - 2026-11-13 修订：`f32` 加入白名单。理由：`workspace_zed` 的窗格透明度/边框宽度键（`PaneConfig` 消费）天然是 `f32`；经 `f64` 中转需要每次读写双向 cast，且 JSON 序列化路径（`Number::from_f64`）与 `f64` 完全一致。精度/NaN 行为：`from_kv` 经 `as_f64().as f32`——超出 `f32` 范围的值收敛到 `±inf`，NaN 直接落入 `Option::None`（键缺席语义），均记录于此。
 3. **Option 三态**：键不存在 → 默认值；`null` → 显式 `None`；有值 → `Some(v)`。"重置"是所有键通用的删键操作，与 None 脱钩（否则默认值为 `Some` 的键永远表达不了 None）。
 4. **注册**：inventory 链接期自注册，逐键 submit；启动收集时强制**路径唯一且无前缀冲突**（任何叶子路径不得是另一叶子路径的前缀），违反即 panic，并有专项测试断言。
 5. **存储后端**：`SettingsBackend` trait 是 **KV 形**（`load_all() -> BTreeMap<路径, 值>` + 增量 `write(dirty)`，`None` = 删除），v1 实现 = 单个 `settings.json`（嵌套 JSON 形状，与点分路径同构），合并后整文件 tmp+rename 原子重写；写队列攒 dirty + 500ms 防抖 + 退出 flush；未知路径原样保留。未来可换 SQLite 表/注册表而不动接口。

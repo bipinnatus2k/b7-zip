@@ -263,6 +263,8 @@ impl NewArchiveDialog {
                 }
                 outcome => log::warn!("new archive: target dialog ended: {outcome:?}"),
             })
+            // G12 one-shot: the dialog answer lands via the weak window and
+            // input handles; a dropped dialog ends the flow for good.
             .detach();
     }
 

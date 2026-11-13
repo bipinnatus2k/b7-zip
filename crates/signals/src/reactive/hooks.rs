@@ -15,6 +15,9 @@ pub fn use_state<T: 'static>(cx: &mut App, initial: T) -> Signal<T> {
 /// constructor (where `cx` is the view's `Context`).
 pub fn watch<V: 'static, T: 'static>(cx: &mut Context<V>, signal: &Signal<T>) {
     cx.observe(signal.entity(), |_view, _observed, cx| cx.notify())
+        // G12 one-shot intent: the notify lands on the calling view's lease;
+        // the view entity owns the repaint decision, so a detached listener
+        // that outlives it is a normal no-op (weak view update).
         .detach();
 }
 
@@ -31,6 +34,9 @@ pub fn use_memo<T: 'static, U: 'static>(
         let next = f(observed.read(cx));
         out.set(cx, next);
     })
+    // G12 one-shot intent: the derived signal's lifetime is the returned
+    // handle's; observers of `out` decide when it stops mattering. Dropping
+    // `derived` leaves the listener inert (nobody reads `out`).
     .detach();
     derived
 }
@@ -50,5 +56,7 @@ pub fn use_effect<T: Clone + 'static>(
         let value = observed.read(cx).clone();
         f(&value, cx);
     })
+    // G12 one-shot intent: effects run for the lifetime of the source signal
+    // (React semantics); there is no owner that should cancel them early.
     .detach();
 }
