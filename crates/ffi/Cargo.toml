@@ -3,7 +3,7 @@ name = "bit7z-ffi"
 version.workspace = true
 # C++ wrappers are compiled directly with the `cc` crate; autocxx is not
 # used (autocxx 0.30 is unmaintained and incompatible with current rustc).
-edition = "2021"
+edition = "2024"
 license.workspace = true
 
 build = "build.rs"
@@ -12,3 +12,6 @@ build = "build.rs"
 
 [build-dependencies]
 cc = "1"
+
+[lints]
+workspace = true

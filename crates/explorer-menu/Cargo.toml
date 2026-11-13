@@ -13,4 +13,8 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+shell_contract.workspace = true
 windows-core.workspace = true
+
+[lints]
+workspace = true

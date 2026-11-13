@@ -21,6 +21,6 @@ log.workspace = true
 parking_lot.workspace = true
 pollster.workspace = true
 sqlformat.workspace = true
-thread_local = "1.1.10"
+thread_local.workspace = true
 util.workspace = true
 uuid.workspace = true

@@ -15,4 +15,7 @@ temp.workspace = true
 
 [dev-dependencies]
 encoding_rs.workspace = true
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

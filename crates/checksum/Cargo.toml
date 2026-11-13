@@ -11,10 +11,10 @@ crc-fast = "1"
 md-5 = "0.10"
 serde.workspace = true
 sha1 = "0.10"
-sha2 = "0.10"
+sha2.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 
 [lints]
 workspace = true

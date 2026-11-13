@@ -14,5 +14,5 @@ doctest = false
 test = false
 
 [target.'cfg(target_os = "windows")'.dependencies]
-embed-resource = "3.0"
+embed-resource.workspace = true
 app_constants.workspace = true
