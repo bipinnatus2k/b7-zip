@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use util::{ResultExt, markdown::MarkdownInlineCode, maybe, truncate_and_remove_front};
 
 use crate::item::{
-    ItemBufferKind, ItemCapability, ItemHandle, SaveIntent, SaveOptions, WeakItemHandle,
+    ItemBufferScope, ItemCapability, ItemHandle, SaveIntent, SaveOptions, WeakItemHandle,
 };
 use crate::nav_history::{ActivationHistoryEntry, ItemNavHistory, NavHistory, NavigationMode};
 use crate::settings::{ActivateOnClose, PaneConfig};
@@ -83,8 +83,6 @@ pub enum Event {
         direction: SplitDirection,
         mode: SplitMode,
     },
-    ItemPinned,
-    ItemUnpinned,
     JoinAll,
     JoinIntoNext,
     ChangeItemTitle,
@@ -130,8 +128,6 @@ impl std::fmt::Debug for Event {
                 .field("item", &item.item_id())
                 .field("save_intent", save_intent)
                 .finish(),
-            Event::ItemPinned => f.write_str("ItemPinned"),
-            Event::ItemUnpinned => f.write_str("ItemUnpinned"),
         }
     }
 }
@@ -601,7 +597,7 @@ impl Pane {
             self.close_items_on_item_open(window, cx);
         }
 
-        if item.buffer_kind(cx) == ItemBufferKind::Singleton
+        if item.buffer_kind(cx) == ItemBufferScope::Singleton
             && let Some(&entry_id) = item.entry_ids(cx).first()
         {
             if let Some(model) = self.model.as_ref() {
@@ -627,7 +623,7 @@ impl Pane {
         };
 
         // Does the item already exist?
-        let project_entry_id = if item.buffer_kind(cx) == ItemBufferKind::Singleton {
+        let project_entry_id = if item.buffer_kind(cx) == ItemBufferScope::Singleton {
             item.entry_ids(cx).first().copied()
         } else {
             None
@@ -636,7 +632,7 @@ impl Pane {
         let existing_item_index = self.items.iter().position(|existing_item| {
             if existing_item.item_id() == item.item_id() {
                 true
-            } else if existing_item.buffer_kind(cx) == ItemBufferKind::Singleton {
+            } else if existing_item.buffer_kind(cx) == ItemBufferScope::Singleton {
                 existing_item
                     .entry_ids(cx)
                     .first()
@@ -749,7 +745,7 @@ impl Pane {
 
     pub fn item_for_entry(&self, entry_id: ModelEntryId, cx: &App) -> Option<Box<dyn ItemHandle>> {
         self.items.iter().find_map(|item| {
-            if item.buffer_kind(cx) == ItemBufferKind::Singleton
+            if item.buffer_kind(cx) == ItemBufferScope::Singleton
                 && item.entry_ids(cx).as_slice() == [entry_id]
             {
                 Some(item.boxed_clone())
@@ -761,7 +757,7 @@ impl Pane {
 
     pub fn item_for_path(&self, path: &WorkspacePath, cx: &App) -> Option<Box<dyn ItemHandle>> {
         self.items.iter().find_map(|item| {
-            if item.buffer_kind(cx) == ItemBufferKind::Singleton
+            if item.buffer_kind(cx) == ItemBufferScope::Singleton
                 && item.workspace_path(cx).as_ref() == Some(path)
             {
                 Some(item.boxed_clone())
@@ -1231,7 +1227,7 @@ impl Pane {
         if !item.is_dirty(cx) {
             return true;
         }
-        if item.buffer_kind(cx) != ItemBufferKind::Singleton {
+        if item.buffer_kind(cx) != ItemBufferScope::Singleton {
             return false;
         }
         let Some(path) = item.workspace_path(cx) else {
@@ -1239,7 +1235,7 @@ impl Pane {
         };
         workspace.items(cx).any(|other| {
             other.item_id() != item.item_id()
-                && other.buffer_kind(cx) == ItemBufferKind::Singleton
+                && other.buffer_kind(cx) == ItemBufferScope::Singleton
                 && other.workspace_path(cx).as_ref() == Some(&path)
         })
     }
@@ -1576,7 +1572,7 @@ impl Pane {
 
         if save_intent == SaveIntent::Skip {
             let is_saveable_singleton = cx.update(|_window, cx| {
-                item.can_save(cx) && item.buffer_kind(cx) == ItemBufferKind::Singleton
+                item.can_save(cx) && item.buffer_kind(cx) == ItemBufferScope::Singleton
             })?;
             if is_saveable_singleton {
                 let model = model.ok_or_else(no_model_error)?;
@@ -1611,7 +1607,7 @@ impl Pane {
                 item.is_dirty(cx),
                 item.can_save(cx),
                 item.can_save_as(cx),
-                item.buffer_kind(cx) == ItemBufferKind::Singleton,
+                item.buffer_kind(cx) == ItemBufferScope::Singleton,
                 item.has_deleted_file(cx),
             )
         })?;
@@ -1887,7 +1883,7 @@ impl Pane {
         cx: &mut Context<Pane>,
     ) -> Option<()> {
         let item_id = self.items.iter().find_map(|item| {
-            if item.buffer_kind(cx) == ItemBufferKind::Singleton
+            if item.buffer_kind(cx) == ItemBufferScope::Singleton
                 && item.entry_ids(cx).as_slice() == [entry_id]
             {
                 Some(item.item_id())
@@ -1984,13 +1980,8 @@ impl Pane {
                 });
             }
 
-            let event = match operation {
-                PinOperation::Pin => Event::ItemPinned,
-                PinOperation::Unpin => Event::ItemUnpinned,
-            };
-
-            cx.emit(event);
-
+            // The pin state lives on the item itself (the toolbar item's
+            // own events drive the repaint); no pane event has a consumer.
             Some(())
         });
     }
@@ -2061,7 +2052,7 @@ impl Pane {
 
     fn multibuffer_item_ids(&self, cx: &App) -> Vec<EntityId> {
         self.items()
-            .filter(|item| item.buffer_kind(cx) == ItemBufferKind::Multibuffer)
+            .filter(|item| item.buffer_kind(cx) == ItemBufferScope::Multibuffer)
             .map(|item| item.item_id())
             .collect()
     }

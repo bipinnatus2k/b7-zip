@@ -66,6 +66,9 @@ type SortRef<'a, T> = Option<&'a dyn Fn(&T, &T) -> Ordering>;
 /// `cx.new(|cx| DataView::new(cx, &signal).item(...))`.
 pub struct DataView<T: 'static> {
     source: Signal<Vec<T>>,
+    /// The source observer; owned for the view's lifetime (G16), so
+    /// rebuilding a view never leaves the previous listener attached.
+    _binding: gpui::Subscription,
     item: Option<ItemBuilder<T>>,
     filter: Option<FilterFn<T>>,
     sort: Option<SortFn<T>>,
@@ -85,7 +88,9 @@ impl<T: 'static> DataView<T> {
     /// Bind the view to a collection signal. Every `set`/`update` on the
     /// signal repaints the view.
     pub fn new(cx: &mut Context<Self>, source: &Signal<Vec<T>>) -> Self {
-        cx.observe(source.entity(), |this, source, cx| {
+        // G16: the binding lives as long as the view — the subscription is
+        // owned by the entity (the constructor, not a detached listener).
+        let binding = cx.observe(source.entity(), |this, source, cx| {
             // Drop a selection whose item fell off the end: keeping the stale
             // index would hand callers an out-of-range value and silently
             // re-select whatever item lands there after the source regrows.
@@ -94,10 +99,10 @@ impl<T: 'static> DataView<T> {
                 this.selected = None;
             }
             cx.notify();
-        })
-            .detach();
+        });
         DataView {
             source: source.clone(),
+            _binding: binding,
             item: None,
             filter: None,
             sort: None,

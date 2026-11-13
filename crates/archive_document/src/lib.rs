@@ -48,7 +48,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use password::Password;
 use session::ArchiveSession;
 use smol::channel;
-use task::TaskErrorKind;
+use task::TaskErrorClass;
 use vfs::Changeset;
 use workspace_core::item::{Item, ItemEvent, SaveOptions};
 
@@ -62,6 +62,17 @@ struct PendingCommit {
     job_id: gpui::EntityId,
     changeset: Changeset,
     reply: channel::Sender<anyhow::Result<()>>,
+    /// The pane save task's answer; a second commit trigger clones it and
+    /// folds into the in-flight job's outcome (ADR-0004 决定 6).
+    answer: channel::Receiver<anyhow::Result<()>>,
+}
+
+impl PendingCommit {
+    /// A second commit trigger folds into the in-flight job's outcome:
+    /// another receiver over the same reply channel.
+    fn answer_channel(&self) -> channel::Receiver<anyhow::Result<()>> {
+        self.answer.clone()
+    }
 }
 
 /// An export in flight (workspace mode): the job's identity and the pane
@@ -69,6 +80,15 @@ struct PendingCommit {
 struct PendingExport {
     job_id: gpui::EntityId,
     reply: channel::Sender<anyhow::Result<()>>,
+    /// The pane task's answer; a second export trigger clones it and folds
+    /// into the in-flight job's outcome (ADR-0004 决定 6).
+    answer: channel::Receiver<anyhow::Result<()>>,
+}
+
+impl PendingExport {
+    fn answer_channel(&self) -> channel::Receiver<anyhow::Result<()>> {
+        self.answer.clone()
+    }
 }
 
 /// A blank document's export format derives from the chosen extension:
@@ -87,14 +107,14 @@ fn export_format(target: &std::path::Path) -> task::FormatSpec {
 
 /// The user-facing phrase for a failed job's error class (mirrors the tasks
 /// surface's copy).
-fn failure_text_from(kind: TaskErrorKind) -> &'static str {
+fn failure_text_from(kind: TaskErrorClass) -> &'static str {
     match kind {
-        task::TaskErrorKind::WrongPassword => "密码不正确",
-        task::TaskErrorKind::OpenFailed => "无法打开归档",
-        task::TaskErrorKind::Corrupted => "归档已损坏",
-        task::TaskErrorKind::Io => "文件读写失败",
-        task::TaskErrorKind::Cancelled => "已取消",
-        task::TaskErrorKind::Engine | task::TaskErrorKind::Other => "",
+        task::TaskErrorClass::WrongPassword => "密码不正确",
+        task::TaskErrorClass::OpenFailed => "无法打开归档",
+        task::TaskErrorClass::Corrupted => "归档已损坏",
+        task::TaskErrorClass::Io => "文件读写失败",
+        task::TaskErrorClass::Cancelled => "已取消",
+        task::TaskErrorClass::Engine | task::TaskErrorClass::Other => "",
     }
 }
 
@@ -589,6 +609,8 @@ impl ArchiveDocument {
             })
             .ok();
         })
+        // G12 one-shot: the remembered fingerprint + reopen are fire-and-
+        // forget; a dropped document turns the update into a no-op.
         .detach();
         true
     }
@@ -829,10 +851,17 @@ impl ArchiveDocument {
             .update(cx, |jobs, cx| jobs.submit(spec, password.as_ref(), cx))
         {
             Ok(_) => log::info!("test job submitted for {}", self.path.display()),
-            // The gate covered the open; the engine dying since is a race
-            // the tasks surfaces report through the job's own failure.
+            // The gate covered the open; the engine dying since is a race the
+            // user sees here (G9) — the toast announces the refusal, the log
+            // keeps the detail.
             Err(app_services::SubmitError::EngineUnavailable) => {
-                log::warn!("test refused: engine unavailable")
+                log::warn!("test refused: engine unavailable");
+                self.announce_toast(
+                    Toast::new("测试被拒")
+                        .body("归档引擎不可用。")
+                        .severity(Severity::Warning),
+                    cx,
+                );
             }
         }
     }
@@ -875,6 +904,14 @@ impl ArchiveDocument {
         let DocumentState::Ready { session, .. } = &self.state else {
             return Ok(None);
         };
+        // ADR-0004 决定 6: one Update job per commit. A commit already in
+        // flight owns the current changeset — replaying it from the stale
+        // pre-rewrite index would resubmit the same ops twice, so a second
+        // trigger folds into the running job's answer instead of submitting.
+        if !self.pending_commits.is_empty() {
+            let answer = self.pending_commits[0].answer_channel();
+            return Ok(Some(answer));
+        }
         // A failed/cancelled rewrite leaves entry indices stale. Re-list in
         // the background before preparing ops; the pane's save task awaits
         // the returned channel either way.
@@ -935,6 +972,7 @@ impl ArchiveDocument {
             job_id: job.entity_id(),
             changeset,
             reply,
+            answer: answer.clone(),
         });
         Ok(Some(answer))
     }
@@ -968,6 +1006,8 @@ impl ArchiveDocument {
             })
             .ok();
         })
+        // G12 one-shot: the answer channel carries the outcome to the pane's
+        // save task; a dropped document fails the channel (already handled).
         .detach();
         Ok(Some(answer))
     }
@@ -1016,6 +1056,9 @@ impl ArchiveDocument {
                         .unwrap_or_else(|_| Err(anyhow::anyhow!("提交任务不可达")));
                     let _ = reply.send(result).await;
                 })
+                // G12 one-shot: forwards the commit's answer to the caller
+                // that awaited the re-list; a dropped document drops the
+                // reply half (the caller reads "不可达").
                 .detach();
             }
             Ok(None) => {
@@ -1068,18 +1111,50 @@ impl ArchiveDocument {
         if paths.is_empty() {
             return;
         }
-        let changed = {
-            let mut session = session
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            paths
-                .iter()
-                .filter(|path| session.delete_entry(path))
-                .count()
-        };
-        if changed > 0 {
-            self.after_session_change(cx);
-        }
+        // G10: the fs removal runs on the caller's thread with the session
+        // lock released; the state record re-acquires it. Deletion through
+        // the changeset path is order-free, so one background task covers
+        // the whole selection.
+        let session = session.clone();
+        let document = cx.weak_entity();
+        cx.spawn(async move |this, cx| {
+            let staged: Vec<(String, bool)> = cx
+                .background_spawn(async move {
+                    paths
+                        .iter()
+                        .map(|path| {
+                            (
+                                path.clone(),
+                                session::stage_delete_entry(
+                                    &session.lock().unwrap_or_else(|p| p.into_inner()).work_dir(),
+                                    path,
+                                )
+                                .unwrap_or(false),
+                            )
+                        })
+                        .collect()
+                })
+                .await;
+            let changed = this.update(cx, |document, cx| {
+                let DocumentState::Ready { session, .. } = &document.state else {
+                    return 0;
+                };
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                staged
+                    .iter()
+                    .filter(|(path, materialized)| session.apply_delete(path, *materialized))
+                    .count()
+            });
+            if changed.is_ok_and(|changed| changed > 0) {
+                this.update(cx, |document, cx| document.after_session_change(cx))
+                    .ok();
+            }
+        })
+        // G12 one-shot: the deletion result lands via the weak handle; a
+        // dropped document loses only the refresh.
+        .detach();
     }
 
     /// Renames the first selected row (the rename dialog seeds from it and
@@ -1181,30 +1256,92 @@ impl ArchiveDocument {
         let DocumentState::Ready { session, .. } = &self.state else {
             return;
         };
-        let done = {
-            let mut session = session
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            session.rename_entry(from, to).is_ok()
-        };
-        if done {
-            self.after_session_change(cx);
-        }
+        // G10: the work-dir move runs with the lock released; the overlay
+        // record re-acquires it.
+        let session = session.clone();
+        let from = from.to_string();
+        let to = to.to_string();
+        let document = cx.weak_entity();
+        cx.spawn(async move |this, cx| {
+            let session_bg = session.clone();
+            let (bg_from, bg_to) = (from.clone(), to.clone());
+            let moved = cx
+                .background_spawn(async move {
+                    session::stage_rename_work_dir_entry(
+                        &session_bg.lock().unwrap_or_else(|p| p.into_inner()).work_dir(),
+                        &bg_from,
+                        &bg_to,
+                    )
+                    .is_ok()
+                })
+                .await;
+            if !moved {
+                log::warn!("rename: work-dir move failed for {from}");
+                return;
+            }
+            let done = this
+                .update(cx, |document, cx| {
+                    let DocumentState::Ready { session, .. } = &document.state else {
+                        return false;
+                    };
+                    let mut session = session
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    session.apply_rename(&from, &to).is_ok()
+                })
+                .is_ok_and(|done| done);
+            if done {
+                this.update(cx, |document, cx| document.after_session_change(cx))
+                    .ok();
+            }
+        })
+        // G12 one-shot: the rename result lands via the weak handle.
+        .detach();
     }
 
     pub(crate) fn create_folder(&mut self, rel_path: &str, cx: &mut Context<Self>) {
         let DocumentState::Ready { session, .. } = &self.state else {
             return;
         };
-        let done = {
-            let mut session = session
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            session.create_folder(rel_path).is_ok()
-        };
-        if done {
-            self.after_session_change(cx);
-        }
+        // G10: the mkdir runs with the lock released; the record re-acquires.
+        let session = session.clone();
+        let rel_path = rel_path.to_string();
+        let document = cx.weak_entity();
+        cx.spawn(async move |this, cx| {
+            let target = cx
+                .background_spawn(async move {
+                    session::stage_create_folder(
+                        &session.lock().unwrap_or_else(|p| p.into_inner()).work_dir(),
+                        &rel_path,
+                    )
+                })
+                .await;
+            let target = match target {
+                Ok(target) => target,
+                Err(error) => {
+                    log::warn!("new folder refused: {error}");
+                    return;
+                }
+            };
+            let done = this
+                .update(cx, |document, cx| {
+                    let DocumentState::Ready { session, .. } = &document.state else {
+                        return false;
+                    };
+                    session
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .apply_folder(&target);
+                    true
+                })
+                .is_ok_and(|done| done);
+            if done {
+                this.update(cx, |document, cx| document.after_session_change(cx))
+                    .ok();
+            }
+        })
+        // G12 one-shot: the folder result lands via the weak handle.
+        .detach();
     }
 
     // -----------------------------------------------------------------
@@ -1225,6 +1362,18 @@ impl ArchiveDocument {
         if !matches!(self.state, DocumentState::Ready { .. }) {
             return Task::ready(Err(anyhow::anyhow!("工作区尚未就绪")));
         }
+        // ADR-0004 决定 6 (same rule as commits): one export job at a time.
+        // A second trigger folds into the running job's answer instead of
+        // re-submitting the manifest while the first job is rewriting.
+        if !self.pending_exports.is_empty() {
+            let answer = self.pending_exports[0].answer_channel();
+            return cx.background_spawn(async move {
+                answer
+                    .recv()
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("导出任务不可达")))
+            });
+        }
         let ready = self.export_manifest_is_nonempty(cx);
         if !ready {
             let toast = Toast::new("工作区为空")
@@ -1235,15 +1384,18 @@ impl ArchiveDocument {
         }
         let (reply, answer) = channel::bounded(1);
         let chosen = cx.prompt_for_new_path(std::path::Path::new(""), None);
+        let pane_answer = answer.clone();
         cx.spawn(async move |this, cx| {
             let picked = chosen
                 .await
                 .unwrap_or(Err(anyhow::anyhow!("选择目标时取消")));
             this.update(cx, |document, cx| {
-                document.receive_export_path(picked, reply, cx);
+                document.receive_export_path(picked, reply, pane_answer, cx);
             })
             .ok();
         })
+        // G12 one-shot: the dialog answer lands via the weak handle; a
+        // dropped document cancels the dialog for good.
         .detach();
         cx.background_spawn(async move {
             answer
@@ -1271,6 +1423,8 @@ impl ArchiveDocument {
     pub(crate) fn submit_export(&mut self, cx: &mut Context<Self>) {
         // Refusals toast and return their Task in begin_export; the
         // submitted job pipeline announces its own outcome.
+        // G12 one-shot: the export trigger starts the flow (its answer
+        // travels through the pane's save task via the channels inside).
         self.begin_export(cx).detach();
         cx.notify();
     }
@@ -1281,6 +1435,7 @@ impl ArchiveDocument {
         &mut self,
         picked: anyhow::Result<Option<std::path::PathBuf>>,
         reply: channel::Sender<anyhow::Result<()>>,
+        answer: channel::Receiver<anyhow::Result<()>>,
         cx: &mut Context<Self>,
     ) {
         let Ok(picked) = picked else {
@@ -1338,7 +1493,7 @@ impl ArchiveDocument {
         let job_id = job.entity_id();
         self._export_subscriptions
             .push((job_id, cx.subscribe(&job, Self::on_export_job_finished)));
-        self.pending_exports.push(PendingExport { job_id, reply });
+        self.pending_exports.push(PendingExport { job_id, reply, answer });
         cx.notify();
     }
 
@@ -1754,8 +1909,8 @@ impl ArchiveDocument {
             return;
         }
         if let Some(cur) = &self.preview
-            && cur.path == row.path
-            && !matches!(cur.step, preview::PreviewStep::Loading)
+            && cur.path() == row.path
+            && !matches!(cur.step(), preview::PreviewStep::Loading)
         {
             return;
         }
@@ -1767,18 +1922,15 @@ impl ArchiveDocument {
         }
         // Oversized entries do not load at all (spec: pictures 5 MB).
         if row.size > 5 * 1024 * 1024 {
-            self.preview = Some(preview::Preview {
-                path: row.path.clone(),
-                step: preview::PreviewStep::Message("文件超过 5 MB，不进行预览。".into()),
-            });
+            self.preview = Some(preview::Preview::new(
+                row.path.clone(),
+                preview::PreviewStep::Message("文件超过 5 MB，不进行预览。".into()),
+            ));
             cx.emit(DocumentEvent::PreviewChanged);
             cx.notify();
             return;
         }
-        self.preview = Some(preview::Preview {
-            path: row.path.clone(),
-            step: preview::PreviewStep::Loading,
-        });
+        self.preview = Some(preview::Preview::new(row.path.clone(), preview::PreviewStep::Loading));
         self.preview_generation += 1;
         cx.emit(DocumentEvent::PreviewChanged);
         cx.notify();
@@ -1816,10 +1968,7 @@ impl ArchiveDocument {
                         .map_err(|error| error.to_string())
                 }
             };
-            preview::Preview {
-                path: target,
-                step: preview::classify(loaded),
-            }
+            preview::Preview::new(target, preview::classify(loaded))
         });
         cx.spawn(async move |this, cx| {
             let loaded = raw.await;
@@ -1828,6 +1977,8 @@ impl ArchiveDocument {
             })
             .ok();
         })
+        // G12 one-shot: the stale-generation guard lives in
+        // `on_preview_loaded`; a dropped document cancels the landing.
         .detach();
     }
 
@@ -1839,7 +1990,7 @@ impl ArchiveDocument {
         loaded: preview::Preview,
         cx: &mut Context<Self>,
     ) {
-        if matches!(loaded.step, preview::PreviewStep::Loading) {
+        if matches!(loaded.step(), preview::PreviewStep::Loading) {
             return;
         }
         // The LRU takes every finished landing, even a stale one: a repeated
@@ -1852,7 +2003,7 @@ impl ArchiveDocument {
         // a newer selection leaves a different path here and the landing is
         // cache-only.
         if let Some(cur) = &self.preview
-            && cur.path == loaded.path
+            && cur.path() == loaded.path()
         {
             self.preview = Some(loaded);
             cx.emit(DocumentEvent::PreviewChanged);
@@ -2661,10 +2812,7 @@ mod tests {
     #[test]
     fn preview_cache_round_robin_orders_most_recent_first() {
         use preview::{Preview, PreviewBody, PreviewCache, PreviewStep};
-        let body = |path: &str| Preview {
-            path: path.into(),
-            step: PreviewStep::Body(PreviewBody::Text { text: path.into() }),
-        };
+        let body = |path: &str| Preview::new(path, PreviewStep::Body(PreviewBody::Text { text: path.into() }));
         let mut cache = PreviewCache::default();
         assert!(cache.is_empty());
         cache.put(body("a.txt"));
@@ -2709,19 +2857,19 @@ mod tests {
         cx.update(|cx| {
             document.update(cx, |document, cx| preview_row(document, 0, cx));
             let cur = document.read(cx).preview.as_ref().expect("pipeline up");
-            assert_eq!(cur.path, "a.txt");
-            assert!(matches!(cur.step, PreviewStep::Loading));
+            assert_eq!(cur.path(), "a.txt");
+            assert!(matches!(cur.step(), PreviewStep::Loading));
         });
         advance_until(cx, |cx| {
             document
                 .read(cx)
                 .preview
                 .as_ref()
-                .is_some_and(|cur| matches!(&cur.step, PreviewStep::Body(_)))
+                .is_some_and(|cur| matches!(cur.step(), PreviewStep::Body(_)))
         });
         cx.update(|cx| {
             let body = document.read(cx).preview.clone().expect("done");
-            match body.step {
+            match body.step() {
                 PreviewStep::Body(preview::PreviewBody::Text { text }) => {
                     assert!(text.contains("prebatim of entry 0"), "{text}")
                 }
@@ -2749,7 +2897,7 @@ mod tests {
                 .read(cx)
                 .preview
                 .as_ref()
-                .is_some_and(|cur| matches!(cur.step, PreviewStep::Body(_)))
+                .is_some_and(|cur| matches!(cur.step(), PreviewStep::Body(_)))
         });
         load(cx, 1);
         advance_until(cx, |cx| document.read(cx).preview_cache.len() == 2);
@@ -2757,8 +2905,8 @@ mod tests {
         cx.update(|cx| {
             // The hit lands immediately, never through a loading step.
             let cur = document.read(cx).preview.as_ref().expect("pipeline up");
-            assert_eq!(cur.path, "a.txt");
-            assert!(matches!(cur.step, PreviewStep::Body(_)));
+            assert_eq!(cur.path(), "a.txt");
+            assert!(matches!(cur.step(), PreviewStep::Body(_)));
         });
     }
 
@@ -2795,8 +2943,8 @@ mod tests {
             document.update(cx, |document, cx| {
                 document.show_preview(row.clone(), cx);
                 let cur = document.preview.as_ref().expect("pipeline up");
-                assert_eq!(cur.path, "huge.bin");
-                assert!(matches!(cur.step, PreviewStep::Message(_)));
+                assert_eq!(cur.path(), "huge.bin");
+                assert!(matches!(cur.step(), PreviewStep::Message(_)));
             });
             // Directory rows leave the pipeline alone entirely.
             row.path = "dir/".into();
@@ -2804,7 +2952,7 @@ mod tests {
             document.update(cx, |document, cx| {
                 document.show_preview(row.clone(), cx);
                 let cur = document.preview.as_ref().expect("pipeline stays");
-                assert_eq!(cur.path, "huge.bin");
+                assert_eq!(cur.path(), "huge.bin");
             });
         });
     }
@@ -2975,6 +3123,70 @@ mod tests {
         let _ = std::fs::remove_file(std::env::temp_dir().join("b7zfm-dl3-panel-src.txt"));
     }
 
+    /// ADR-0004 决定 6: a second commit trigger while one is in flight folds
+    /// into the running job instead of replaying the changeset again.
+    #[gpui::test]
+    fn a_second_commit_trigger_folds_into_the_running_job(cx: &mut gpui::TestAppContext) {
+        use app_services::{ArchiveAvailability, JobOutcome, JobPhase};
+
+        cx.update(|cx| {
+            app_services::install_for_test(
+                cx,
+                ArchiveAvailability::Ready(std::sync::Arc::new(MockEngine {
+                    mode: Mode::Instant,
+                })),
+            );
+        });
+        let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+
+        let src = std::env::temp_dir().join(format!(
+            "b7zfm-dl6-src-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::write(&src, b"content").expect("write");
+        cx.update(|cx| {
+            document.update(cx, |document, _| {
+                let session = document.session().expect("ready").clone();
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session
+                    .ingest_file(&src, "new.txt")
+                    .expect("ingests into the work dir");
+            });
+            sync_snapshot(&document, cx);
+
+            // Trigger one commit and, before it finishes, a second one.
+            document.update(cx, |document, cx| document.submit_commit(cx));
+            document.update(cx, |document, cx| document.submit_commit(cx));
+        });
+        let jobs = cx.update(|cx| app_services::AppServices::global(cx).jobs().clone());
+        advance_until(cx, |cx| {
+            !document.read(cx).is_dirty(cx) && jobs.read(cx).active().is_empty()
+        });
+        cx.update(|cx| {
+            // Exactly one Update job ran for both triggers.
+            let jobs = jobs.read(cx);
+            let updates = jobs
+                .recent()
+                .iter()
+                .filter(|job| job.read(cx).title().contains("正在提交"))
+                .count();
+            assert_eq!(updates, 1, "the second trigger folded into the first job");
+            let finished = jobs.recent().back().expect("the commit job finished");
+            assert_eq!(
+                finished.read(cx).phase(),
+                &JobPhase::Finished(JobOutcome::Succeeded)
+            );
+            assert!(document.read(cx).pending_commits.is_empty());
+        });
+
+        let _ = std::fs::remove_file(&src);
+    }
+
     #[gpui::test]
     fn edit_ops_dirty_the_session_and_the_panel_sees_them(cx: &mut gpui::TestAppContext) {
         use crate::change_list::ChangeListPanel;
@@ -3003,11 +3215,26 @@ mod tests {
             assert!(document.read(cx).is_dirty(cx));
         });
 
-        // Rename a base entry: Renamed dirty, the panel row follows.
+        // Rename a base entry: Renamed dirty, the panel row follows. The
+        // rename is async now (the fs move runs off the session lock, G10).
         cx.update(|cx| {
             document.update(cx, |document, cx| {
                 document.rename_entry("b.txt", "c.txt", cx)
             });
+        });
+        advance_until(cx, |cx| {
+            let session = document
+                .read(cx)
+                .session()
+                .expect("ready")
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session
+                .changes()
+                .iter()
+                .any(|row| row.path == "c.txt" && row.state == DirtyState::Renamed)
+        });
+        cx.update(|cx| {
             let session = document.read(cx).session().expect("ready").clone();
             let renamed = {
                 let mut session = session
@@ -3126,9 +3353,24 @@ mod tests {
                 // Editing through the session: a folder with no files under
                 // it must still appear in the mirror, with its intermediates.
                 document.create_folder("docs/notes", cx);
+            });
+        });
+        advance_until(cx, |cx| {
+            document
+                .read(cx)
+                .session()
+                .expect("ready")
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .changes()
+                .iter()
+                .any(|row| row.path == "docs/notes")
+        });
+        cx.update(|cx| {
+            document.update(cx, |document, _| {
                 let snapshot = document.tree_snapshot().expect("ready document");
                 let names: Vec<&str> = snapshot
-                    .entries
+                    .entries()
                     .iter()
                     .map(|entry| entry.name.as_str())
                     .collect();
@@ -3137,9 +3379,9 @@ mod tests {
                     vec!["docs", "a.txt", "b.txt"],
                     "directed folders come first, then files, at top level"
                 );
-                let docs = entry_of(&snapshot.entries, "docs");
+                let docs = entry_of(snapshot.entries(), "docs");
                 assert!(docs.is_directory);
-                let notes = entry_of(&snapshot.entries, "docs/notes");
+                let notes = entry_of(snapshot.entries(), "docs/notes");
                 assert!(notes.is_directory && notes.children.is_empty());
                 // The folder the session just created is pending in the changeset.
                 assert_eq!(notes.dirty, Some(vfs::DirtyState::Added));
@@ -3147,7 +3389,7 @@ mod tests {
                 // Its parent's dot rolls up.
                 assert!(docs.has_changes() && notes.has_changes());
                 // Plain entries carry no annotation.
-                assert_eq!(entry_of(&snapshot.entries, "b.txt").dirty, None);
+                assert_eq!(entry_of(snapshot.entries(), "b.txt").dirty, None);
             });
         });
     }
@@ -3155,21 +3397,44 @@ mod tests {
     #[gpui::test]
     fn tree_snapshot_reflects_renames_and_hides_deleted(cx: &mut gpui::TestAppContext) {
         let document = settled_document(cx, "C:/a.7z", Mode::Instant);
+        let first_revision = std::cell::Cell::new(None);
         cx.update(|cx| {
             document.update(cx, |document, cx| {
                 document.create_folder("pkg", cx);
                 document.rename_entry("pkg", "box", cx);
                 document.rename_entry("a.txt", "z-up.txt", cx);
-                {
-                    let session = document.session().unwrap().clone();
-                    let mut session = session
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    session.delete_entry("b.txt");
-                }
+            });
+            {
+                let session = document.read(cx).session().unwrap().clone();
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                session.delete_entry("b.txt");
+            }
+        });
+        // The creates/renames run off the session lock (G10); wait for the
+        // tree to settle before reading the mirror.
+        advance_until(cx, |cx| {
+            let session = document
+                .read(cx)
+                .session()
+                .expect("ready")
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let paths: Vec<String> = session
+                .changes()
+                .iter()
+                .map(|row| row.path.clone())
+                .collect();
+            paths.contains(&"box".to_string())
+                && paths.contains(&"z-up.txt".to_string())
+                && paths.iter().any(|path| path.contains("b.txt"))
+        });
+        cx.update(|cx| {
+            document.update(cx, |document, _| {
                 let snapshot = document.tree_snapshot().expect("ready document");
                 let names: Vec<&str> = snapshot
-                    .entries
+                    .entries()
                     .iter()
                     .map(|entry| entry.name.as_str())
                     .collect();
@@ -3180,25 +3445,48 @@ mod tests {
                 // archive to diff against); renaming a listed entry is
                 // Renamed (the diff carries it as one op).
                 assert_eq!(
-                    entry_of(&snapshot.entries, "box").dirty,
+                    entry_of(snapshot.entries(), "box").dirty,
                     Some(vfs::DirtyState::Added)
                 );
                 assert_eq!(
-                    entry_of(&snapshot.entries, "z-up.txt").dirty,
+                    entry_of(snapshot.entries(), "z-up.txt").dirty,
                     Some(vfs::DirtyState::Renamed)
                 );
             });
             // A snapshot of the same tree reports the same revision: the
             // sidebar's cache and fold state key on it.
-            document.update(cx, |document, cx| {
-                let first = document.tree_snapshot().unwrap().revision;
-                let second = document.tree_snapshot().unwrap().revision;
-                assert_eq!(first, second);
-                // Any load-bearing mutation moves it.
-                document.create_folder("again", cx);
-                let third = document.tree_snapshot().unwrap().revision;
-                assert_ne!(first, third);
+            let first = document.update(cx, |document, _| {
+                document.tree_snapshot().unwrap().revision()
             });
+            first_revision.set(Some(first));
+            document.update(cx, |document, _| {
+                let second = document.tree_snapshot().unwrap().revision();
+                assert_eq!(first, second);
+            });
+        });
+        cx.update(|cx| {
+            document.update(cx, |document, cx| document.create_folder("again", cx));
+        });
+        advance_until(cx, |cx| {
+            let session = document
+                .read(cx)
+                .session()
+                .expect("ready")
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session
+                .changes()
+                .iter()
+                .any(|row| row.path == "again")
+        });
+        cx.update(|cx| {
+            let first = first_revision.get().expect("captured earlier");
+            let third = document
+                .read(cx)
+                .tree_snapshot()
+                .expect("ready document")
+                .revision();
+            assert_ne!(first, third);
         });
     }
 }

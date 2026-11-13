@@ -23,7 +23,6 @@ pub enum ItemEvent {
     CloseItem,
     UpdateTab,
     UpdateBreadcrumbs,
-    Edit,
 }
 
 /// Replaces `language::Capability` on the original `Item::capability`.
@@ -58,7 +57,7 @@ pub enum SaveIntent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ItemBufferKind {
+pub enum ItemBufferScope {
     Multibuffer,
     Singleton,
     None,
@@ -116,8 +115,8 @@ pub trait Item: Focusable + EventEmitter<Self::Event> + Render + Sized {
         None
     }
 
-    fn buffer_kind(&self, _cx: &App) -> ItemBufferKind {
-        ItemBufferKind::None
+    fn buffer_kind(&self, _cx: &App) -> ItemBufferScope {
+        ItemBufferScope::None
     }
 
     /// Generalizes `ItemHandle::project_paths`: every model path this item
@@ -314,7 +313,7 @@ pub trait ItemHandle: 'static + Send {
 
     fn breadcrumbs(&self, cx: &App) -> Option<Vec<AnyElement>>;
 
-    fn buffer_kind(&self, cx: &App) -> ItemBufferKind;
+    fn buffer_kind(&self, cx: &App) -> ItemBufferScope;
 
     fn workspace_paths(&self, cx: &App) -> Vec<WorkspacePath>;
 
@@ -483,7 +482,7 @@ impl<T: Item> ItemHandle for Entity<T> {
         self.read(cx).breadcrumbs(cx)
     }
 
-    fn buffer_kind(&self, cx: &App) -> ItemBufferKind {
+    fn buffer_kind(&self, cx: &App) -> ItemBufferScope {
         self.read(cx).buffer_kind(cx)
     }
 
@@ -620,7 +619,6 @@ impl<T: Item> ItemHandle for Entity<T> {
                         ItemEvent::UpdateBreadcrumbs => {
                             pane.update(cx, |_pane, cx| cx.notify());
                         }
-                        ItemEvent::Edit => {}
                     });
                 },
             ));

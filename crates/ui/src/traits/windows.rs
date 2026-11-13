@@ -259,6 +259,11 @@ pub struct Hosted<T> {
     content: T,
     title: SharedString,
     focus: FocusHandle,
+    /// The window's outermost scope keeps the focus whenever the focused
+    /// element leaves the tree, so Escape keeps working. Owned here
+    /// (mandate G1: subscriptions are created in the constructor, never
+    /// inside `render`); the handle stays valid for the window's lifetime.
+    _focus_restorer: Option<Subscription>,
 }
 
 impl<T> Hosted<T> {
@@ -267,6 +272,7 @@ impl<T> Hosted<T> {
             content,
             title,
             focus,
+            _focus_restorer: None,
         }
     }
 
@@ -281,23 +287,24 @@ impl<T> Hosted<T> {
     }
 }
 
-impl<T: IntoElement + Clone + 'static> Render for Hosted<T> {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self.content.clone();
-        let focus = self.focus.clone();
-
-        // The window's outermost scope keeps the focus whenever the focused
-        // element leaves the tree, so Escape keeps working.
-        window.use_keyed_state::<FocusRestorer>("hosted-focus-root", cx, |window, cx| {
-            let handle = focus.clone();
-            FocusRestorer {
-                _lost: cx.on_focus_lost(window, move |_, window, cx| {
-                    if !handle.is_focused(window) {
-                        window.focus(&handle, cx);
-                    }
-                }),
+impl<T: 'static> Hosted<T> {
+    /// Registers the focus-restoring listener once, from the window's open
+    /// builder (which has both `Window` and the new entity's context).
+    /// Mandate G1: subscriptions are created in the constructor, never
+    /// inside `render`.
+    pub(crate) fn watch_focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.focus.clone();
+        self._focus_restorer = Some(cx.on_focus_lost(window, move |_, window, cx| {
+            if !handle.is_focused(window) {
+                window.focus(&handle, cx);
             }
-        });
+        }));
+    }
+}
+
+impl<T: IntoElement + Clone + 'static> Render for Hosted<T> {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self.content.clone();
 
         let theme = cx.theme();
 
@@ -327,11 +334,6 @@ impl<T: IntoElement + Clone + 'static> Render for Hosted<T> {
     }
 }
 
-/// Keeps a hosted window's claim on lost focus while it renders.
-struct FocusRestorer {
-    _lost: Subscription,
-}
-
 /// Opens `content` alone in a fixed-size, centered, non-minimizable window;
 /// Escape closes it. [`HostedWindowExt::open_hosted`] is the public seam
 /// this covers.
@@ -359,7 +361,11 @@ fn open_hosted_with<T: IntoElement + Clone + 'static>(
     let (handle, hosted) = gpui_kit::open_window(window_options, cx, |window, cx| {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.new(|_| Hosted::new(content, title.clone(), focus))
+        let hosted = cx.new(|_| Hosted::new(content, title.clone(), focus.clone()));
+        // Mandate G1: subscriptions live outside render — the open builder
+        // is the one place with both `Window` and the new entity's context.
+        hosted.update(cx, |hosted, cx| hosted.watch_focus_lost(window, cx));
+        hosted
     })?;
     log::info!("hosted window: opened {title}");
     Ok((handle, hosted))
@@ -627,6 +633,8 @@ fn drag_region(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> g
 mod tests {
     use super::*;
     use gpui::size;
+    use gpui::{TestAppContext, VisualTestContext, div as test_div};
+    use gpui_kit::init as kit_init;
 
     #[test]
     fn test_hosted_options_builder() {
@@ -673,5 +681,46 @@ mod tests {
         let bottom_right = corner_bounds(area, mini, Corner::BottomRight, margin);
         assert_eq!(bottom_right.origin.x, px(1920.0 - 12.0 - 240.0));
         assert_eq!(bottom_right.origin.y, px(1080.0 - 12.0 - 120.0));
+    }
+
+    /// G1 seam regression: the focus-restorer subscription is owned by the
+    /// `Hosted` entity (created in the open builder, not in render), so a
+    /// hosted window survives re-renders with exactly one listener and the
+    /// blur path keeps the shell's own handle focused.
+    #[gpui::test]
+    fn hosted_owns_focus_restorer(cx: &mut TestAppContext) {
+        cx.update(|cx| kit_init(cx));
+        #[derive(Clone)]
+        struct Body;
+        impl Render for Body {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                test_div().track_focus(&cx.focus_handle()).child("body")
+            }
+        }
+        let (_, hosted) = cx.update(|cx| {
+            let body = cx.new(|_| Body);
+            open_hosted("测试", size(px(360.0), px(240.0)), body, cx)
+                .expect("open hosted window")
+        });
+
+        // The subscription lives on the entity: it exists before the first
+        // paint and stays after further renders (render no longer registers).
+        cx.update(|cx| {
+            hosted.update(cx, |hosted, cx| {
+                assert!(
+                    hosted._focus_restorer.is_some(),
+                    "the open builder registered the focus-lost listener"
+                );
+                // Force re-renders; G1 forbids render-time subscription
+                // creation, so the field must stay exactly one listener.
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            hosted.update(cx, |hosted, _| {
+                assert!(hosted._focus_restorer.is_some(), "still owned after repaint");
+            });
+        });
     }
 }

@@ -12,7 +12,7 @@
 use std::any::Any;
 
 use gpui::{
-    AnyView, App, Context, Entity, EntityId, EventEmitter, IntoElement, KeyContext,
+    AnyView, App, Context, Entity, EntityId, EventEmitter, IntoElement, KeyContext, Subscription,
     ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_kit::component::h_flex;
@@ -73,9 +73,10 @@ pub trait ToolbarItemViewHandle: Any + Send {
 /// and forwards changes.
 pub struct Toolbar {
     active_item: Option<Box<dyn ItemHandle>>,
-    hidden: bool,
-    can_navigate: bool,
     items: Vec<(Box<dyn ToolbarItemViewHandle>, ToolbarItemLocation)>,
+    /// Per-item event wiring. Owned by the toolbar (G16); an entry retires
+    /// when its item leaves the toolbar (same index in both vecs).
+    _item_subscriptions: Vec<Subscription>,
 }
 
 impl Default for Toolbar {
@@ -89,8 +90,7 @@ impl Toolbar {
         Self {
             active_item: None,
             items: Default::default(),
-            hidden: false,
-            can_navigate: true,
+            _item_subscriptions: Vec::new(),
         }
     }
 
@@ -118,17 +118,14 @@ impl Toolbar {
         })
     }
 
-    pub fn set_can_navigate(&mut self, can_navigate: bool, cx: &mut Context<Self>) {
-        self.can_navigate = can_navigate;
-        cx.notify();
-    }
-
     pub fn add_item<T>(&mut self, item: Entity<T>, window: &mut Window, cx: &mut Context<Self>)
     where
         T: 'static + ToolbarItemView,
     {
         let location = item.set_active_pane_item(self.active_item.as_deref(), window, cx);
-        cx.subscribe(&item, |this, item, event: &ToolbarItemEvent, cx| {
+        // G16: the wiring lives with the toolbar; items are never removed
+        // today, but a remove path must retire the entry alongside.
+        let subscription = cx.subscribe(&item, |this, item, event: &ToolbarItemEvent, cx| {
             if let Some((_, current_location)) = this
                 .items
                 .iter_mut()
@@ -143,8 +140,8 @@ impl Toolbar {
                     }
                 }
             }
-        })
-        .detach();
+        });
+        self._item_subscriptions.push(subscription);
         self.items.push((Box::new(item), location));
         cx.notify();
     }
@@ -156,11 +153,6 @@ impl Toolbar {
         cx: &mut Context<Self>,
     ) {
         self.active_item = item.map(|item| item.boxed_clone());
-        self.hidden = self
-            .active_item
-            .as_ref()
-            .map(|item| !item.show_toolbar(cx))
-            .unwrap_or(false);
 
         for (toolbar_item, current_location) in self.items.iter_mut() {
             let new_location = toolbar_item.set_active_pane_item(item, window, cx);
@@ -181,14 +173,6 @@ impl Toolbar {
         self.items
             .iter()
             .find_map(|(item, _)| item.to_any().downcast().ok())
-    }
-
-    pub fn hidden(&self) -> bool {
-        self.hidden
-    }
-
-    pub fn can_navigate(&self) -> bool {
-        self.can_navigate
     }
 
     pub fn contribute_context(&self, context: &mut KeyContext, cx: &App) {
@@ -417,21 +401,7 @@ mod tests {
             toolbar.set_active_item(Some(item.as_ref()), window, cx);
         });
 
-        // A present active item moves the view to its primary slot, and the
-        // toolbar records the item's show_toolbar bit.
-        assert_eq!(
-            view.read_with(window_cx, |view, _| view.location),
-            ToolbarItemLocation::PrimaryRight
-        );
-        assert!(!toolbar.read_with(window_cx, |toolbar, _| toolbar.hidden()));
-
-        // An item that hides the toolbar sets the hidden flag; the view still
-        // receives the (present) item, so it stays in its primary slot.
-        let hidden_item = toy_item(window_cx, false);
-        toolbar.update_in(window_cx, |toolbar, window, cx| {
-            toolbar.set_active_item(Some(hidden_item.as_ref()), window, cx);
-        });
-        assert!(toolbar.read_with(window_cx, |toolbar, _| toolbar.hidden()));
+        // A present active item moves the view to its primary slot.
         assert_eq!(
             view.read_with(window_cx, |view, _| view.location),
             ToolbarItemLocation::PrimaryRight

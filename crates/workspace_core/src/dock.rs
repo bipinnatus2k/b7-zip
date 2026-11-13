@@ -363,13 +363,16 @@ fn resize_panel_entry(
 }
 
 impl Dock {
+    /// Creates the dock and its workspace-side zoom wiring. The caller (the
+    /// workspace, which owns the subscriptions) installs the returned wiring
+    /// — the workspace constructor cannot update itself here (G16).
     pub fn new(
         position: DockPosition,
         modal_layer: Entity<ModalLayer>,
         focus_follows_mouse: FocusFollowsMouse,
         window: &mut Window,
         cx: &mut Context<Workspace>,
-    ) -> Entity<Self> {
+    ) -> (Entity<Self>, Vec<Subscription>) {
         let focus_handle = cx.focus_handle();
         let workspace = cx.entity();
         let dock = cx.new(|cx| {
@@ -402,49 +405,54 @@ impl Dock {
             }
         });
 
-        cx.on_focus_in(&focus_handle, window, {
-            let dock = dock.downgrade();
-            move |workspace: &mut Workspace, window, cx| {
-                let Some(dock) = dock.upgrade() else {
-                    return;
-                };
-                let Some(panel) = dock.read(cx).active_panel() else {
-                    return;
-                };
-                if panel.is_zoomed(window, cx) {
+        // G16: these listeners mutate workspace zoom state, so the workspace
+        // owns the subscriptions (dock rebuilds must not leak them into the
+        // window's focus/observer sets).
+        let zoom_focus_subscription = cx.on_focus_in(
+            &focus_handle,
+            window,
+            {
+                let dock = dock.downgrade();
+                move |workspace: &mut Workspace, window, cx| {
+                    let Some(dock) = dock.upgrade() else {
+                        return;
+                    };
+                    let Some(panel) = dock.read(cx).active_panel() else {
+                        return;
+                    };
+                    if panel.is_zoomed(window, cx) {
+                        workspace.zoomed = Some(panel.to_any().downgrade());
+                        workspace.zoomed_position = Some(position);
+                    } else {
+                        workspace.zoomed = None;
+                        workspace.zoomed_position = None;
+                    }
+                    cx.emit(workspace::Event::ZoomChanged);
+                    workspace.dismiss_zoomed_items_to_reveal(Some(position), window, cx);
+                    // Seam: the original also called
+                    // `update_active_view_for_followers` (collab crate).
+                }
+            },
+        );
+        let zoom_observe_subscription = cx.observe_in(&dock, window, {
+            move |workspace, dock, window, cx| {
+                if dock.read(cx).is_open()
+                    && let Some(panel) = dock.read(cx).active_panel()
+                    && panel.is_zoomed(window, cx)
+                {
                     workspace.zoomed = Some(panel.to_any().downgrade());
                     workspace.zoomed_position = Some(position);
-                } else {
+                    cx.emit(workspace::Event::ZoomChanged);
+                    return;
+                }
+                if workspace.zoomed_position == Some(position) {
                     workspace.zoomed = None;
                     workspace.zoomed_position = None;
+                    cx.emit(workspace::Event::ZoomChanged);
                 }
-                cx.emit(workspace::Event::ZoomChanged);
-                workspace.dismiss_zoomed_items_to_reveal(Some(position), window, cx);
-                // Seam: the original also called
-                // `update_active_view_for_followers` (collab crate).
             }
-        })
-        .detach();
-
-        cx.observe_in(&dock, window, move |workspace, dock, window, cx| {
-            if dock.read(cx).is_open()
-                && let Some(panel) = dock.read(cx).active_panel()
-                && panel.is_zoomed(window, cx)
-            {
-                workspace.zoomed = Some(panel.to_any().downgrade());
-                workspace.zoomed_position = Some(position);
-                cx.emit(workspace::Event::ZoomChanged);
-                return;
-            }
-            if workspace.zoomed_position == Some(position) {
-                workspace.zoomed = None;
-                workspace.zoomed_position = None;
-                cx.emit(workspace::Event::ZoomChanged);
-            }
-        })
-        .detach();
-
-        dock
+        });
+        (dock, vec![zoom_focus_subscription, zoom_observe_subscription])
     }
 
     pub fn position(&self) -> DockPosition {
@@ -1563,7 +1571,7 @@ mod tests {
     use crate::panel::{PanelEvent, PanelSizeState};
     use crate::settings::PaneConfig;
     use crate::workspace::Workspace;
-    use gpui::{TestAppContext, VisualTestContext, px};
+    use gpui::{TestAppContext, VisualTestContext, px, size};
 
     fn build_workspace(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
         // The pane tab strip renders through ui's EditorTabs (the ely port,
@@ -1842,6 +1850,53 @@ mod tests {
                 .stored_panel_size_state(entry.as_ref())
                 .expect("entry should have stored size state");
             assert_eq!(stored.size, Some(px(800.)));
+        });
+    }
+
+    /// G2 seam regression: a window resize (render → prepaint) must clamp an
+    /// oversized dock panel even though the canvas load callback no longer
+    /// touches the docks directly — the clamp runs in the deferred effect.
+    #[gpui::test]
+    async fn a_window_resize_clamps_oversized_panels(cx: &mut TestAppContext) {
+        let (workspace, window_cx) = build_workspace(cx);
+        let panel = new_panel(window_cx, DockPosition::Left, 1);
+        workspace.update_in(window_cx, |workspace, window, cx| {
+            workspace.add_panel(panel.clone(), window, cx);
+        });
+        workspace.update_in(window_cx, |workspace, window, cx| {
+            workspace.set_panel_size_state::<TestPanel>(
+                PanelSizeState {
+                    size: Some(px(5000.)),
+                    flex: None,
+                },
+                window,
+                cx,
+            );
+        });
+
+        // Resize the window far below the panel's stored size, then let the
+        // workspace render: prepaint records the new bounds and the deferred
+        // effect clamps.
+        let shrunk_width =
+            window_cx.update(|window, _| window.bounds().size.width / 4.0);
+        window_cx.simulate_resize(size(shrunk_width, px(800.)));
+        window_cx.run_until_parked();
+
+        window_cx.update(|_window, cx| {
+            let dock = workspace.read(cx).left_dock().read(cx);
+            let entry = dock
+                .panel_for_id(panel.entity_id())
+                .expect("panel should still be in the left dock");
+            let stored = dock
+                .stored_panel_size_state(entry.as_ref())
+                .expect("entry should have stored size state");
+            // (shrunk width − resize handle) is the clamp ceiling; assert
+            // against the observed width so the display default can't drift.
+            assert_eq!(
+                stored.size,
+                Some((shrunk_width - px(6.)).max(px(6.))),
+                "an oversized panel must clamp to the shrunk window"
+            );
         });
     }
 }

@@ -88,25 +88,31 @@ impl Workspace {
         cx: &mut Context<Self>,
         build_notification: impl FnOnce(&mut Context<Self>) -> Entity<V>,
     ) {
+        let mut wiring: Option<(NotificationId, Vec<gpui::Subscription>)> = None;
         self.show_notification_without_handling_dismiss_events(&id, cx, |cx| {
             let notification = build_notification(cx);
-            cx.subscribe(&notification, {
+            let dismiss = cx.subscribe(&notification, {
                 let id = id.clone();
                 move |this, _, _: &DismissEvent, cx| {
                     this.dismiss_notification(&id, cx);
                 }
-            })
-            .detach();
-            cx.subscribe(&notification, {
+            });
+            let suppress = cx.subscribe(&notification, {
                 let id = id.clone();
                 move |workspace: &mut Workspace, _, _: &SuppressEvent, cx| {
                     workspace.suppress_notification(&id, cx);
                 }
-            })
-            .detach();
+            });
+            // G16: the wiring belongs to the workspace; retire with the
+            // notification (see dismiss_notification). Stored after the
+            // build closure returns (it receives the entity's context).
+            wiring = Some((id.clone(), vec![dismiss, suppress]));
 
             notification.into()
         });
+        if let Some((id, subs)) = wiring {
+            self.notification_subscriptions.push((id, subs));
+        }
     }
 
     /// Shows a notification in this workspace's window. Caller must handle dismiss.
@@ -132,6 +138,7 @@ impl Workspace {
     }
 
     pub fn dismiss_notification(&mut self, id: &NotificationId, cx: &mut gpui::Context<Self>) {
+        self.notification_subscriptions.retain(|(existing_id, _)| existing_id != id);
         self.notifications.retain(|(existing_id, _)| {
             if existing_id == id {
                 cx.notify();
@@ -143,6 +150,7 @@ impl Workspace {
     }
 
     pub fn clear_all_notifications(&mut self, cx: &mut gpui::Context<Self>) {
+        self.notification_subscriptions.clear();
         self.notifications.clear();
         cx.notify();
     }

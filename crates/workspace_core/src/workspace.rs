@@ -39,8 +39,9 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyEntity, AnyView, AnyWeakView, App, AppContext as _, Axis, Bounds, Context, Div,
     DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement as _, Pixels, Point, Render, Stateful, StatefulInteractiveElement,
-    Styled as _, Subscription, Task, WeakEntity, Window, canvas, div, px, relative,
+    IntoElement, ParentElement as _, Pixels, Point, Render, Size, Stateful,
+    StatefulInteractiveElement, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
+    px, relative,
 };
 use gpui_kit::base::h_flex;
 use gpui_kit::component::ActiveTheme;
@@ -136,6 +137,10 @@ pub struct Workspace {
     /// Stack of visible notifications rendered as a bottom-right overlay. The
     /// concrete views come from the assembly layer; core only hosts them.
     pub(crate) notifications: Vec<(crate::notifications::NotificationId, AnyView)>,
+    /// Per-notification event wiring (Dismiss/Suppress). Owned by the
+    /// workspace (G16); entries retire with the notification on dismiss.
+    pub(crate) notification_subscriptions:
+        Vec<(crate::notifications::NotificationId, Vec<Subscription>)>,
     pub(crate) suppressed_notifications:
         std::collections::HashSet<crate::notifications::NotificationId>,
     weak_self: WeakEntity<Workspace>,
@@ -174,11 +179,24 @@ pub struct Workspace {
     /// `canvas` load callback the original uses; dock drags clamp against it
     /// and dock sizes are computed from it.
     bounds: Bounds<Pixels>,
+    /// Bounds seen but not yet clamped: the canvas load callback (prepaint)
+    /// only records them here (G2 — prepaint writes frame state, not other
+    /// entities); the clamp itself runs in the deferred effect below.
+    pending_clamp: Option<Size<Pixels>>,
     previous_dock_drag_coordinates: Option<Point<Pixels>>,
     #[allow(dead_code)]
     maximized_pane: Option<WeakEntity<Pane>>,
     _pane_subscriptions: Vec<Subscription>,
     _dock_subscriptions: Vec<Subscription>,
+    /// Per-dock zoom wiring (focus-in + dock observer); rebuilt whenever a
+    /// dock is created, owned here so a replaced dock's listeners retire
+    /// (G16).
+    pub(crate) workspace_zoom_subscriptions: Vec<Subscription>,
+    /// The in-flight pane split (the clone's `clone_on_split` task). Owned
+    /// (G12: overwrite = the previous split keeps running to completion but
+    /// is no longer awaited for bookkeeping; a split is a user intent, not
+    /// a cancellable job).
+    _split_task: Option<Task<()>>,
 }
 
 impl Workspace {
@@ -208,21 +226,21 @@ impl Workspace {
         center.mark_positions(cx);
         let modal_layer = cx.new(|_cx| ModalLayer::new());
         let toast_layer = cx.new(|_cx| ToastLayer::new());
-        let left_dock = Dock::new(
+        let (left_dock, left_zoom) = Dock::new(
             DockPosition::Left,
             modal_layer.clone(),
             config.focus_follows_mouse,
             window,
             cx,
         );
-        let bottom_dock = Dock::new(
+        let (bottom_dock, bottom_zoom) = Dock::new(
             DockPosition::Bottom,
             modal_layer.clone(),
             config.focus_follows_mouse,
             window,
             cx,
         );
-        let right_dock = Dock::new(
+        let (right_dock, right_zoom) = Dock::new(
             DockPosition::Right,
             modal_layer.clone(),
             config.focus_follows_mouse,
@@ -260,6 +278,7 @@ impl Workspace {
             titlebar_item: None,
             titlebar_focus_handle: cx.focus_handle(),
             notifications: Vec::new(),
+            notification_subscriptions: Vec::new(),
             suppressed_notifications: std::collections::HashSet::default(),
             weak_self: weak_handle,
             panes: vec![pane.clone()],
@@ -282,10 +301,13 @@ impl Workspace {
             bottom_dock,
             right_dock,
             bounds: Bounds::default(),
+            pending_clamp: None,
             previous_dock_drag_coordinates: None,
             maximized_pane: None,
             _pane_subscriptions: vec![subscription],
             _dock_subscriptions: dock_subscriptions,
+            workspace_zoom_subscriptions: [left_zoom, bottom_zoom, right_zoom].into_iter().flatten().collect(),
+            _split_task: None,
         }
     }
 
@@ -1725,7 +1747,14 @@ impl Workspace {
                 let pane = pane.clone();
                 match mode {
                     SplitMode::ClonePane => {
-                        self.split_and_clone(pane, direction, window, cx).detach();
+                        // G12: the split task is owned here — a newer split
+                        // replaces the bookkeeping reference (the running
+                        // task completes on its own; splitting is a user
+                        // intent with no cancel semantics).
+                        let task = self.split_and_clone(pane, direction, window, cx);
+                        self._split_task = Some(cx.background_spawn(async move {
+                            task.await;
+                        }));
                     }
                     SplitMode::EmptyPane => {
                         self.split_pane(pane, direction, window, cx);
@@ -1806,7 +1835,6 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            pane::Event::ItemPinned | pane::Event::ItemUnpinned => {}
         }
     }
 }
@@ -1819,6 +1847,39 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Drain a bounds change recorded by the last prepaint (G2: the
+        // canvas load callback may not touch the docks; the clamp runs in
+        // this deferred effect, after the current update cycle). The closure
+        // reads `pending_clamp` at run time — prepaint fills it later in
+        // this very frame — and re-notifies so the drain repeats while the
+        // record survives (idempotent: the clamp writes only when it clamps
+        // and `take()` empties the record).
+        {
+            let this = cx.entity();
+            window.defer(cx, move |window, cx| {
+                let size = this.update(cx, |this, cx| {
+                    let size = this.pending_clamp.take();
+                    if size.is_some() {
+                        cx.notify();
+                    }
+                    size
+                });
+                if let Some(size) = size {
+                    this.update(cx, |this, cx| {
+                        this.left_dock.update(cx, |dock, cx| {
+                            dock.clamp_panel_size(size.width, window, cx)
+                        });
+                        this.right_dock.update(cx, |dock, cx| {
+                            dock.clamp_panel_size(size.width, window, cx)
+                        });
+                        this.bottom_dock.update(cx, |dock, cx| {
+                            dock.clamp_panel_size(size.height, window, cx)
+                        });
+                    });
+                }
+            });
+        }
+
         let focus_handle = self.focus_handle(cx);
         let bottom_dock_layout = self.config.bottom_dock_layout;
 
@@ -1882,23 +1943,15 @@ impl Render for Workspace {
                     .child({
                         let this = cx.entity();
                         canvas(
-                            move |bounds, window, cx| {
-                                this.update(cx, |this, cx| {
-                                    let bounds_changed = this.bounds != bounds;
-                                    this.bounds = bounds;
-
-                                    if bounds_changed {
-                                        this.left_dock.update(cx, |dock, cx| {
-                                            dock.clamp_panel_size(bounds.size.width, window, cx)
-                                        });
-
-                                        this.right_dock.update(cx, |dock, cx| {
-                                            dock.clamp_panel_size(bounds.size.width, window, cx)
-                                        });
-
-                                        this.bottom_dock.update(cx, |dock, cx| {
-                                            dock.clamp_panel_size(bounds.size.height, window, cx)
-                                        });
+                            // G2: prepaint only records the laid-out bounds
+                            // (the frame cache the original writes); the
+                            // dock clamp runs deferred, outside the
+                            // render/prepaint stack.
+                            move |bounds, _, cx| {
+                                this.update(cx, |this, _| {
+                                    if this.bounds != bounds {
+                                        this.bounds = bounds;
+                                        this.pending_clamp = Some(bounds.size);
                                     }
                                 })
                             },
@@ -2279,6 +2332,7 @@ pub fn move_active_item(
 }
 
 pub fn clone_active_item(
+    workspace: Option<&Entity<Workspace>>,
     workspace_id: Option<WorkspaceId>,
     source: &Entity<Pane>,
     destination: &Entity<Pane>,
@@ -2297,25 +2351,30 @@ pub fn clone_active_item(
     }
     let destination = destination.downgrade();
     let task = active_item.clone_on_split(workspace_id, window, cx);
-    window
-        .spawn(cx, async move |cx| {
-            let Some(clone) = task.await else {
-                return;
-            };
-            destination
-                .update_in(cx, |target_pane, window, cx| {
-                    target_pane.add_item(
-                        clone,
-                        focus_destination,
-                        focus_destination,
-                        Some(target_pane.items_len()),
-                        window,
-                        cx,
-                    );
-                })
-                .ok();
-        })
-        .detach();
+    let inner = window.spawn(cx, async move |cx| {
+        let Some(clone) = task.await else {
+            return;
+        };
+        destination
+            .update_in(cx, |target_pane, window, cx| {
+                target_pane.add_item(
+                    clone,
+                    focus_destination,
+                    focus_destination,
+                    Some(target_pane.items_len()),
+                    window,
+                    cx,
+                );
+            })
+            .ok();
+    });
+    // G12: the workspace owns the await (split clone into a sibling pane);
+    // without an owner the result vanishes mid-flight when the App drops it.
+    if let Some(workspace) = workspace {
+        workspace.update(cx, |workspace, _| workspace._split_task = Some(inner));
+    } else {
+        inner.detach();
+    }
 }
 
 #[cfg(test)]
