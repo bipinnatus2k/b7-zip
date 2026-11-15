@@ -86,6 +86,11 @@ fn park_extract_job(
         overwrite: OverwriteSpec::Ask,
         password_hint: false,
         encoding: NameEncoding::Auto,
+        flatten: false,
+        keep_broken: false,
+        delete_source: false,
+        background: false,
+        open_folder: false,
     };
     let rx = runner.run(spec, None);
     loop {
@@ -133,8 +138,8 @@ fn job_on_another_archive_completes_while_one_awaits_conflict() {
     let rx_b = runner.run(
         JobSpec::Test {
             archive: archive_b,
-            password_hint: false,
             encoding: NameEncoding::Auto,
+            password_hint: false,
         },
         None,
     );
@@ -206,6 +211,11 @@ fn parallel_jobs_stream_events_without_cross_wiring() {
             overwrite: OverwriteSpec::Overwrite,
             password_hint: false,
             encoding: NameEncoding::Auto,
+            flatten: false,
+            keep_broken: false,
+            delete_source: false,
+            background: false,
+            open_folder: false,
         },
         None,
     );
@@ -217,6 +227,11 @@ fn parallel_jobs_stream_events_without_cross_wiring() {
             overwrite: OverwriteSpec::Overwrite,
             password_hint: false,
             encoding: NameEncoding::Auto,
+            flatten: false,
+            keep_broken: false,
+            delete_source: false,
+            background: false,
+            open_folder: false,
         },
         None,
     );

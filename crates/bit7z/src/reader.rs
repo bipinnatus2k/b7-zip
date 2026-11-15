@@ -61,6 +61,21 @@ impl ArchiveReader {
         }
     }
 
+    /// Whether the extraction keeps the archive's directory structure. The
+    /// engine default is `true`; `false` flattens every entry into the
+    /// destination's root (the handler strips each item's path to its
+    /// filename).
+    pub fn set_retain_directories(&self, retain: bool) {
+        unsafe { bit7z_ffi::bit7z_reader_set_retain_directories_c(self.raw.as_ptr(), retain as i32) }
+    }
+
+    /// Sets 7-Zip's `kKeepBroken` format property: files failing their CRC
+    /// check are written out instead of aborting the extraction. Formats
+    /// without `ISetProperties` ignore the property (the call is a no-op).
+    pub fn set_keep_broken(&self, keep: bool) {
+        unsafe { bit7z_ffi::bit7z_reader_set_keep_broken_c(self.raw.as_ptr(), keep as i32) }
+    }
+
     /// Whether this format accepts a filename code page (ZIP in v1).
     pub fn name_encoding_supported(&self) -> bool {
         unsafe { bit7z_ffi::bit7z_reader_name_encoding_supported(self.raw.as_ptr()) == 1 }

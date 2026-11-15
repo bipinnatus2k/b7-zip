@@ -130,6 +130,15 @@ extern "C" inline void* bit7z_reader_open(void* lib_ptr, const char* path, const
 extern "C" inline void bit7z_reader_close(void* reader_ptr) {
     delete static_cast<bit7z::BitArchiveReader*>(reader_ptr);
 }
+// Extraction options that ride on the reader (a BitAbstractArchiveHandler):
+// whether the input directory structure is preserved, and whether 7z.dll
+// keeps files that fail their CRC check (the kKeepBroken format property).
+extern "C" inline void bit7z_reader_set_retain_directories_c(void* reader_ptr, int32_t retain) {
+    static_cast<bit7z::BitArchiveReader*>(reader_ptr)->setRetainDirectories( retain != 0 );
+}
+extern "C" inline void bit7z_reader_set_keep_broken_c(void* reader_ptr, int32_t keep) {
+    static_cast<bit7z::BitArchiveReader*>(reader_ptr)->useFormatProperty( L"kKeepBroken", keep != 0 );
+}
 extern "C" inline uint32_t bit7z_reader_item_count(void* reader_ptr) {
     try {
         return static_cast<bit7z::BitArchiveReader*>(reader_ptr)->itemsCount();

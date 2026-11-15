@@ -111,6 +111,9 @@ pub enum JobEvent {
 pub struct Job {
     handle: JobHandle,
     title: SharedString,
+    /// The folder to reveal when the job fully succeeded ("解压后自动打开
+    /// 所在文件夹"); `None` means the job has no such intent.
+    open_folder_path: Option<std::path::PathBuf>,
     progress: JobProgress,
     phase: JobPhase,
     /// The event pump; held so it lives exactly as long as the entity.
@@ -122,7 +125,12 @@ impl EventEmitter<JobEvent> for Job {}
 impl Job {
     /// Wraps a handle (from [`JobService::submit`], or a replay handle in
     /// tests) and starts the polling pump.
-    pub(crate) fn new(handle: JobHandle, title: SharedString, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        handle: JobHandle,
+        title: SharedString,
+        open_folder_path: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let pump = cx.spawn(async move |this, cx| {
             loop {
                 let mut finished = false;
@@ -184,10 +192,17 @@ impl Job {
         Self {
             handle,
             title,
+            open_folder_path,
             progress: JobProgress::default(),
             phase: JobPhase::Running,
             _pump: pump,
         }
+    }
+
+    /// The folder to reveal in the shell when this job fully succeeded, or
+    /// `None` when the job carries no such intent.
+    pub fn open_folder_path(&self) -> Option<&std::path::Path> {
+        self.open_folder_path.as_deref()
     }
 
     /// The display title, derived from the spec at submission time.
@@ -324,10 +339,18 @@ impl JobService {
         cx: &mut Context<Self>,
     ) -> Result<Entity<Job>, SubmitError> {
         let title = derive_title(&spec);
+        // "解压后自动打开所在文件夹": the intent rides the spec; the job
+        // surfaces it to the shell through its Finished event.
+        let open_folder_path = match &spec {
+            JobSpec::Extract { target, open_folder, .. } if *open_folder => {
+                Some(target.clone())
+            }
+            _ => None,
+        };
         let Some(handle) = self.jobs.submit(spec, password) else {
             return Err(SubmitError::EngineUnavailable);
         };
-        let job = cx.new(|cx| Job::new(handle, title, cx));
+        let job = cx.new(|cx| Job::new(handle, title, open_folder_path, cx));
         self._subscriptions
             .push((job.clone(), cx.subscribe(&job, Self::on_job_event)));
         self.active.push(job.clone());

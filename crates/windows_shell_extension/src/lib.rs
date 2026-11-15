@@ -797,6 +797,11 @@ fn run_command(command_id: u32, files: &[String]) -> Result<(), String> {
             target: parent,
             overwrite: task::OverwriteSpec::Ask,
             encoding: task::NameEncoding::Auto,
+            flatten: false,
+            keep_broken: false,
+            delete_source: false,
+            background: false,
+            open_folder: false,
             password_hint: false,
         }),
         CMD_EXTRACT_TO => launch_job(task::JobSpec::Extract {
@@ -805,6 +810,11 @@ fn run_command(command_id: u32, files: &[String]) -> Result<(), String> {
             target: parent.join(&folder),
             overwrite: task::OverwriteSpec::Ask,
             encoding: task::NameEncoding::Auto,
+            flatten: false,
+            keep_broken: false,
+            delete_source: false,
+            background: false,
+            open_folder: false,
             password_hint: false,
         }),
         CMD_TEST => launch_job(task::JobSpec::Test {

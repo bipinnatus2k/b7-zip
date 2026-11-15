@@ -139,19 +139,32 @@ pub struct ExtractJob {
     items: Vec<u32>,
     overwrite: OverwriteSpec,
     encoding: NameEncoding,
+    flatten: bool,
+    keep_broken: bool,
+    delete_source: bool,
+    background: bool,
+    open_folder: bool,
 }
 
 impl ExtractJob {
     /// Required: which archive to extract from. Defaults describe the whole
-    /// archive into a folder next to it, with the ask-before-overwrite
-    /// policy; callers seed "last used" values through [`Self::base`].
+    /// archive into a folder next to it (the archive's directory + the
+    /// file stem), with the ask-before-overwrite policy; callers seed
+    /// "last used" values through [`Self::base`].
     pub fn new(archive: impl Into<std::path::PathBuf>) -> Self {
+        let archive = archive.into();
+        let target = default_extract_target(&archive);
         Self {
-            archive: archive.into(),
-            target: std::path::PathBuf::new(),
+            archive: archive.clone(),
+            target,
             items: Vec::new(),
             overwrite: OverwriteSpec::Ask,
             encoding: NameEncoding::Auto,
+            flatten: false,
+            keep_broken: false,
+            delete_source: false,
+            background: false,
+            open_folder: false,
         }
     }
 
@@ -167,7 +180,17 @@ impl ExtractJob {
             // The whole-archive flag wins over a selection.
             self.items = Vec::new();
         }
-        self.target = base.destination;
+        self.flatten = base.flatten;
+        self.keep_broken = base.keep_broken;
+        self.delete_source = base.delete_source;
+        self.background = base.background;
+        self.open_folder = base.open_folder;
+        // The persisted destination is only "last used" when the user
+        // changed it; the empty default keeps the builder's per-archive
+        // default target.
+        if !base.destination.as_os_str().is_empty() {
+            self.target = base.destination;
+        }
         self
     }
 
@@ -194,6 +217,37 @@ impl ExtractJob {
         self
     }
 
+    /// Drops the archive's directory structure: every entry lands in the
+    /// target's root.
+    pub fn flatten(mut self, flatten: bool) -> Self {
+        self.flatten = flatten;
+        self
+    }
+
+    /// Keeps files that fail their CRC check (7-Zip KeepBroken).
+    pub fn keep_broken(mut self, keep_broken: bool) -> Self {
+        self.keep_broken = keep_broken;
+        self
+    }
+
+    /// Removes the archive file after a fully successful extraction.
+    pub fn delete_source(mut self, delete_source: bool) -> Self {
+        self.delete_source = delete_source;
+        self
+    }
+
+    /// Runs the extraction at a background (below-normal) priority.
+    pub fn background(mut self, background: bool) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Opens the target folder when the job fully succeeded.
+    pub fn open_folder(mut self, open_folder: bool) -> Self {
+        self.open_folder = open_folder;
+        self
+    }
+
     /// Assembles the spec. `Err(())` when a required field is missing
     /// (currently: no destination) — dialogs veto on their own validation
     /// first, so this only fires on programmatic misuse.
@@ -207,9 +261,24 @@ impl ExtractJob {
             target: self.target,
             overwrite: self.overwrite,
             encoding: self.encoding,
+            flatten: self.flatten,
+            keep_broken: self.keep_broken,
+            delete_source: self.delete_source,
+            background: self.background,
+            open_folder: self.open_folder,
             password_hint: false,
         })
     }
+}
+
+/// The extraction target the dialog and the "extract here" verb share: a
+/// folder named after the archive with its (possibly composite) suffix
+/// stripped, sitting in the archive's own directory — the shared contract
+/// (ADR-0008). The 7-Zip verb's `ExtractToFolder` spells the same rule.
+pub fn default_extract_target(archive: &std::path::Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(shell_contract::extract_target_dir(
+        &archive.to_string_lossy(),
+    ))
 }
 
 /// A required builder field was never set.
@@ -232,6 +301,11 @@ pub struct ExtractOptions {
     pub destination: std::path::PathBuf,
     pub overwrite: Option<OverwriteSpec>,
     pub entire_archive: bool,
+    pub flatten: bool,
+    pub keep_broken: bool,
+    pub delete_source: bool,
+    pub background: bool,
+    pub open_folder: bool,
 }
 
 /// Builder for the folder-compress form (the new-archive dialog):
@@ -565,15 +639,31 @@ mod tests {
     }
 
     #[test]
-    fn extract_builder_requires_destination() {
-        let missing = ExtractJob::new("C:/a.7z").into_spec();
-        assert_eq!(missing, Err(MissingField("destination")));
+    fn extract_builder_defaults_to_the_neighbor_folder() {
+        // The default target is the archive's own directory + the name with
+        // its (possibly composite) archive suffix stripped — the shared
+        // contract (ADR-0008).
+        let spec = ExtractJob::new("C:/archives/a.tar.gz").into_spec();
+        match spec {
+            Ok(JobSpec::Extract { target, .. }) => {
+                assert_eq!(target, PathBuf::from("C:\\archives\\a"));
+            }
+            other => panic!("wrong spec: {other:?}"),
+        }
+    }
 
+    #[test]
+    fn extract_builder_carries_last_used_values() {
         let spec = ExtractJob::new("C:/a.7z")
             .base(ExtractOptions {
                 destination: PathBuf::from("C:/last"),
                 overwrite: Some(OverwriteSpec::Skip),
                 entire_archive: false,
+                flatten: false,
+                keep_broken: false,
+                delete_source: false,
+                background: false,
+                open_folder: false,
             })
             .items(vec![3, 4])
             .into_spec()
@@ -586,6 +676,7 @@ mod tests {
                 overwrite,
                 encoding,
                 password_hint,
+                ..
             } => {
                 assert_eq!(encoding, NameEncoding::Auto);
                 assert_eq!(archive, PathBuf::from("C:/a.7z"));

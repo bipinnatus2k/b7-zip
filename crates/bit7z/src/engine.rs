@@ -351,6 +351,12 @@ pub struct ExtractOptions {
     pub on_conflict: Option<std::sync::Arc<ConflictFn>>,
     /// How entry names are decoded before they are written to disk.
     pub name_encoding: NameEncoding,
+    /// Drops the archive's directory structure: every entry lands in the
+    /// destination's root (bit7z `retainDirectories(false)`).
+    pub flatten: bool,
+    /// Keeps files that fail their CRC check (7-Zip `kKeepBroken`); formats
+    /// without `ISetProperties` silently ignore the property.
+    pub keep_broken: bool,
 }
 
 /// Options for a compression operation.

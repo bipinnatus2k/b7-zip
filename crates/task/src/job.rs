@@ -11,8 +11,10 @@ use bit7z_rs::NameEncoding;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Current job file schema version.
-pub const JOB_FILE_VERSION: u32 = 3;
+/// Current job file schema version. Bumped to 4 when `Extract` gained the
+/// advanced-option fields (flatten/keep_broken/delete_source/background/
+/// open_folder); v3 executors reject v4 files cleanly.
+pub const JOB_FILE_VERSION: u32 = 4;
 
 /// A job file: schema version + id + the operation to perform.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -151,6 +153,18 @@ pub enum JobSpec {
         overwrite: OverwriteSpec,
         /// How the archive's entry names are decoded (see ADR-0005).
         encoding: NameEncoding,
+        /// Drops the archive's directory structure: every entry lands in
+        /// the target's root.
+        flatten: bool,
+        /// Keeps files that fail their CRC check (7-Zip KeepBroken).
+        keep_broken: bool,
+        /// Removes the archive file after a fully successful extraction.
+        delete_source: bool,
+        /// Runs the extraction at a background (below-normal) priority.
+        background: bool,
+        /// Opens the target folder when the job fully succeeded. A
+        /// presentation intent: the JobService surfaces it to the shell.
+        open_folder: bool,
         password_hint: bool,
     },
     Compress {

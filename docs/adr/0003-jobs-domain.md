@@ -1,6 +1,6 @@
 # ADR-0003 Jobs 域：作业服务与前端对接
 
-- 状态：accepted（2026-11-02 grill 会话 15 项裁决定稿；M1 已随定稿实施）
+- 状态：accepted（2026-11-02 grill 会话 15 项裁决定稿；M1 已随定稿实施；2026-11-14 增补 M4 修订：解压对话框去密码化 + 默认目标走共享契约 + 高级选项五项，见决定 13）
 - 起因：ADR-0002 落地时明确"任务编排（压缩/解压作业）不属于 ArchiveService"，归 Jobs 域后续规划。本 ADR 给出该规划：压缩后端（`task::Jobs` + 引擎）与前端（ely 新壳）的对接缝。定稿时前端现状：壳已重建、文档层为 MockArchiveItem 占位、`NewArchiveDialog` 动作已被 welcome/工具栏/标题栏/ctrl-n 派发但无 handler、`new_archive_ui` 是空壳、无任何进度 UI。后端现状：`task::Jobs`/`JobHandle`/六个 builder/持久化表单 Options 全部就绪并有测试，GUI 侧此前零调用。
 - 前置共识（沿用既有判据，不重新裁决）：同步快编辑走 session 方法；长时带进度作业走 `Jobs::submit`；一次性引擎查询直接调 engine port。密码永不入 spec/持久化表单，只在 `submit` 参数里走一程。
 
@@ -79,6 +79,14 @@
 
 12. **引擎可用性是 boot 期不变事实**：两服务 init 双读同一次构造结果，不做运行时订阅（YAGNI）；代码注释声明"若将来可用性变运行时可变（如热插拔），JobService 需订阅 ArchiveService"。
 
+### 解压对话框修订（2026-11-14 增补，M4 复核）
+
+13. **解压不再二次询问密码；默认目标走共享契约；高级选项五项**：
+    - **密码**：文档打开流程已解决密码（会话持有），解压对话框删除密码字段；密码作为 `open_for` 参数随提交走一程（ADR-0003 既有铁律不变——仍不进 spec/持久化）。shell verb 无会话密码时传 `None`（未加密归档的自然形态）。
+    - **默认目标**：`task::default_extract_target` = 归档所在目录 + 去后缀名（复合后缀整剥，`a.tar.gz`→`a`），单源 `shell_contract::extract_target_dir`（ADR-0008 契约，executor 菜单同规则）；目标目录不存在时 runner `create_dir_all` 自动创建。持久化形状修订：`ExtractOptions.destination` 仅在用户改动后持久化，回放时空值保持逐归档推导（原"完全不持久化"的偏离由对话框默认值落地取代）。
+    - **高级选项**（`JobSpec::Extract` 新五字段，`JOB_FILE_VERSION`→4）：`flatten`（bit7z `retainDirectories(false)`，条目全落目标根）；`keep_broken`（7z `kKeepBroken`，CRC 失败仍写出；无 `ISetProperties` 的格式静默忽略）；`delete_source`（完全成功后删归档；空归档 no-op 不删）；`background`（worker 线程 `THREAD_MODE_BACKGROUND_BEGIN`，任务结束恢复）；`open_folder`（呈现意图——`JobService::submit` 捕获进 `Job::open_folder_path`，AppHost 在 Finished+Succeeded 时以 Explorer 打开目标目录；Windows-only，D16）。
+    - 旧 executor 兼容：v4 文件被 v3 executor 拒绝（既有版本闸行为），shell/CLI/菜单三处同步补齐新字面量字段。
+
 ## 依赖图变化
 
 - `app_services` += `task`、`password`（均为 workspace 依赖；task 不依赖 gpui，传递安全）。
@@ -113,3 +121,5 @@
 - ~~多个作业并行提交时引擎 Mutex 排队串行执行，两个 Job 实体可能同时显示 Running——已知现实，总进度按字节聚合仍平滑。~~（2026-11-06 修订：引擎已改为**按归档路径加锁**——不同归档的任务真正并行，同归档操作仍串行；原"跨引擎实例单线程"判断被并发契约测试证伪为过度保守。见 `crates/bit7z/tests/engine_concurrency.rs`。两个 Job 实体可能同时显示 Running，总进度按字节聚合仍平滑。）
 - executor/CLI/shell 扩展继续走 job 文件跨进程契约，不经过本接缝；边界不变。
 - 2026-09-22 记忆中"Extract 竖切先行"的定案由本 ADR 决定 5 取代。
+- 决定 13 落地后，解压对话框与 executor 菜单的"解压到子文件夹"共享同一默认目标契约；executor 的 job 文件从 v3 升到 v4（旧版拒绝新版文件为既有行为）。
+- `kKeepBroken` 只对 7z 系（带 `ISetProperties` 的 codec）生效；zip/tar 等静默忽略——文档与对话框文案均按"尽力而为"陈述，不承诺全部格式。

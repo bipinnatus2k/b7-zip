@@ -169,10 +169,54 @@ fn submit_without_engine_is_refused(cx: &mut App) {
     assert!(matches!(result, Err(SubmitError::EngineUnavailable)));
 }
 
+/// "解压后自动打开所在文件夹": the spec's open-folder flag becomes the
+/// job's reveal path at submission; a plain extract carries none.
+#[gpui::test]
+fn submit_captures_the_open_folder_intent(cx: &mut App) {
+    install(
+        cx,
+        ArchiveAvailability::Ready(Arc::new(MockEngine::new(MockMode::Instant))),
+    );
+    let jobs = AppServices::global(cx).jobs().clone();
+
+    let job = jobs
+        .update(cx, |jobs, cx| {
+            jobs.submit(
+                task::ExtractJob::new("C:/a.7z")
+                    .to("C:/out")
+                    .open_folder(true)
+                    .into_spec()
+                    .expect("spec builds"),
+                None,
+                cx,
+            )
+        })
+        .expect("submitted");
+    assert_eq!(
+        job.read(cx).open_folder_path(),
+        Some(std::path::Path::new("C:/out")),
+        "the flagged extract job carries its target as the reveal path"
+    );
+
+    let plain = jobs
+        .update(cx, |jobs, cx| {
+            jobs.submit(
+                task::ExtractJob::new("C:/b.7z")
+                    .to("C:/out-b")
+                    .into_spec()
+                    .expect("spec builds"),
+                None,
+                cx,
+            )
+        })
+        .expect("submitted");
+    assert_eq!(plain.read(cx).open_folder_path(), None);
+}
+
 #[gpui::test]
 fn job_replays_progress_then_finishes(cx: &mut TestAppContext) {
     let (tx, rx) = mpsc::channel::<TaskEvent>();
-    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "回放作业".into(), cx)));
+    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "回放作业".into(), None, cx)));
 
     tx.send(TaskEvent::Progress {
         processed: 2,
@@ -207,7 +251,7 @@ fn job_replays_progress_then_finishes(cx: &mut TestAppContext) {
 fn disconnected_event_channel_fails_the_job(cx: &mut TestAppContext) {
     let (tx, rx) = mpsc::channel::<TaskEvent>();
     drop(tx);
-    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "断线作业".into(), cx)));
+    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "断线作业".into(), None, cx)));
 
     advance_until(cx, |cx| {
         matches!(job.read(cx).phase(), JobPhase::Finished(_))
@@ -225,7 +269,7 @@ fn disconnected_event_channel_fails_the_job(cx: &mut TestAppContext) {
 #[gpui::test]
 fn pause_flag_round_trips(cx: &mut TestAppContext) {
     let (tx, rx) = mpsc::channel::<TaskEvent>();
-    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "暂停作业".into(), cx)));
+    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "暂停作业".into(), None, cx)));
 
     cx.update(|cx| {
         job.update(cx, |job, cx| {
@@ -250,7 +294,7 @@ fn pause_flag_round_trips(cx: &mut TestAppContext) {
 fn conflict_surfaces_and_answer_resumes(cx: &mut TestAppContext) {
     let (tx, rx) = mpsc::channel::<TaskEvent>();
     let (reply_tx, reply_rx) = mpsc::sync_channel::<bool>(1);
-    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "冲突作业".into(), cx)));
+    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "冲突作业".into(), None, cx)));
 
     let job_for_after = job.clone();
     let tx_for_after = tx.clone();
@@ -291,7 +335,7 @@ fn conflict_surfaces_and_answer_resumes(cx: &mut TestAppContext) {
 fn cancel_answers_pending_conflict_as_skip(cx: &mut TestAppContext) {
     let (tx, rx) = mpsc::channel::<TaskEvent>();
     let (reply_tx, reply_rx) = mpsc::sync_channel::<bool>(1);
-    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "取消作业".into(), cx)));
+    let job = cx.update(|cx| cx.new(|cx| Job::new(JobHandle::replay(rx), "取消作业".into(), None, cx)));
 
     let answered = Arc::new(AtomicBool::new(false));
     let answered_for_handler = answered.clone();

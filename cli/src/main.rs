@@ -94,11 +94,9 @@ fn run(
             password,
         } => {
             let password = maybe_read_password(password, password_stdin)?;
-            let target = to.map(PathBuf::from).unwrap_or_else(|| {
-                let mut p = PathBuf::from(&path);
-                p.set_extension("");
-                p
-            });
+            let target = to
+                .map(PathBuf::from)
+                .unwrap_or_else(|| task::default_extract_target(Path::new(&path)));
             let items = parse_indices(indices.as_deref())?;
             let job = JobSpec::Extract {
                 archive: PathBuf::from(&path),
@@ -106,6 +104,11 @@ fn run(
                 target,
                 overwrite: OverwriteSpec::Overwrite,
                 encoding,
+                flatten: false,
+                keep_broken: false,
+                delete_source: false,
+                background: false,
+                open_folder: false,
                 password_hint: password.is_some(),
             };
             run_job_or_launch(job, password, runner, gui)

@@ -6,6 +6,7 @@ pub mod jobs;
 #[cfg(windows)]
 pub mod launch;
 pub mod runner;
+pub mod thread_priority;
 pub mod traits;
 
 pub use job::{
@@ -14,7 +15,7 @@ pub use job::{
 pub use bit7z_rs::NameEncoding;
 pub use jobs::{
     CompressItemsJob, CompressJob, CompressOptions, DeleteJob, ExtractJob, ExtractOptions,
-    JobHandle, Jobs, MissingField, RenameJob, TestJob, UpdateJob,
+    JobHandle, Jobs, MissingField, RenameJob, TestJob, UpdateJob, default_extract_target,
 };
 pub use runner::{CancelFlag, TaskErrorClass, TaskEvent, TaskRunner, changeset_to_ops};
 
@@ -31,6 +32,11 @@ mod tests {
             target: PathBuf::from("C:/out"),
             overwrite: OverwriteSpec::Overwrite,
             encoding: NameEncoding::Auto,
+            flatten: false,
+            keep_broken: true,
+            delete_source: false,
+            background: false,
+            open_folder: false,
             password_hint: true,
         };
         let file = JobFile::new("job-1", spec);

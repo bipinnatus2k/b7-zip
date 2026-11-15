@@ -70,6 +70,11 @@ fn extract_emits_progress_events() {
         target: out.clone(),
         overwrite: OverwriteSpec::Ask,
         encoding: task::NameEncoding::Auto,
+        flatten: false,
+        keep_broken: false,
+        delete_source: false,
+        background: false,
+        open_folder: false,
         password_hint: true,
     };
     let runner = TaskRunner::new(engine);

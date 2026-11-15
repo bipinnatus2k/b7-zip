@@ -226,8 +226,21 @@ fn run_job_with_pause(
             target,
             overwrite,
             encoding,
+            flatten,
+            keep_broken,
+            delete_source,
+            background,
+            open_folder: _,
             ..
         } => {
+            // "后台解压": the job's own worker thread runs below-normal
+            // priority so the interactive workload keeps the CPU. The
+            // priority is the thread's, so it ends when the closure does.
+            let _background = if *background {
+                Some(crate::thread_priority::BackgroundGuard::new())
+            } else {
+                None
+            };
             std::fs::create_dir_all(target)?;
             let progress = {
                 let tx = tx.clone();
@@ -265,6 +278,8 @@ fn run_job_with_pause(
                 file: Some(file),
                 on_conflict,
                 name_encoding: *encoding,
+                flatten: *flatten,
+                keep_broken: *keep_broken,
             };
             // An empty item list means "extract everything"; resolve it to the
             // full index set (an empty slice would be UB at the FFI boundary).
@@ -280,11 +295,19 @@ fn run_job_with_pause(
             };
             // An empty archive has nothing to extract ("Extract Here" on it
             // should succeed as a no-op, not surface the engine's confusing
-            // "extraction index list is empty").
+            // "extraction index list is empty"). A no-op also deletes no
+            // source and opens no folder: nothing changed on disk.
             if indices.is_empty() {
                 return Ok(());
             }
-            engine.extract(archive, &indices, target, password, &options)
+            engine.extract(archive, &indices, target, password, &options)?;
+            // "解压后自动删除源文件": only after the extraction fully
+            // succeeded (keep-broken tolerates CRC failures — the archive
+            // is still removed then, matching 7-Zip).
+            if *delete_source {
+                std::fs::remove_file(archive)?;
+            }
+            Ok(())
         }
         JobSpec::Compress {
             inputs,

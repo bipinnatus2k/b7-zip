@@ -625,6 +625,10 @@ impl ArchiveEngine for Bit7zEngine {
         // no native "rename new file" overwrite mode.
         if options.overwrite == OverwriteMode::AutoRename {
             let result = self.with_reader(path, password, |reader| {
+                reader.set_retain_directories(!options.flatten);
+                if options.keep_broken {
+                    reader.set_keep_broken(true);
+                }
                 apply_name_encoding(path, reader, options.name_encoding)?;
                 let mut ctx = CallbackContext {
                     progress: options.progress.clone(),
@@ -670,6 +674,10 @@ impl ArchiveEngine for Bit7zEngine {
             || matches!(options.overwrite, OverwriteMode::Skip | OverwriteMode::Ask);
 
         let result = self.with_reader(path, password, |reader| {
+            reader.set_retain_directories(!options.flatten);
+            if options.keep_broken {
+                reader.set_keep_broken(true);
+            }
             apply_name_encoding(path, reader, options.name_encoding)?;
             let c_dest =
                 CString::new(dest_str.as_str()).map_err(|e| ArchiveError::Engine(e.to_string()))?;

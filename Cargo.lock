@@ -8230,6 +8230,7 @@ dependencies = [
  "password",
  "serde",
  "serde_json",
+ "shell_contract",
  "temp",
  "tempfile",
  "thiserror 2.0.21",

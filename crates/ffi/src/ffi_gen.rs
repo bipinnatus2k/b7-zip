@@ -10,6 +10,11 @@ unsafe extern "C" {
     pub fn bit7z_destroy_library(lib: *mut std::ffi::c_void) -> ();
     pub fn bit7z_reader_open(lib_ptr: *mut std::ffi::c_void, path: *const std::ffi::c_char, password: *const std::ffi::c_char) -> *mut std::ffi::c_void;
     pub fn bit7z_reader_close(reader_ptr: *mut std::ffi::c_void) -> ();
+    // Extraction options riding on the reader (a BitAbstractArchiveHandler):
+    // directory-structure retention and 7z.dll's kKeepBroken format property.
+    // Declared here (not ffi_ext) to stay with the plain reader setters.
+    pub fn bit7z_reader_set_retain_directories_c(reader_ptr: *mut std::ffi::c_void, retain: i32) -> ();
+    pub fn bit7z_reader_set_keep_broken_c(reader_ptr: *mut std::ffi::c_void, keep: i32) -> ();
     pub fn bit7z_reader_item_count(reader_ptr: *mut std::ffi::c_void) -> u32;
     pub fn bit7z_reader_set_code_page(reader_ptr: *mut std::ffi::c_void, code_page: u32) -> i32;
     pub fn bit7z_reader_name_encoding_supported(reader_ptr: *mut std::ffi::c_void) -> i32;

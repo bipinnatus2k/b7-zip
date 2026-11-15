@@ -159,6 +159,11 @@ impl MenuAction for ExtractHere {
             target: parent_of(path),
             overwrite: task::OverwriteSpec::Ask,
             encoding: task::NameEncoding::Auto,
+            flatten: false,
+            keep_broken: false,
+            delete_source: false,
+            background: false,
+            open_folder: false,
             password_hint: false,
         })
     }
@@ -196,6 +201,11 @@ impl MenuAction for ExtractToFolder {
             target,
             overwrite: task::OverwriteSpec::Ask,
             encoding: task::NameEncoding::Auto,
+            flatten: false,
+            keep_broken: false,
+            delete_source: false,
+            background: false,
+            open_folder: false,
             password_hint: false,
         })
     }

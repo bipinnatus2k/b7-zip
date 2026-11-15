@@ -46,6 +46,11 @@ fn task_runner_extracts_header_encrypted_archive_with_password() {
         target: out.clone(),
         overwrite: OverwriteSpec::Ask,
         encoding: task::NameEncoding::Auto,
+        flatten: false,
+        keep_broken: false,
+        delete_source: false,
+        background: false,
+        open_folder: false,
         password_hint: true,
     };
     let mut rx = runner.run_with_controls(
@@ -97,6 +102,11 @@ fn task_runner_wrong_password_reports_wrong_password() {
         target: out,
         overwrite: OverwriteSpec::Ask,
         encoding: task::NameEncoding::Auto,
+        flatten: false,
+        keep_broken: false,
+        delete_source: false,
+        background: false,
+        open_folder: false,
         password_hint: true,
     };
     let mut rx = runner.run_with_controls(
@@ -151,6 +161,11 @@ fn task_runner_conflict_waits_for_reply() {
         target: out.clone(),
         overwrite: OverwriteSpec::Ask,
         encoding: task::NameEncoding::Auto,
+        flatten: false,
+        keep_broken: false,
+        delete_source: false,
+        background: false,
+        open_folder: false,
         password_hint: true,
     };
     let runner = TaskRunner::new(engine.clone());
@@ -177,6 +192,11 @@ fn task_runner_conflict_waits_for_reply() {
         target: out,
         overwrite: OverwriteSpec::Ask,
         encoding: task::NameEncoding::Auto,
+        flatten: false,
+        keep_broken: false,
+        delete_source: false,
+        background: false,
+        open_folder: false,
         password_hint: true,
     };
     let mut rx = runner.run_with_controls(
