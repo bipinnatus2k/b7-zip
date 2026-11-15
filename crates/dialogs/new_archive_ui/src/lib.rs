@@ -18,13 +18,15 @@ use ely_core::forms::{Choice, Input, PasswordInput, PathInput, Select, Switch, T
 use ely_core::theme::ActiveTheme;
 use ely_core::typography::Caption;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
     ParentElement, Render, SharedString, Styled, Window, div,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
+use gpui_kit::component::v_flex;
 use password::Password;
 use settings::Json;
 use task::{CompressJob, FormatSpec, JobSpec, LevelSpec};
+use ui::components::HostedDialog;
 
 /// Why the form refuses to commit. The dialog vetoes with these; the
 /// builders' own required-field checks stay the last line of defense.
@@ -295,81 +297,83 @@ impl Render for NewArchiveDialog {
         let format_wire = format_value(self.format);
         let level_wire = level_value(self.level);
 
-        v_flex()
-            .track_focus(&self.focus)
-            .size_full()
-            .p_5()
-            .gap_4()
-            .child(field(
-                "源文件夹",
-                PathInput::new("new-archive-source", &self.source).directories(),
-            ))
-            .child(field(
-                "目标压缩包",
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.target)))
-                    .child(
-                        Button::new("new-archive-browse", "浏览…")
-                            .on_click(cx.listener(Self::browse_target)),
-                    ),
-            ))
+        HostedDialog::new()
+            .description("选择源文件夹、目标压缩包与压缩选项。")
             .child(
-                h_flex()
-                    .items_stretch()
-                    .gap_3()
+                div().flex().flex_col().gap_4()
+                    .child(field(
+                        "源文件夹",
+                        PathInput::new("new-archive-source", &self.source).directories(),
+                    ))
+                    .child(field(
+                        "目标压缩包",
+                        h_flex()
+                            .gap_2()
+                            .child(div().flex_1().child(Input::new(&self.target)))
+                            .child(
+                                Button::new("new-archive-browse", "浏览…")
+                                    .on_click(cx.listener(Self::browse_target)),
+                            ),
+                    ))
                     .child(
-                        div().flex_1().child(field(
-                            "格式",
-                            Select::new(
-                                "new-archive-format",
-                                [Choice::new("7z", "7z"), Choice::new("zip", "Zip")],
+                        h_flex()
+                            .items_stretch()
+                            .gap_3()
+                            .child(
+                                div().flex_1().child(field(
+                                    "格式",
+                                    Select::new(
+                                        "new-archive-format",
+                                        [Choice::new("7z", "7z"), Choice::new("zip", "Zip")],
+                                    )
+                                    .selected(format_wire)
+                                    .on_change(cx.listener(
+                                        |this, value: &SharedString, _, cx| {
+                                            this.format = format_from_value(value);
+                                            cx.notify();
+                                        },
+                                    )),
+                                )),
                             )
-                            .selected(format_wire)
-                            .on_change(cx.listener(
-                                |this, value: &SharedString, _, cx| {
-                                    this.format = format_from_value(value);
-                                    cx.notify();
-                                },
-                            )),
-                        )),
+                            .child(
+                                div().flex_1().child(field(
+                                    "压缩等级",
+                                    Select::new("new-archive-level", level_choices())
+                                        .selected(level_wire)
+                                        .on_change(cx.listener(
+                                            |this, value: &SharedString, _, cx| {
+                                                this.level = level_from_value(value);
+                                                cx.notify();
+                                            },
+                                        )),
+                                )),
+                            ),
                     )
+                    .child(field("密码", PasswordInput::new(&self.password)))
+                    .child(field("确认密码", PasswordInput::new(&self.confirm)))
                     .child(
-                        div().flex_1().child(field(
-                            "压缩等级",
-                            Select::new("new-archive-level", level_choices())
-                                .selected(level_wire)
-                                .on_change(cx.listener(|this, value: &SharedString, _, cx| {
-                                    this.level = level_from_value(value);
-                                    cx.notify();
-                                })),
-                        )),
-                    ),
+                        Switch::new("new-archive-encrypt-headers", self.encrypt_headers)
+                            .label("加密文件名")
+                            .on_change({
+                                let dialog = cx.weak_entity();
+                                move |checked: bool, _, cx| {
+                                    dialog
+                                        .update(cx, |dialog, cx| {
+                                            dialog.encrypt_headers = checked;
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                }
+                            }),
+                    )
+                    .children(self.error.clone().map(|error| {
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().colors.danger)
+                            .child(error)
+                    })),
             )
-            .child(field("密码", PasswordInput::new(&self.password)))
-            .child(field("确认密码", PasswordInput::new(&self.confirm)))
-            .child(
-                Switch::new("new-archive-encrypt-headers", self.encrypt_headers)
-                    .label("加密文件名")
-                    .on_change({
-                        let dialog = cx.weak_entity();
-                        move |checked: bool, _, cx| {
-                            dialog
-                                .update(cx, |dialog, cx| {
-                                    dialog.encrypt_headers = checked;
-                                    cx.notify();
-                                })
-                                .ok();
-                        }
-                    }),
-            )
-            .children(self.error.clone().map(|error| {
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().colors.danger)
-                    .child(error)
-            }))
-            .child(self.render_footer(cx))
+            .footer(self.render_footer(cx))
     }
 }
 

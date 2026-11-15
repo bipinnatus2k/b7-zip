@@ -14,9 +14,10 @@ use gpui::{div, App, IntoElement, ParentElement as _, Render, SharedString, Styl
 use gpui_kit::component::setting::{
     SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
-use gpui_kit::component::{ActiveTheme as _, TitleBar};
+use gpui_kit::component::ActiveTheme as _;
 use serde_json::json;
 use settings::{KvBase, KvValue, RegisteredKey};
+use ui::components::HostedDialog;
 
 /// Builds one sidebar page per registered (non-state) key group, ordered by
 /// group name; keys inside a page are ordered by path. Theme-name keys get
@@ -264,17 +265,12 @@ fn split_doc(description: &'static str, path: &'static str) -> (SharedString, St
     (SharedString::from(first.to_string()), rest.join("\n"))
 }
 
-// ── the modal shell ─────────────────────────────────────────────────────────
+// ── the settings window shell ───────────────────────────────────────────────
 
-/// The modal overlay hosting the panel: a centered card over a dimmed
-/// backdrop. Rendered as the root window's last child (see `AppHost`); the
-/// backdrop click and the ✕ button both dispatch `ToggleSettings`, which the
-/// root toggles.
-///
-
-pub struct SettingsPanel {
-    // titlebar: Entity<TitleBar>
-}
+/// The standalone-window entity: settings opens in its own hosted window
+/// (the shared dialog chrome comes from the seam), data-driven from the key
+/// registry.
+pub struct SettingsPanel {}
 
 impl SettingsPanel {
     pub fn new() -> Self {
@@ -289,20 +285,8 @@ impl SettingsPanel {
 }
 impl Render for SettingsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_row()
-            .flex_col()
-            .size_full()
-            .child(TitleBar::new().child("设置"))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        Settings::new("app-settings-panel")
-                            .pages(settings_pages(cx))
-                    )
-            )
+        HostedDialog::new().child(
+            Settings::new("app-settings-panel").pages(settings_pages(cx)),
+        )
     }
 }

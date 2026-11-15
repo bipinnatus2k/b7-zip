@@ -10,6 +10,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-util",
+ "release_channel",
  "ui",
 ]
 
@@ -5092,6 +5093,7 @@ dependencies = [
  "password",
  "settings",
  "task",
+ "ui",
 ]
 
 [[package]]

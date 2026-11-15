@@ -11,7 +11,8 @@ use gpui::{
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 use std::path::PathBuf;
-use ui::traits::windows::HostedWindowExt;
+use ui::components::HostedDialog;
+use ui::traits::windows::{HostedOptions, HostedWindowExt};
 
 /// `n` bytes in the 1024 ladder, one decimal below GB.
 pub(crate) fn byte_string(n: u64) -> String {
@@ -171,12 +172,7 @@ impl Render for PropertiesPage {
                 )
                 .into_any_element()
         };
-        v_flex()
-            .size_full()
-            .p_4()
-            .gap_2()
-            .child(ely_core::typography::Caption::new(self.title.clone()))
-            .child(body)
+        HostedDialog::new().description(self.title.clone()).child(body)
     }
 }
 
@@ -230,5 +226,9 @@ pub(crate) fn open(document: &mut crate::ArchiveDocument, cx: &mut App) {
             page
         }
     };
-    cx.open_hosted("属性", gpui::size(px(520.0), px(560.0)), view).log_err();
+    cx.open_hosted_with(
+        HostedOptions::new("属性", gpui::size(px(520.0), px(560.0))).non_modal(),
+        view,
+    )
+    .log_err();
 }

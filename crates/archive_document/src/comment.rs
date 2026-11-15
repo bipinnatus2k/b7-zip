@@ -5,12 +5,12 @@
 
 use crate::ArchiveDocument;
 use gpui::{
-    App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px, size,
+    App, AppContext as _, Context, IntoElement, ParentElement, Render,
+    SharedString, Styled, Window, div, px, size,
 };
-use gpui_kit::component::v_flex;
 use gpui_util::ResultExt as _;
-use ui::traits::windows::HostedWindowExt;
+use ui::components::HostedDialog;
+use ui::traits::windows::{HostedOptions, HostedWindowExt};
 
 /// The comment's load state; only a row that carries a non-empty value
 /// renders the surface at all.
@@ -39,20 +39,18 @@ pub struct CommentView {
 impl Render for CommentView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let text = self.text.clone();
-        v_flex().size_full().p_4().child(
-            div()
-                .id("archive-comment")
-                .overflow_y_scroll()
-                .text_sm()
-                .child(text),
-        )
+        HostedDialog::new().child(div().text_sm().child(text))
     }
 }
 
-/// Opens the hosted comment viewer.
+/// Opens the hosted comment viewer. A viewer, not a decision: non-modal.
 pub(crate) fn open_viewer(comment: SharedString, cx: &mut App) {
     let view = cx.new(|_| CommentView { text: comment });
-    cx.open_hosted("归档注释", size(px(420.0), px(300.0)), view).log_err();
+    cx.open_hosted_with(
+        HostedOptions::new("归档注释", size(px(420.0), px(300.0))).non_modal(),
+        view,
+    )
+    .log_err();
 }
 
 /// Kicks off the background comment read for a ready document. Blank

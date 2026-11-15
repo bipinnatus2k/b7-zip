@@ -5,7 +5,6 @@
 use crate::ArchiveDocument;
 use ely_core::buttons::Button;
 use ely_core::feedback::EmptyState;
-use ely_core::typography::Caption;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, IntoElement, ParentElement, Render, Styled, Subscription,
@@ -14,13 +13,20 @@ use gpui::{
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
 use session::ChangeEntry;
-use ui::traits::windows::HostedWindowExt;
+use ui::components::HostedDialog;
+use ui::traits::windows::{HostedOptions, HostedWindowExt};
 use vfs::DirtyState;
 
-/// Opens the hosted change list for `document`.
+/// Opens the hosted change list for `document`. A viewer, not a decision:
+/// it opens non-modal so the document stays usable while rows are
+/// inspected.
 pub(crate) fn open(document: WeakEntity<ArchiveDocument>, _window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| ChangeListPanel::new(document, cx));
-    cx.open_hosted("变更列表", size(px(560.0), px(420.0)), view).log_err();
+    cx.open_hosted_with(
+        HostedOptions::new("变更列表", size(px(560.0), px(420.0))).non_modal(),
+        view,
+    )
+    .log_err();
 }
 
 /// The pending changes of one document, discardable row by row.
@@ -88,24 +94,23 @@ impl Render for ChangeListPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.rows(cx);
         let empty = rows.is_empty();
-        v_flex()
-            .size_full()
-            .p_4()
-            .gap_2()
-            .children((!empty).then(|| Caption::new("待提交变更（提交走工具栏）")))
-            .children(
-                rows.into_iter()
-                    .map(|row| self.render_row(&row.clone(), cx)),
-            )
-            .when(empty, |panel| {
-                panel.child(
-                    EmptyState::new(
-                        "changes-empty",
-                        ely_core::primitives::IconName::Package,
-                        "没有待提交的变更",
-                    )
-                    .body("在文档里添加、修改或删除条目后会出现在这里。"),
+        HostedDialog::new()
+            .description("待提交变更（提交走工具栏）")
+            .child(
+                v_flex().gap_2().children(
+                    rows.into_iter()
+                        .map(|row| self.render_row(&row.clone(), cx)),
                 )
-            })
+                .when(empty, |panel| {
+                    panel.child(
+                        EmptyState::new(
+                            "changes-empty",
+                            ely_core::primitives::IconName::Package,
+                            "没有待提交的变更",
+                        )
+                        .body("在文档里添加、修改或删除条目后会出现在这里。"),
+                    )
+                }),
+            )
     }
 }

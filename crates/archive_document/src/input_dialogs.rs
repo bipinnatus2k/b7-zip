@@ -4,13 +4,14 @@
 
 use crate::ArchiveDocument;
 use ely_core::buttons::Button;
-use ely_core::forms::{Input, TextInput};
+use ely_core::forms::{Input, InputEvent, TextInput};
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, WeakEntity, Window, px, size,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement,
+    ParentElement, Render, Styled, WeakEntity, Window, div, px, size,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 use gpui_util::ResultExt;
+use ui::components::HostedDialog;
 use ui::traits::windows::HostedWindowExt;
 
 /// What a confirmed dialog does. The dialogs branch on kind instead of
@@ -26,6 +27,9 @@ struct InputDialog {
     document: WeakEntity<ArchiveDocument>,
     kind: InputIntent,
     focus: FocusHandle,
+    /// The field's Enter emits `InputEvent::Submit`; this bridge commits.
+    /// Owned by the entity (G16), created in the constructor (G1).
+    _submit: gpui::Subscription,
 }
 
 impl InputDialog {
@@ -43,11 +47,17 @@ impl InputDialog {
             }
             input
         });
+        let submit = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::Submit = event {
+                this.commit(&gpui::ClickEvent::default(), window, cx);
+            }
+        });
         Self {
             input,
             document,
             kind,
             focus: cx.focus_handle(),
+            _submit: submit,
         }
     }
 
@@ -92,16 +102,17 @@ impl Focusable for InputDialog {
 
 impl Render for InputDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .track_focus(&self.focus)
-            .size_full()
-            .p_4()
-            .gap_3()
-            .child(ely_core::typography::Caption::new(
-                "输入名称，斜杠不算名称的一部分。",
-            ))
-            .child(Input::new(&self.input))
+        HostedDialog::new()
+            .description("输入名称，斜杠不算名称的一部分。")
             .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(Input::new(&self.input)),
+            )
+            .footer(
                 h_flex()
                     .justify_end()
                     .gap_2()
@@ -127,7 +138,7 @@ fn host(
     cx: &mut App,
 ) {
     let view = cx.new(|cx| InputDialog::new(document, seed, kind, window, cx));
-    cx.open_hosted(title, size(px(420.0), px(170.0)), view).log_err();
+    cx.open_hosted(title, size(px(420.0), px(260.0)), view).log_err();
 }
 
 /// The rename dialog: `old_path` seeds the field; confirming renames the

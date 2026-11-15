@@ -6,16 +6,18 @@ use crate::{ArchiveDocument, decoding_label};
 use bit7z_rs::{CodePage, DecodingSource, NameDecoding, NameEncoding};
 use ely_core::buttons::Button;
 use ely_core::forms::TextInput;
-use ely_core::shell::open_hosted;
 use ely_core::typography::Caption;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    IntoElement, ParentElement, Render, SharedString, Styled,
     Subscription, Task, WeakEntity,
     Window, div, px, size,
 };
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_util::ResultExt;
+use ui::components::HostedDialog;
+use ui::traits::windows::HostedWindowExt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DialogChoice {
@@ -130,7 +132,8 @@ pub(crate) fn open(
     cx: &mut App,
 ) {
     let view = cx.new(|cx| EncodingDialog::new(document, decoding, preview, window, cx));
-    open_hosted("文件名编码", size(px(560.0), px(620.0)), view, cx).log_err();
+    cx.open_hosted("文件名编码", size(px(560.0), px(620.0)), view)
+        .log_err();
 }
 
 pub struct EncodingDialog {
@@ -319,38 +322,37 @@ impl Render for EncodingDialog {
                 .collect()
         };
 
-        v_flex()
-            .track_focus(&self.focus)
-            .size_full()
-            .p_5()
-            .gap_3()
-            .child(Caption::new(current))
-            .child(Caption::new(
-                "选择编码后会重新加载归档；未保存的修改会阻止切换。",
-            ))
-            .child(self.filter.clone())
+        HostedDialog::new()
+            .description(SharedString::from(format!(
+                "{current}。选择编码后会重新加载归档；未保存的修改会阻止切换。"
+            )))
             .child(
                 v_flex()
-                    .id("encoding-list")
-                    .gap_1()
-                    .max_h(px(300.0))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(self.custom.clone())
+                    .gap_3()
+                    .child(self.filter.clone())
                     .child(
-                        Button::new("encoding-custom", "使用代码页")
-                            .on_click(cx.listener(Self::use_custom)),
-                    ),
+                        v_flex()
+                            .id("encoding-list")
+                            .gap_1()
+                            .max_h(px(300.0))
+                            .overflow_y_scrollbar()
+                            .children(rows),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(self.custom.clone())
+                            .child(
+                                Button::new("encoding-custom", "使用代码页")
+                                    .on_click(cx.listener(Self::use_custom)),
+                            ),
+                    )
+                    .children(self.custom_error.clone().map(Caption::new))
+                    .child(Caption::new("文件名预览（选中条目名的显示效果）"))
+                    .child(v_flex().gap_1().children(preview)),
             )
-            .children(self.custom_error.clone().map(Caption::new))
-            .child(Caption::new("文件名预览（选中条目名的显示效果）"))
-            .child(v_flex().gap_1().children(preview))
-            .child(
+            .footer(
                 h_flex()
                     .justify_end()
                     .gap_2()
@@ -521,6 +523,7 @@ mod preview_tests {
     #[gpui::test]
     async fn selecting_a_choice_refreshes_the_preview(cx: &mut TestAppContext) {
         cx.update(|cx| {
+            gpui_kit::init(cx);
             ely_core::init_for_tests(cx);
             ely_core::theme::Theme::set_mode(ely_core::theme::Mode::Light, cx);
         });

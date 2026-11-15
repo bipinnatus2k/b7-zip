@@ -13,16 +13,17 @@ use ely_core::feedback::{EmptyState, Toast};
 use ely_core::primitives::{IconName, Severity};
 use ely_core::typography::Caption;
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement,
+    Render, SharedString, Styled, Subscription, Window,
     px, size,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui_kit::component::v_flex;
 use gpui_util::ResultExt;
 use task::TaskErrorClass;
+use ui::components::HostedDialog;
 use ui::components::file_operation::{FileOperationProgress, OperationPhase};
-use ui::traits::windows::HostedWindowExt;
+use ui::traits::windows::{HostedOptions, HostedWindowExt};
 
 /// The user-facing copy for a failed job: the typed error class carries the
 /// phrase, the engine's own message rides along as detail. Classes without
@@ -215,39 +216,35 @@ impl Render for JobsPanel {
         let recent: Vec<Entity<Job>> = jobs.recent().iter().rev().cloned().collect();
         let empty = active.is_empty() && recent.is_empty();
 
-        v_flex()
-            .size_full()
-            .p_4()
-            .gap_3()
-            .when(empty, |panel| {
-                panel.child(
+        HostedDialog::new()
+            .when(empty, |frame| {
+                frame.child(
                     EmptyState::new("jobs-empty", IconName::Package, "暂无作业")
                         .body("提交压缩或解压后，作业会出现在这里。"),
                 )
             })
-            .when(!empty, |panel| {
-                panel.child(
-                    gpui_kit::component::v_flex()
-                        .id("jobs-list")
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            v_flex()
-                                .gap_2()
-                                .children((!active.is_empty()).then(|| Caption::new("进行中")))
-                                .children(active.iter().map(|job| active_card(job, cx)))
-                                .children((!recent.is_empty()).then(|| Caption::new("最近")))
-                                .children(recent.iter().map(|job| finished_card(job, cx))),
-                        ),
+            .when(!empty, |frame| {
+                frame.child(
+                    v_flex()
+                        .gap_2()
+                        .children((!active.is_empty()).then(|| Caption::new("进行中")))
+                        .children(active.iter().map(|job| active_card(job, cx)))
+                        .children((!recent.is_empty()).then(|| Caption::new("最近")))
+                        .children(recent.iter().map(|job| finished_card(job, cx))),
                 )
             })
     }
 }
 
-/// Opens the tasks panel over the process-wide job service.
+/// Opens the tasks panel over the process-wide job service. A viewer: jobs
+/// outlive the panel and the window that opened it, so it stays non-modal.
 pub(crate) fn open_jobs_panel(cx: &mut App) {
     let panel = cx.new(|cx| JobsPanel::new(cx));
-    cx.open_hosted("任务", size(px(560.0), px(420.0)), panel).log_err();
+    cx.open_hosted_with(
+        HostedOptions::new("任务", size(px(560.0), px(420.0))).non_modal(),
+        panel,
+    )
+    .log_err();
 }
 
 #[cfg(test)]
