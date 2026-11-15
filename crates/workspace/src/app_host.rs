@@ -5,14 +5,13 @@
 //! document windows show the welcome content until their archive loads.
 
 use about_ui::AboutDialog;
-use app_services::{AppServices, JobServiceEvent};
+use app_services::{AppServices, JobOutcome, JobServiceEvent};
 use archive_document::ArchiveDocument;
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::primitives::Severity;
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window, WindowKind,
-    WindowOptions, div, px, size,
+    ParentElement, Render, Styled, Subscription, Window, div, px, size,
 };
 use gpui_util::ResultExt;
 use new_archive_ui::NewArchiveDialog;
@@ -211,6 +210,30 @@ impl AppHost {
                     if let JobServiceEvent::Finished(job, outcome) = event {
                         let toast = finish_toast(job, outcome, cx);
                         toaster.update(cx, |toaster, cx| toaster.push(toast, cx));
+                        // "解压后自动打开所在文件夹": a succeeded job that
+                        // carries the intent reveals its target folder
+                        // (Windows Explorer; D16).
+                        if matches!(outcome, JobOutcome::Succeeded)
+                            && let Some(folder) = job.read(cx).open_folder_path()
+                        {
+                            let folder = folder.to_path_buf();
+                            let spawn_folder = folder.clone();
+                            let opened = cx.background_spawn(async move {
+                                std::process::Command::new("explorer")
+                                    .arg(&spawn_folder)
+                                    .status()
+                                    .map(|status| status.success())
+                                    .unwrap_or(false)
+                            });
+                            cx.spawn(async move |_, cx| {
+                                if !opened.await {
+                                    log::warn!("extract job: explorer did not open {folder:?}");
+                                }
+                            })
+                            // G12 one-shot: the reveal is fire-and-forget;
+                            // a failed spawn is only logged.
+                            .detach();
+                        }
                     }
                 })
             });
@@ -336,6 +359,19 @@ impl AppHost {
 
     fn add_archive_item(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let item = ArchiveDocument::open(path, self.engine_for_new_documents(cx), cx);
+        // The failed-open password prompt is auto-popped by the window that
+        // hosts the document (ADR-0004 决定 2): the model has no window of
+        // its own, so it emits and the shell opens the dialog here. The
+        // subscription dies with the document entity; a wrong-password
+        // retry re-emits and the hosted seam focuses the existing dialog.
+        let password_subscription = cx.subscribe_in(&item, window, move |_host, document, event, window, cx| {
+            if let archive_document::DocumentEvent::NeedsPassword = event {
+                document.update(cx, |document, cx| {
+                    document.open_password_prompt(window, cx)
+                });
+            }
+        });
+        self._subscriptions.push(password_subscription);
         self.add_item(Box::new(item), window, cx);
     }
 
@@ -452,15 +488,14 @@ impl AppHost {
     fn show_setting(&mut self, _: &ToggleSettings, _window: &mut Window, cx: &mut Context<Self>) {
         // Mandate D2 (2026-11-12 revision / ADR-0007): every sub-window goes
         // through the project's hosted seam — no raw `cx.open_window` here.
+        // Settings is a browser, not a decision: it stays non-modal and
+        // resizable, so the shell can keep being used beside it.
         let view = SettingsPanel::view(cx);
         cx.open_hosted_with(
             HostedOptions::new("设置", size(px(800.0), px(600.0)))
                 .resizable(true)
                 .minimizable(true)
-                .with_window_options(|options| WindowOptions {
-                    kind: WindowKind::Dialog,
-                    ..options
-                }),
+                .non_modal(),
             view,
         )
         .log_err();
@@ -545,17 +580,10 @@ impl AppHost {
         }
         let view = cx.new(|cx| NewArchiveDialog::new(window, cx));
         cx.open_hosted_with(
-            HostedOptions::new(
-                "新建压缩包",
-                size(px(520.0), px(480.0))
-            ).with_window_options(
-                |options| WindowOptions {
-                    kind: WindowKind::Dialog,
-                    ..options
-                },
-            ),
-            view
-        ).log_err();
+            HostedOptions::new("新建压缩包", size(px(520.0), px(480.0))),
+            view,
+        )
+        .log_err();
     }
 
     /// The shell's decompress verb: the extract dialog behind the engine
@@ -570,7 +598,14 @@ impl AppHost {
         if !self.gate_archive_action(cx) {
             return;
         }
-        extract_ui::open_for(archive, Vec::new(), bit7z_rs::NameEncoding::Auto, window, cx);
+        extract_ui::open_for(
+            archive,
+            Vec::new(),
+            bit7z_rs::NameEncoding::Auto,
+            None,
+            window,
+            cx,
+        );
     }
 
     /// The shell's test verb: an integrity test submitted straight as a job —

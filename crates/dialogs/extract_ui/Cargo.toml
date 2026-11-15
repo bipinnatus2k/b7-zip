@@ -19,11 +19,13 @@ gpui-kit.workspace = true
 gpui_util.workspace = true
 log.workspace = true
 password.workspace = true
+serde.workspace = true
 settings.workspace = true
 task.workspace = true
 ui.workspace = true
 
 [dev-dependencies]
+ely-core = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 
 [lints]

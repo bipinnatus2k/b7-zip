@@ -2340,6 +2340,7 @@ dependencies = [
  "gpui-pre-util",
  "log",
  "password",
+ "serde",
  "settings",
  "task",
  "ui",

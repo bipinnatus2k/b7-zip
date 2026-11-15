@@ -137,6 +137,9 @@ pub enum DocumentEvent {
     /// The preview pipeline loaded or cleared a body — the preview dock reads
     /// this instead of subscribing to the explorer directly.
     PreviewChanged,
+    /// The open attempt ended in the password-retryable failure. The window
+    /// that hosts the document opens the password dialog (ADR-0004 决定 2).
+    NeedsPassword,
 }
 
 /// Why an archive could not be opened.
@@ -763,11 +766,17 @@ impl ArchiveDocument {
             Err(error) => {
                 self.name_decoding = None;
                 let failure = OpenFailure::classify(&error);
+                let password_retryable = failure.is_password_retryable();
                 self.state = DocumentState::Failed { failure };
-                // Q5: the password retry is its own hosted dialog. Model
-                // entities have no window to host it from, so the failed
-                // state's "输入密码…" button (which renders with a window)
-                // is the single entry point.
+                if password_retryable {
+                    // Q5: the password retry is its own hosted dialog. Model
+                    // entities have no window to host it from; the owner of
+                    // the item — the shell that opened this document —
+                    // hears this event and opens the dialog in its window.
+                    // The retry path (wrong password again) re-emits and
+                    // the hosted seam focuses the existing dialog.
+                    cx.emit(DocumentEvent::NeedsPassword);
+                }
             }
         }
         self.transitioned(cx);
@@ -876,6 +885,14 @@ impl ArchiveDocument {
             // A workspace-mode document has no base archive to extract.
             return;
         }
+        // The password the archive opened with rides out-of-band to the
+        // submit call (ADR-0003): the dialog never asks twice for it.
+        let password = {
+            let session = session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.password().cloned()
+        };
         let encoding = session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -884,6 +901,7 @@ impl ArchiveDocument {
             self.path.clone(),
             self.selection.clone(),
             encoding,
+            password,
             window,
             cx,
         );
@@ -988,7 +1006,6 @@ impl ArchiveDocument {
         let (reply, answer) = channel::bounded(1);
         let engine = self.engine.clone();
         let path = self.path.clone();
-        let this = cx.weak_entity();
         cx.spawn(async move |this, cx| {
             let listed = cx
                 .background_spawn(async move {
@@ -1116,7 +1133,6 @@ impl ArchiveDocument {
         // the changeset path is order-free, so one background task covers
         // the whole selection.
         let session = session.clone();
-        let document = cx.weak_entity();
         cx.spawn(async move |this, cx| {
             let staged: Vec<(String, bool)> = cx
                 .background_spawn(async move {
@@ -1182,6 +1198,14 @@ impl ArchiveDocument {
         };
         let current = explorer.read(cx).current_path().to_string();
         input_dialogs::open_new_folder(cx.weak_entity(), current, window, cx);
+    }
+
+    /// Opens the hosted password dialog over this document. The shell calls
+    /// it on [`DocumentEvent::NeedsPassword`] (auto-prompt after a
+    /// password-retryable open failure) and the failed state's retry button
+    /// uses the same path (ADR-0004 决定 2, Q5).
+    pub fn open_password_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        password_dialog::open(cx.weak_entity(), window, cx);
     }
 
     /// Picks files and ingests each under the current path (the AddFiles
@@ -1261,7 +1285,6 @@ impl ArchiveDocument {
         let session = session.clone();
         let from = from.to_string();
         let to = to.to_string();
-        let document = cx.weak_entity();
         cx.spawn(async move |this, cx| {
             let session_bg = session.clone();
             let (bg_from, bg_to) = (from.clone(), to.clone());
@@ -2082,7 +2105,9 @@ impl ArchiveDocument {
             let this = cx.weak_entity();
             Button::new("document-password-retry", "输入密码…").on_click(move |_, window, cx| {
                 if let Some(document) = this.upgrade() {
-                    password_dialog::open(document.downgrade(), window, cx);
+                    document.update(cx, |document, cx| {
+                        document.open_password_prompt(window, cx)
+                    });
                 }
             })
         };
@@ -2147,6 +2172,11 @@ impl Item for ArchiveDocument {
             DocumentEvent::StateChanged => {
                 f(ItemEvent::UpdateTab);
                 f(ItemEvent::UpdateBreadcrumbs);
+            }
+            // The tab still shows its failed state; the shell hears the
+            // raw event and opens the password dialog in its window.
+            DocumentEvent::NeedsPassword => {
+                f(ItemEvent::UpdateTab);
             }
             // PreviewChanged/SelectionChanged are only relevant to the
             // preview dock panel; the item layer doesn't need to react.
@@ -2319,7 +2349,9 @@ mod tests {
         ArchiveEngine, ArchiveEntry, ArchiveEntryBuilder, ArchiveError, CompressOptions, EngineOp,
         ExtractOptions, TestResult,
     };
+    use std::cell::Cell;
     use std::path::Path as StdPath;
+    use std::rc::Rc;
 
     enum Mode {
         /// Lists two entries, no password involved.
@@ -2535,6 +2567,62 @@ mod tests {
             });
         });
         advance_until(cx, |cx| document.read(cx).explorer().is_some());
+    }
+
+    /// The auto-prompt (ADR-0004 决定 2): a password-retryable open failure
+    /// announces `NeedsPassword`; a non-retryable one does not. The shell
+    /// opens the dialog on this event; the announcement must therefore
+    /// survive the background open task's own flush.
+    #[gpui::test]
+    fn password_failure_announces_needs_password(cx: &mut gpui::TestAppContext) {
+        install_settings_for_test(cx);
+        let plain = settled_document(cx, "C:/a.7z", Mode::Instant);
+        let broken = settled_document(cx, "C:/bad.7z", Mode::Broken);
+
+        // Subscribe while nothing is in flight, then open the encrypted
+        // archive; the announcement rides the background open task.
+        let password_event = Rc::new(Cell::new(0usize));
+        let broken_event = Rc::new(Cell::new(0usize));
+        let (encrypted, _password_subscription, _broken_subscription) = cx.update(|cx| {
+            let engine: Arc<dyn ArchiveEngine> = Arc::new(MockEngine {
+                mode: Mode::NeedsPassword,
+            });
+            let encrypted =
+                ArchiveDocument::open(PathBuf::from("C:/enc.7z"), engine, cx);
+            let flag = password_event.clone();
+            let password_subscription =
+                cx.subscribe(&encrypted, move |_, event: &DocumentEvent, _| {
+                    if let DocumentEvent::NeedsPassword = event {
+                        flag.set(flag.get() + 1);
+                    }
+                });
+            let flag = broken_event.clone();
+            let broken_subscription =
+                cx.subscribe(&broken, move |_, event: &DocumentEvent, _| {
+                    if let DocumentEvent::NeedsPassword = event {
+                        flag.set(flag.get() + 1);
+                    }
+                });
+            (encrypted, password_subscription, broken_subscription)
+        });
+
+        advance_until(cx, |cx| {
+            !encrypted.read(cx).status_summary(cx).contains("正在打开")
+        });
+        cx.run_until_parked();
+        cx.update(|_| {}); // flush any queued emit effects
+
+        // The encrypted archive lands in NeedsPassword and announced it.
+        cx.update(|cx| {
+            assert!(encrypted.read(cx).status_summary(cx).contains("需要密码"));
+            assert_eq!(password_event.get(), 1, "encrypted open must announce");
+
+            // A plain archive opened fine; a broken one failed with another
+            // reason. Neither may announce.
+            assert!(plain.read(cx).explorer().is_some());
+            assert!(broken.read(cx).status_summary(cx).contains("无法打开归档"));
+            assert_eq!(broken_event.get(), 0, "non-password failure must stay quiet");
+        });
     }
 
     #[gpui::test]
