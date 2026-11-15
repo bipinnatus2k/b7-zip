@@ -36,15 +36,23 @@
 
 use gpui::prelude::*;
 use gpui::{
-    private::anyhow, private::anyhow::Context as _, px, point, AnyView, AnyWindowHandle,
-    App, AppContext, Bounds, Context, ElementId, Entity, FocusHandle, Global,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Render,
-    SharedString, Size, StatefulInteractiveElement, Styled, Subscription, TitlebarOptions,
-    Window, WindowBounds, WindowKind, WindowOptions, div,
+    private::anyhow, private::anyhow::Context as _, px, point, AnyElement, AnyView,
+    AnyWindowHandle, App, AppContext, Bounds, Context, ElementId, Entity, FocusHandle, Global,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, Render,
+    SharedString, Size, StyleRefinement, Styled,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowKind,
+    WindowOptions, div,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Sizable as _, TITLE_BAR_HEIGHT, TitleBar};
+use gpui_kit::component::{
+    ActiveTheme, Icon, Sizable as _, StyledExt as _, TITLE_BAR_HEIGHT, TitleBar, h_flex,
+};
+
+/// The fixed bar matches the kit `TitleBar`'s leading inset (its Windows
+/// value is crate-private upstream).
+const HOSTED_BAR_LEFT_PADDING: Pixels = px(12.);
 
 /// Placement and platform properties of a hosted window. Everything not
 /// modeled here goes through [`HostedOptions::with_window_options`], which
@@ -67,13 +75,22 @@ pub struct HostedOptions {
     resizable: bool,
     minimizable: bool,
     movable: bool,
+    /// `WindowKind::Dialog` (default): the platform opens the window as a
+    /// modal dialog over the active window — the parent is disabled until
+    /// the window closes, so nothing behind it can steal focus or spawn a
+    /// duplicate. `false` keeps the window an independent sibling.
+    modal: bool,
+    /// Reopening an already-open hosted window focuses it instead of
+    /// spawning a second one (default on).
+    dedupe: bool,
     min_size: Option<Size<Pixels>>,
     origin: Option<Point<Pixels>>,
     customize: Option<Box<dyn FnOnce(WindowOptions) -> WindowOptions>>,
 }
 
 impl HostedOptions {
-    /// A fixed-size, movable, non-minimizable window centered on the screen.
+    /// A fixed-size, movable, non-minimizable modal dialog window centered
+    /// on the screen.
     pub fn new(title: impl Into<SharedString>, size: Size<Pixels>) -> Self {
         Self {
             title: title.into(),
@@ -81,10 +98,37 @@ impl HostedOptions {
             resizable: false,
             minimizable: false,
             movable: true,
+            modal: true,
+            dedupe: true,
             min_size: None,
             origin: None,
             customize: None,
         }
+    }
+
+    /// Keeps the window an independent sibling instead of a platform modal
+    /// dialog: panels and viewers that outlive a single decision (jobs,
+    /// properties, change list) open with this.
+    pub fn non_modal(mut self) -> Self {
+        self.modal = false;
+        self
+    }
+
+    /// Whether the window opens as a platform modal dialog.
+    pub fn is_modal(&self) -> bool {
+        self.modal
+    }
+
+    /// Opens a second window with the same title even though one is already
+    /// open. Default off: reopening focuses the existing window.
+    pub fn allow_duplicate(mut self) -> Self {
+        self.dedupe = false;
+        self
+    }
+
+    /// Whether an already-open window with the same title is reused.
+    pub fn deduplicates(&self) -> bool {
+        self.dedupe
     }
 
     /// Sets the window title, shown in the window's own bar.
@@ -177,16 +221,26 @@ impl HostedOptions {
             Some(at) => Bounds::new(at, self.size),
             None => Bounds::centered(None, self.size, cx),
         };
+        // A non-resizable dialog window has nothing for the min/max
+        // buttons to do; the platform would keep honoring the window
+        // styles (or the buttons would be dead), so both are dropped and
+        // the shell draws the chrome without them.
+        let minimizable = self.minimizable && self.resizable;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar_options(self.title)),
+            kind: if self.modal {
+                WindowKind::Dialog
+            } else {
+                WindowKind::Normal
+            },
             // Hosted renders gpui_kit's `TitleBar`, which moves the window
             // itself via `start_window_move`, so the shell must claim the
             // custom title bar (macOS only; see `TitleBar::window_options`).
             app_owns_titlebar_drag: true,
             is_movable: self.movable,
             is_resizable: self.resizable,
-            is_minimizable: self.minimizable,
+            is_minimizable: minimizable,
             window_min_size: self.min_size,
             ..Default::default()
         };
@@ -252,12 +306,18 @@ impl HostedWindowExt for App {
 }
 
 /// A window whose content is one component. Escape closes it; the title bar
-/// is gpui_kit's [`TitleBar`], so drag, double click and the window controls
-/// behave like the rest of the suite.
+/// is gpui_kit's [`TitleBar`] (which carries the min/max/close chrome), so
+/// drag, double click and the window controls behave like the rest of the
+/// suite. A non-resizable window has no min/max to offer: its chrome is a
+/// plain draggable bar with a close button, mirroring how a modal dialog
+/// window looks.
 pub struct Hosted<T> {
     /// The component the window shows.
     content: T,
     title: SharedString,
+    /// Whether the window was opened resizable; the title bar chrome
+    /// follows it (a fixed-size window shows no min/max buttons).
+    resizable: bool,
     focus: FocusHandle,
     /// The window's outermost scope keeps the focus whenever the focused
     /// element leaves the tree, so Escape keeps working. Owned here
@@ -267,10 +327,11 @@ pub struct Hosted<T> {
 }
 
 impl<T> Hosted<T> {
-    pub(crate) fn new(content: T, title: SharedString, focus: FocusHandle) -> Self {
+    pub(crate) fn new(content: T, title: SharedString, resizable: bool, focus: FocusHandle) -> Self {
         Self {
             content,
             title,
+            resizable,
             focus,
             _focus_restorer: None,
         }
@@ -305,6 +366,7 @@ impl<T: 'static> Hosted<T> {
 impl<T: IntoElement + Clone + 'static> Render for Hosted<T> {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.content.clone();
+        let title = self.title.clone();
 
         let theme = cx.theme();
 
@@ -322,15 +384,108 @@ impl<T: IntoElement + Clone + 'static> Render for Hosted<T> {
                     window.remove_window();
                 }
             })
+            // The kit TitleBar draws the platform's full control set
+            // (min/max/close); only a resizable window has all three to
+            // offer. A fixed-size window gets the plain bar: drag region,
+            // title, close.
             .child(
-                TitleBar::new().child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.foreground)
-                        .child(self.title.clone()),
-                ),
+                if self.resizable {
+                    TitleBar::new()
+                        .child(div().text_xs().text_color(theme.foreground).child(title))
+                        .into_any_element()
+                } else {
+                    HostedFixedBar::new()
+                        .child(div().text_xs().text_color(theme.foreground).child(title))
+                        .into_any_element()
+                },
             )
             .child(content)
+    }
+}
+
+/// The fixed-size window's title bar: one draggable lane with the title and
+/// a close button, no min/max (a fixed-size window has neither to honor).
+/// Platform-native where possible: the drag lane and close button claim
+/// their [`WindowControlArea`]s, which Windows answers directly; Linux and
+/// macOS fall back to click handlers (`start_window_move` / zoom guard).
+#[derive(IntoElement)]
+struct HostedFixedBar {
+    style: StyleRefinement,
+    children: Vec<AnyElement>,
+}
+
+impl HostedFixedBar {
+    fn new() -> Self {
+        Self {
+            style: StyleRefinement::default(),
+            children: Vec::new(),
+        }
+    }
+}
+
+impl ParentElement for HostedFixedBar {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl Styled for HostedFixedBar {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for HostedFixedBar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let is_windows = cfg!(target_os = "windows");
+        let is_linux = cfg!(target_os = "linux");
+
+        div().flex_shrink_0().child(
+            h_flex()
+                .id("hosted-fixed-bar")
+                .justify_between()
+                .h(TITLE_BAR_HEIGHT)
+                .pl(HOSTED_BAR_LEFT_PADDING)
+                .border_b_1()
+                .border_color(theme.title_bar_border)
+                .bg(theme.title_bar)
+                .refine_style(&self.style)
+                .when(is_linux, |bar| {
+                    bar.on_double_click(|_, window, _| window.zoom_window())
+                })
+                .child(
+                    h_flex()
+                        .id("hosted-fixed-bar-drag")
+                        .h_full()
+                        .flex_1()
+                        .overflow_hidden()
+                        .when(is_windows, |lane| {
+                            lane.window_control_area(WindowControlArea::Drag)
+                        })
+                        .when(is_linux, |lane| lane.on_click(|_, window, _| window.start_window_move()))
+                        .children(self.children),
+                )
+                .child(
+                    div()
+                        .id("hosted-fixed-bar-close")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(TITLE_BAR_HEIGHT)
+                        .h_full()
+                        .flex_shrink_0()
+                        .text_color(theme.foreground)
+                        .hover(|style| style.bg(theme.danger).text_color(theme.danger_foreground))
+                        .when(is_windows, |close| {
+                            close.window_control_area(WindowControlArea::Close)
+                        })
+                        .when(!is_windows, |close| {
+                            close.on_click(|_, window, _| window.remove_window())
+                        })
+                        .child(Icon::new(IconName::WindowClose).small()),
+                ),
+        )
     }
 }
 
@@ -347,26 +502,90 @@ fn open_hosted<T: IntoElement + Clone + 'static>(
     open_hosted_with(options, content, cx)
 }
 
+/// Live hosted windows, keyed by the title they opened under. Reopening a
+/// title that is already on screen focuses the existing window instead of
+/// spawning a duplicate; the entry carries the shell entity erased, so the
+/// reuse path can answer with the caller's own `Entity<Hosted<T>>` (a
+/// title opened with a different content type answers "not found" — the
+/// downcast fails and the second window opens normally).
+#[derive(Default)]
+struct HostedWindows {
+    entries: Vec<(SharedString, AnyWindowHandle, gpui::AnyEntity)>,
+}
+
+impl Global for HostedWindows {}
+
+impl HostedWindows {
+    /// The open window that went by `title`, if any. Dead entries of closed
+    /// windows are pruned on the way (the open-window set is the registry's
+    /// cleanup pass); the read degrades to "not found" when no hosted
+    /// window has been opened yet.
+    fn find(title: &SharedString, cx: &mut App) -> Option<(AnyWindowHandle, gpui::AnyEntity)> {
+        let open = cx.windows();
+        let registry = cx.default_global::<HostedWindows>();
+        registry
+            .entries
+            .retain(|(_, handle, _)| open.contains(handle));
+        registry
+            .entries
+            .iter()
+            .rev()
+            .find(|(entry_title, ..)| entry_title == title)
+            .map(|(_, handle, entity)| (*handle, entity.clone()))
+    }
+
+    fn insert(
+        title: SharedString,
+        handle: AnyWindowHandle,
+        entity: gpui::AnyEntity,
+        cx: &mut App,
+    ) {
+        cx.default_global::<HostedWindows>()
+            .entries
+            .push((title, handle, entity));
+    }
+}
+
 /// Opens `content` in a window placed and shaped by `options`, routed
 /// through `gpui_kit::open_window` so the window carries a gpui-kit base
-/// `Root` (mandate D2); the shell owns its chrome below that.
+/// `Root` (mandate D2); the shell owns its chrome below that. A title that
+/// is already open (same content type) focuses that window and answers
+/// with its handle and shell; the given `content` is dropped (nothing else
+/// holds it). A title held by a window of a different content type opens
+/// normally — the erased shell does not downcast to this `T`.
 fn open_hosted_with<T: IntoElement + Clone + 'static>(
     options: HostedOptions,
     content: T,
     cx: &mut App,
 ) -> anyhow::Result<(AnyWindowHandle, Entity<Hosted<T>>)> {
     let title = options.title().clone();
+
+    if options.deduplicates()
+        && let Some((handle, entity)) = HostedWindows::find(&title, cx)
+        && let Ok(reused) = entity.downcast::<Hosted<T>>()
+    {
+        log::info!("hosted window: reusing open {title}");
+        handle.update(cx, |_, window, _| window.activate_window())?;
+        return Ok((handle, reused));
+    }
+
+    let resizable = options.is_resizable();
+    let dedupe = options.deduplicates();
     let window_options = options.into_window_options(cx);
 
     let (handle, hosted) = gpui_kit::open_window(window_options, cx, |window, cx| {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let hosted = cx.new(|_| Hosted::new(content, title.clone(), focus.clone()));
+        let hosted =
+            cx.new(|_| Hosted::new(content, title.clone(), resizable, focus.clone()));
         // Mandate G1: subscriptions live outside render — the open builder
         // is the one place with both `Window` and the new entity's context.
         hosted.update(cx, |hosted, cx| hosted.watch_focus_lost(window, cx));
         hosted
     })?;
+    if dedupe {
+        HostedWindows::insert(title.clone(), handle, hosted.clone().into_any(), cx);
+    }
     log::info!("hosted window: opened {title}");
     Ok((handle, hosted))
 }
@@ -642,6 +861,8 @@ mod tests {
             .with_title("Preferences")
             .resizable(true)
             .minimizable(true)
+            .non_modal()
+            .allow_duplicate()
             .with_min_size(size(px(300.0), px(280.0)))
             .at(point(px(20.0), px(40.0)));
 
@@ -650,6 +871,8 @@ mod tests {
         assert!(options.is_resizable());
         assert!(options.is_minimizable());
         assert!(options.is_movable());
+        assert!(!options.is_modal());
+        assert!(!options.deduplicates());
         assert_eq!(options.min_size(), Some(size(px(300.0), px(280.0))));
 
         let defaults = HostedOptions::new("About", size(px(420.0), px(360.0)));
@@ -657,7 +880,48 @@ mod tests {
         assert!(!defaults.is_resizable());
         assert!(!defaults.is_minimizable());
         assert!(defaults.is_movable());
+        // Default shape: a platform-modal dialog, deduplicated by title.
+        assert!(defaults.is_modal());
+        assert!(defaults.deduplicates());
         assert_eq!(defaults.min_size(), None);
+    }
+
+    /// The seam's defaults land in the platform options: modal →
+    /// `WindowKind::Dialog`; the title registry answers a second open with
+    /// the first window's shell instead of spawning a duplicate.
+    #[gpui::test]
+    fn hosted_options_shape_the_window(cx: &mut TestAppContext) {
+        cx.update(|cx| kit_init(cx));
+        #[derive(Clone)]
+        struct Body;
+        impl Render for Body {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                test_div().track_focus(&cx.focus_handle()).child("body")
+            }
+        }
+        let (_, first) = cx.update(|cx| {
+            let body = cx.new(|_| Body);
+            open_hosted_with(
+                HostedOptions::new("shape-dialog", size(px(320.0), px(200.0))),
+                body,
+                cx,
+            )
+            .expect("open dialog")
+        });
+        let (_, second) = cx.update(|cx| {
+            let body = cx.new(|_| Body);
+            open_hosted_with(
+                HostedOptions::new("shape-dialog", size(px(320.0), px(200.0))),
+                body,
+                cx,
+            )
+            .expect("reuse dialog")
+        });
+        assert_eq!(
+            first.entity_id(),
+            second.entity_id(),
+            "reopening reuses the open window"
+        );
     }
 
     #[test]
