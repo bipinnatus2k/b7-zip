@@ -34,10 +34,11 @@ visible copy is hardcoded Chinese.
 ## Project overview
 
 **Bit7zFM** — a 7-Zip/WinRAR-class archive manager for Windows. It is built on
-GPUI (the `gpui-pre` snapshot of zed's GPUI, currently 0.3.10) through the
-`gpui-kit` umbrella crate (0.8.1), with `ely_core` (0.2.0) as a second component
-family, and on the bit7z C++ library through a hand-written FFI bridge. Rust
-workspace, edition 2024, resolver 3.
+GPUI (the `gpui-pre` snapshot of zed's GPUI, currently 0.3.12) through the
+`gpui-kit` umbrella crate (0.9.1), with `ely_core` (0.3.0, pinned to the
+upstream git `main` by revision until a matching crates.io release lands) as a
+second component family, and on the bit7z C++ library through a hand-written
+FFI bridge. Rust workspace, edition 2024, resolver 3.
 
 Architecture truth for agents: this file, `CONTEXT.md` (domain vocabulary), and
 `docs/adr/`. `README.md` is user-facing and its crate table is not a substitute
@@ -320,11 +321,14 @@ and D-Q5: mandate §4):
   originals.
 - The gpui-pre family moves together: `gpui`, `gpui_macros`, `gpui_platform`,
   `gpui_util`, `collections`, `zlog`, `ztracing`, and `ztracing_macro` are
-  currently 0.3.10. Upgrade them as one set and refresh `Cargo.lock`; do not
+  currently 0.3.12. Upgrade them as one set and refresh `Cargo.lock`; do not
   leave one member on an older snapshot.
-- `gpui-kit` is 0.8.1 with the `assets` + `component` features. `ely-core` is
-  0.2.0 and expects gpui-pre 0.3.10; keep the pair compatible when bumping
-  either.
+- `gpui-kit` is 0.9.1 with the `assets` + `component` features and pins
+  gpui-pre `=0.3.12` exactly. `ely-core` comes from the Ely-GPUI-Components
+  git `main` pinned by rev (0.3.0, also gpui-pre `=0.3.12`) because the
+  crates.io 0.2.0 still pins `=0.3.10`; the three sets are only compatible as
+  a trio. Switch `ely-core` back to crates.io once an ely release targeting
+  the current gpui-pre snapshot is published.
 - Workspace crates set `[lints] workspace = true`; workspace clippy denies
   `dbg_macro` and `todo` and allows the `style` group. Don't relax these
   per-crate.
