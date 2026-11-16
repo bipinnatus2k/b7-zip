@@ -1,35 +1,43 @@
 ---
 title: History
-description: 用于应用状态的浏览器式导航轨迹和分组 undo/redo 事务。
+description: Browser-style navigation trails and grouped undo/redo transactions for application state.
 order: 7
 ---
 
 # History
 
-`History<T>` 与 `UndoHistory<T>` 分别保存两种不同的应用状态。两者都不持有 GPUI 状态，且都由调用方把返回的值应用到模型；但它们的操作含义不同：
+`History<T>` and `UndoHistory<T>` keep two different kinds of application state. Both are independent of GPUI and leave applying a returned value to the caller, but their operations intentionally have different meanings:
 
-- `History<T>` 是浏览器式的线性导航轨迹，支持后退和前进。
-- `UndoHistory<T>` 将改动记录为 undo 事务，并能把多个改动合成一次用户操作。
+- `History<T>` is a browser-style linear trail of locations, with back and forward navigation.
+- `UndoHistory<T>` records changes as undo transactions, including changes grouped into one user action.
 
-## 引入
+## Import
 
 ```rust
 use gpui_kit::base::{History, UndoHistory};
 ```
 
-## 如何选择
+## Which one to use
 
-应根据状态的含义选择类型，而不是根据操作它的 UI 命令名称选择：
+Choose the type from the meaning of the state, not from the names of the UI
+commands that operate on it:
 
-- 当每个条目表示一个位置，后退或前进需要返回到达的位置，并且必须保留当前根条目时，使用 `History<T>`。
-- 当每个条目表示一项可逆改动，并且 undo 或 redo 需要返回一次用户事务中的全部改动时，使用 `UndoHistory<T>`。
-- 当分组依赖比时间或显式边界更丰富的领域语义时，使用领域专用的管理器。例如 Input 使用私有事务管理器来理解输入、删除、选择区和 IME 组合输入。
+- Use `History<T>` when each entry is a location and moving backward or
+  forward returns the location reached. The current root must remain available.
+- Use `UndoHistory<T>` when each entry is a reversible change and undo or redo
+  must return every change in one user transaction.
+- Use a domain-specific manager when grouping depends on richer semantics than
+  time or explicit boundaries. The Input component, for example, has a private
+  transaction manager that understands typing, deletion, selection, and IME
+  composition.
 
-在 gpui-component 内部，`NavStack` 使用 `History<NavEntry>` 进行页面导航；`UndoHistory` 供任何需要分组撤销 / 重做的状态使用；Input 则有意保留其专用的私有 undo manager。
+Within gpui-component, `NavStack` uses `History<NavEntry>` for page navigation,
+and `UndoHistory` is available to any state that wants grouped undo and redo.
+Input deliberately keeps its specialized private undo manager.
 
-## `History`：导航轨迹
+## `History`: a navigation trail
 
-每到一个位置就 push 一条。当前条目是轨迹中的最后一个值。例如访问完 `A -> B -> C` 后，当前是 `C`；后退会返回新的当前条目 `B`：
+Push every location the user visits. The current entry is the last value in the trail. For example, after visiting `A -> B -> C`, `C` is current and going back returns the new current entry, `B`:
 
 ```rust
 let mut history = History::new();
@@ -41,53 +49,53 @@ assert_eq!(history.back(), Some("B"));
 assert_eq!(history.current(), Some(&"B"));
 ```
 
-`back()` 不会越过根条目，到根时返回 `None`。`forward()` 会恢复最近一个此前离开的条目。后退后再 push 新条目会丢弃前进分支，和浏览器打开新页面时的行为相同。`max_entries` 限制从根到当前的活动条目：降低上限会立即删除最旧的多余活动条目；达到上限时前进，会先删除最旧的活动条目，再恢复下一个条目。
+`back()` never moves past the root entry; it returns `None` there. `forward()` restores the nearest entry that was left behind. Pushing a new entry after going back drops that forward branch, just as a browser does after opening a new page. `max_entries` bounds the root-to-current entries: lowering it removes the oldest active entries immediately, and moving forward at the limit removes the oldest active entry before restoring the next one.
 
-`entries()` 按从根到当前条目的顺序迭代。完整的 `A -> B -> C` 轨迹会依次得到 `A`、`B`、`C`；`entries().rev()` 则得到 `C`、`B`、`A`。`forward_entries()` 从最近的前进条目到最远的前进条目迭代。用 `retain` 删除已失效的位置，用 `replace_current` 原地更新当前的位置，用 `remove_current` 删除当前条目而不丢弃前进分支。
+`entries()` iterates from the root to the current entry. With the full `A -> B -> C` trail, it yields `A`, `B`, then `C`; `entries().rev()` yields `C`, `B`, then `A`. `forward_entries()` iterates from the nearest forward entry to the furthest. Use `retain` to remove invalid locations, `replace_current` to update the current location in place, and `remove_current` to remove it without discarding the forward branch.
 
-| 方法                                         | 作用                                               |
-| -------------------------------------------- | -------------------------------------------------- |
-| `new()`                                      | 创建空轨迹。`max_entries` 默认是 1000。            |
-| `max_entries(n)`                             | 限制从根到当前的条目数，并立即删除最旧的多余条目。 |
-| `push(entry)`                                | 让 `entry` 成为当前条目，并丢弃前进分支。          |
-| `back()`、`forward()`                        | 在轨迹中移动，返回移动后的当前条目。               |
-| `current()`                                  | 返回当前条目。                                     |
-| `can_back()`、`can_forward()`                | 判断对应方向是否可以移动。                         |
-| `entries()`、`forward_entries()`             | 按导航顺序迭代当前轨迹和前进分支。                 |
-| `replace_current(entry)`、`remove_current()` | 更新或删除当前条目。                               |
-| `retain(keep)`、`clear()`                    | 从两侧删除不保留的条目，或清空轨迹。               |
+| Method                                       | Does                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------- |
+| `new()`                                      | Creates an empty trail. `max_entries` defaults to 1000.                         |
+| `max_entries(n)`                             | Caps root-to-current entries and immediately removes the oldest excess entries. |
+| `push(entry)`                                | Makes `entry` current and drops the forward branch.                             |
+| `back()`, `forward()`                        | Move through the trail and return the resulting current entry.                  |
+| `current()`                                  | Returns the current entry.                                                      |
+| `can_back()`, `can_forward()`                | Report whether movement in that direction is available.                         |
+| `entries()`, `forward_entries()`             | Iterate the current trail and forward branch in navigation order.               |
+| `replace_current(entry)`, `remove_current()` | Update or remove the current entry.                                             |
+| `retain(keep)`, `clear()`                    | Remove rejected entries from both sides, or empty the trail.                    |
 
-## `UndoHistory`：分组 undo 与 redo
+## `UndoHistory`: grouped undo and redo
 
-每次需要由应用回退的改动都 push 一条。要把一次拖拽作为一项可撤销操作，请显式地把它的所有更新分组。`undo()` 以最新在前的顺序返回一个组里的改动，确保最近的改动先被回退；`redo()` 按最旧在前的顺序返回同一组，以原始顺序重新应用：
+Push a value for each change your application must reverse. To make a drag one undoable action, explicitly group all of its updates. `undo()` returns the group's changes newest first so the most recent change is reverted first; `redo()` returns the same group oldest first so it is applied in its original order:
 
 ```rust
 let mut history = UndoHistory::new();
 history.start_grouping();
-history.push("从 x=0 移到 x=10");
-history.push("从 x=10 移到 x=20");
+history.push("move from x=0 to x=10");
+history.push("move from x=10 to x=20");
 history.end_grouping();
 
 assert_eq!(
     history.undo(),
-    Some(vec!["从 x=10 移到 x=20", "从 x=0 移到 x=10"]),
+    Some(vec!["move from x=10 to x=20", "move from x=0 to x=10"]),
 );
 assert_eq!(
     history.redo(),
-    Some(vec!["从 x=0 移到 x=10", "从 x=10 移到 x=20"]),
+    Some(vec!["move from x=0 to x=10", "move from x=10 to x=20"]),
 );
 ```
 
-对于边界不明确的改动，`group_interval` 会把时间间隔足够短的连续 push 合成一个事务。成功 undo 或 redo 会结束这段定时分组窗口，下一次 push 会创建新事务。显式分组与此独立：只要显式分组仍在进行，push 就会继续追加到当前事务，包括刚完成 undo 之后。新的 push 会清空 redo 事务。回放改动时，用 `set_ignoring(true)` 防止回放本身被再次记录。
+For changes whose boundary is not explicit, `group_interval` combines consecutive pushes close enough in time. A successful undo or redo ends that timed grouping window, so the next push starts a new transaction. Explicit grouping is separate: while it is active, a push still appends to the current transaction, including after an undo. A new push clears redo transactions. While replaying changes, use `set_ignoring(true)` to prevent the replay itself from being recorded.
 
-| 方法                                  | 作用                                                                                                         |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `new()`                               | 创建空 undo 历史。`max_undos` 默认是 1000。                                                                  |
-| `max_undos(n)`                        | 限制 undo 事务数并立即删除最旧的多余事务；redo 也会遵守该上限。                                              |
-| `group_interval(duration)`            | 将相隔很近的连续 push 合并为一个事务。                                                                       |
-| `start_grouping()`、`end_grouping()`  | 让后续 push 追加到当前事务；结束分组会停止这种显式追加行为。和上例一样，空历史中的第一个 push 会创建该事务。 |
-| `push(change)`                        | 在当前或一个新事务中记录改动，并清空 redo。                                                                  |
-| `undo()`、`redo()`                    | undo 时最新改动在前，redo 时最旧改动在前地返回最新事务。                                                     |
-| `can_undo()`、`can_redo()`            | 判断是否有可用事务。                                                                                         |
-| `set_ignoring(bool)`、`is_ignoring()` | 控制是否记录 push。                                                                                          |
-| `clear()`                             | 清空 undo 与 redo 事务。                                                                                     |
+| Method                                | Does                                                                                                                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new()`                               | Creates an empty undo history. `max_undos` defaults to 1000.                                                                                                                                        |
+| `max_undos(n)`                        | Caps undo transactions and immediately removes the oldest excess transactions. Redo preserves this cap.                                                                                             |
+| `group_interval(duration)`            | Groups consecutive nearby pushes into one transaction.                                                                                                                                              |
+| `start_grouping()`, `end_grouping()`  | Make subsequent pushes append to the current transaction; ending grouping stops that explicit append behavior. On an empty history, as in the example above, the first push starts the transaction. |
+| `push(change)`                        | Records a change in the current or a new transaction and clears redo.                                                                                                                               |
+| `undo()`, `redo()`                    | Return the latest transaction newest-first for undo, oldest-first for redo.                                                                                                                         |
+| `can_undo()`, `can_redo()`            | Report whether a transaction is available.                                                                                                                                                          |
+| `set_ignoring(bool)`, `is_ignoring()` | Control whether pushes are recorded.                                                                                                                                                                |
+| `clear()`                             | Empties undo and redo transactions.                                                                                                                                                                 |

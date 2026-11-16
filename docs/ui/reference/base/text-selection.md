@@ -1,69 +1,273 @@
 ---
 title: Text Selection
-description: 在多个自绘文本参与者之间实现窗口级文本选择。
+description: Add native window-level text selection to plain text and custom GPUI participants.
 order: 3
+example: text-selection
+exampleKind: base
 ---
 
 # Text Selection
 
-`gpui-base` 的文本选择基础设施允许一次拖拽跨越多个独立绘制的文本块，同时保留每个参与者自己的布局与绘制逻辑。它适合文档、消息流和其他由多个自定义元素组成、但用户期望像连续文本一样选择的界面。
+`gpui-base` provides window-level text selection for ordinary GPUI participants. It coordinates pointer gestures, Shift-click extension, selection across multiple text elements, copying, scrolling, scopes, and multi-window lifetime without prescribing how text is laid out or highlighted.
 
-## 开始使用
+Use it when you render text with `StyledText`, `TextLayout`, a virtualized document, or another custom GPUI `Element`.
 
-核心由窗口级 `TextSelectionState`、稳定的 `SelectableTextHandle`、prepaint 阶段注册的几何信息，以及把全局选择投影到各文本 run 的辅助 API 组成。
+## Get started
 
-## 工作方式
+To add text selection to a custom GPUI participant, connect its layout and paint lifecycle to the window selection state as shown below.
 
-每个参与者在 prepaint 时报告文本、屏幕几何和逻辑顺序。窗口状态根据指针锚点与当前点计算跨参与者的选择区间；绘制时，各参与者只查询落在自身范围内的切片并绘制选中背景。状态更新发生在事件回调中，不在 `render` 中写入。
+A selectable window has three roles:
 
-## 安装窗口元素
+1. One `TextSelectionLayer` element owns the selection state and window pointer handlers.
+2. Each independently selectable text participant owns a stable `TextSelectionHandle`.
+3. During rendering, the participant registers current geometry and projects the resulting snapshot onto laid-out `TextSelectionRun`s.
 
-在窗口内容的稳定外层安装选择宿主，使它能够接收拖拽、释放和复制操作。宿主应覆盖所有需要共同选择的参与者，但不应改变它们的布局或样式。
+<img src="/text-selection-flow.svg" alt="Pointer gestures flow through the TextSelectionLayer element into window state. A participant registers a TextSelectionHandle and geometry, receives a snapshot, projects text runs into byte ranges, paints highlights, and contributes copied text." />
 
-## 创建稳定句柄
+### Key parts
 
-每个参与者的 `SelectableTextHandle` 应保存在 entity 中或由稳定数据键派生。不要在每次渲染时创建新身份，否则拖拽途中重绘会丢失锚点、逻辑顺序或选择投影。
+| API                         | Lifetime                        | Purpose                                                                       |
+| --------------------------- | ------------------------------- | ----------------------------------------------------------------------------- |
+| `TextSelectionLayer`        | Once per window                 | Installs window-level pointer handling and selection state.                   |
+| `TextSelection`             | Static API                      | Queries and controls the window selection.                                    |
+| `TextSelectionHandle`       | Once per selectable participant | Identifies the participant and stores its callbacks and projected selection.  |
+| `TextSelectionRegistration` | Recreated each rendered frame   | Reports the current hitbox, bounds, scroll offset, scope, and document order. |
+| `TextSelectionRun`          | Recreated during paint          | Describes laid-out text for projection to a UTF-8 byte range.                 |
+| `TextSelectionProjection`   | Returned by `update_runs`       | Pairs each submitted run with its selected byte range.                        |
+| `TextSelectionSnapshot`     | Produced when selection changes | Describes the participant's endpoints and coverage.                           |
+| `TextSelectionEvent`        | Emitted to subscribers          | Reports selection changes, clearing, and auto-scroll requests.                |
+| `TextSelectionContentKey`   | Stable content identity         | Identifies virtualized content at a selection endpoint.                       |
 
-## 在 prepaint 注册几何
+The complete flow is:
 
-文本最终布局完成后注册边界、行与字符位置。注册顺序必须与用户看到和辅助技术读取的逻辑顺序一致。动态插入、删除或移动参与者时，用稳定身份更新对应记录。
+1. Retain one `TextSelectionLayer` element at the window root.
+2. Create one `TextSelectionHandle` for each independently selectable participant.
+3. During prepaint, call `TextSelectionHandle::register` with a `TextSelectionRegistration`.
+4. During paint, pass laid-out `TextSelectionRun`s to `TextSelectionHandle::update_runs`.
+5. Paint each returned byte range behind its glyphs.
+6. Read or clear the window selection through `TextSelection`.
 
-## 把选择投影到文本 run
+The installed layer also provides familiar multi-click behavior: double-click selects a word using the same boundary rules as `Input`, while triple-click and later clicks select the newline-delimited logical line. A drag that continues the click, or a Shift-click after it, extends the selection by whole words or lines and keeps the first one selected.
 
-绘制各 run 前查询当前窗口选择，取得与本地文本相交的字节或字符范围，再把范围转换为文本系统需要的高亮几何。注意 UTF-8 边界，不要把字节偏移当作字符索引。
+The window state belongs to the retained `TextSelectionLayer` element. Handles and callbacks never receive or own that internal state.
 
-## 完整 Rust 示例
+## How it works
+
+`gpui-base` owns gesture coordination and range projection. The application remains responsible for layout and painting across the participant seam:
+
+<img src="/text-selection-architecture.svg" alt="GPUI Base owns gestures, window selection state, snapshots, and range projection. The application owns the selection handle, geometry, text runs, painting, and copying." />
+
+## Install the window element
+
+Add one `TextSelectionLayer` as the first child of the window root:
+
+```rust
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Render, Window};
+use gpui_kit::base::TextSelectionLayer;
+
+impl Render for AppView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(TextSelectionLayer)
+            .child(self.content.clone())
+    }
+}
+```
+
+`TextSelectionLayer` is a zero-sized element. Keep it first and mount only one per window. Calling `TextSelection::activate_scope` before the first prepaint stores the scope until the layer binds its window state.
+
+## Create a stable handle
+
+Create one handle for the semantic lifetime of the participant. Do not create a new handle every frame.
+
+```rust
+use gpui_kit::{Context, Subscription, Window};
+use gpui_kit::base::TextSelectionHandle;
+
+struct DocumentView {
+    selection: TextSelectionHandle,
+    _selection_refresh: Subscription,
+}
+
+impl DocumentView {
+    fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+        let selection = TextSelectionHandle::new("", cx);
+        let selection_refresh = selection.refresh_window_on_change(window, cx);
+
+        Self {
+            selection,
+            _selection_refresh: selection_refresh,
+        }
+    }
+}
+```
+
+`refresh_window_on_change` redraws only the owning window when this handle's selection changes. Retain the returned subscription for as long as the participant is rendered, or explicitly call `.detach()` when the subscription should live for the rest of the participant entity's lifetime. Use `subscribe` instead when the participant needs events or more targeted invalidation.
+
+The `fallback_copy_text` passed to `TextSelectionHandle::new` is used until the participant projects laid-out runs or supplies custom copy behavior. Use `set_fallback_copy_text` to replace it.
+
+## Register geometry during prepaint
+
+Call `TextSelectionHandle::register(registration, window, cx)` once per rendered frame, after the handle's bounds and hitbox are known:
+
+```rust
+use gpui_kit::{Bounds, Hitbox, Pixels, Window};
+use gpui_kit::base::TextSelectionRegistration;
+
+fn register_selection(
+    handle: &TextSelectionHandle,
+    hitbox: Hitbox,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    handle.register(
+        TextSelectionRegistration::new(hitbox, bounds)
+            .with_document_order(0)
+            .with_text_bounds(vec![bounds]),
+        window,
+        cx,
+    );
+}
+```
+
+- `bounds` is the participant's content viewport in window coordinates.
+- `text_bounds` contains the visible glyph-bearing areas. Blank-only drags do not start a text selection.
+- `document_order` provides stable ordering between participants for cross-participant selection and copy. Do not derive semantic order from a `HashMap` or accidental paint order.
+- `with_scroll_offset` maps window points into scrolled content coordinates.
+- `with_scope` assigns an explicit opaque scope. A surrounding `.text_selection_scope(scope)` builder overrides it while that subtree renders.
+
+Handles not registered in the current frame stop participating automatically.
+
+## Project selection onto text runs
+
+In paint, call `TextSelectionHandle::update_runs` with laid-out runs containing the exact text used to create each `TextLayout`. It returns a `TextSelectionProjection` containing UTF-8-safe byte ranges:
+
+```rust
+use gpui_kit::{Bounds, Pixels, SharedString, TextLayout};
+use gpui_kit::base::TextSelectionRun;
+
+fn selected_range(
+    handle: &TextSelectionHandle,
+    text: SharedString,
+    layout: TextLayout,
+    bounds: Bounds<Pixels>,
+    cx: &mut gpui_kit::App,
+) -> Option<std::ops::Range<usize>> {
+    handle
+        .update_runs(
+            &[TextSelectionRun::new(text, layout, bounds)
+                .with_document_order(0)],
+            cx,
+        )
+        .ranges()
+        .iter()
+        .next()
+        .and_then(|range| range.clone())
+}
+```
+
+Paint the returned range behind the glyphs, then paint the text normally. Wrapped selections need three kinds of highlight geometry: the remainder of the first line, full-width middle lines, and the prefix of the last line.
+
+For multiple runs, give each run a stable `document_order`. Input order is preserved in `projection.ranges()` so each range can be paired with its original layout; document order is used when composing copied text.
+
+The [shared Text Selection showcase](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/text_selection.rs) is the complete runnable example used by both the native command and the live Rust/WASM preview above:
 
 ```bash
 cargo run -p gpui-base-examples -- text-selection
 ```
 
-<<< ../../../crates/base/examples/showcase/components/text_selection.rs{rust}
+## Complete Rust example
 
-## 查询与控制窗口选择
+<<< ../../crates/base/examples/showcase/components/text_selection.rs{rust}
 
-应用可以读取当前选中文本、主动清除选择，并把复制命令连接到窗口状态。程序化更新后调用 `cx.notify()`，让所有受影响参与者重绘。
+## Query and control the window selection
 
-双击选中单词，单词边界规则与 `Input` 相同；三击及更多次点击选中以换行分隔的逻辑行。双击或三击后不松开继续拖动，或之后按住 Shift 点击，选区会按整词或整行扩展，并保留最初选中的单词或行。
+Use `TextSelection` associated functions to read or mutate the window selection. No extension trait import is required:
 
-### 触摸选择
+```rust
+use gpui_kit::base::TextSelection;
 
-在参与者上长按会选中手指下的单词；抬起手指后，这个选区成为*触摸选区*：两端各带一个拖动 handle，并附带编辑菜单。手势和拖动由 Base 负责；展示层根据 `TextSelectionSnapshot` 之外的 `TouchSelectionSnapshot` 绘制 handle 和菜单，它以窗口坐标提供选区两端的光标行框。
+let has_selection = TextSelection::has_selection(window, cx);
+let text = TextSelection::selected_text(window, cx);
 
-通过 `TextSelection::touch_selection` 读取快照，用 `TextSelection::observe_touch_selection` 在快照变化时重绘；`begin_edge_drag`、`update_edge_drag`、`end_edge_drag` 拖动其中一端，`select_all` 全选被按下的参与者，`close_edit_menu` 在菜单自身的命令执行后关闭菜单。handle 由参与者自己绘制，位于它在绘制顺序中的位置，因此盖住文字的东西也会盖住 handle：在 prepaint 调用 `TextSelectionHandle::prepaint_touch_handles`（插入手指可按的 hitbox），在 paint 末尾、`register` 之后调用 `TextSelectionHandle::paint_touch_handles` 并传入选区颜色；`TextView` 已完成这两步。参与者通过 `TextSelectionRegistration::with_selection_edges` 上报其选区两端的绘制位置。绘制菜单的一方需要在每帧 paint 时调用 `TextSelection::register_touch_ui` 登记菜单 bounds，这样落在菜单上的按压不会清除它所属的选区；GPUI Component 的 `Root` 负责绘制菜单。
+TextSelection::end(window, cx);   // End a drag, preserving its range.
+TextSelection::clear(window, cx); // Clear window and participant-local ranges.
+```
 
-## 高级参与者适配器
+`selected_text` invokes participant copy callbacks only after the window and handle state leases have been released, so a callback may safely read or update selection state.
 
-自定义文本布局可以实现参与者接口，提供命中测试、范围投影和文本提取。适配器应只桥接已有布局数据，避免在指针移动热路径中重新排版或分配大型缓冲区。
+### Touch selection
 
-## 用 scope 隔离模态内容
+A long press on a participant selects the word under the finger, and lifting the finger keeps that selection as a *touch selection*: one that carries a grab handle at each end and an edit menu. Base owns the gesture and the drag; a presentation layer draws the handles and the menu from `TouchSelectionSnapshot`, which holds the caret line box at each end in window coordinates.
 
-Dialog、Sheet 等模态内容应使用独立 scope，避免一次选择跨越背景与前景。模态关闭后恢复原 scope，不要让已卸载参与者留在窗口注册表中。
+```rust
+use gpui_kit::base::{SelectionEdge, TextSelection};
 
-## 集成检查清单
+// Re-render whoever draws the handles when the touch selection changes.
+let subscription = TextSelection::observe_touch_selection(window, cx, |cx| { /* notify */ });
 
-- 窗口只安装一个相应 scope 的选择宿主。
-- 参与者身份和逻辑顺序跨渲染稳定。
-- 只在 prepaint 注册最终几何，并正确处理 UTF-8。
-- 拖拽更新有界，不在 render 中修改状态。
-- 验证跨块拖拽、反向选择、复制、动态内容、滚动和模态隔离。
+if let Some(snapshot) = TextSelection::touch_selection(window, cx) {
+    let start = snapshot.start(); // the caret box before the first selected character
+    let end = snapshot.end();     // the caret box after the last one
+    let menu = snapshot.is_menu_open();
+}
+
+// Drag one end from the finger's position; the other end stays.
+TextSelection::begin_edge_drag(SelectionEdge::End, finger, window, cx);
+TextSelection::update_edge_drag(finger, window, cx);
+TextSelection::end_edge_drag(window, cx);
+
+TextSelection::select_all(window, cx);     // the participant that was pressed
+TextSelection::close_edit_menu(window, cx); // after the menu's own action ran
+```
+
+A participant paints its own handles, where it is in the paint order, so that whatever covers the text covers them too: call `TextSelectionHandle::prepaint_touch_handles` in prepaint (it inserts the hitboxes the finger takes) and `TextSelectionHandle::paint_touch_handles` at the end of paint, after `register`, with the selection color. `TextView` does both. Participants report where their selection ends were painted through `TextSelectionRegistration::with_selection_edges`. Whatever draws the menu must call `TextSelection::register_touch_ui(bounds, window, cx)` with its bounds as it paints, every frame; a press inside a registered surface is then left to that surface instead of clearing the selection it belongs to. `Root` in GPUI Component draws the menu.
+
+## Advanced participant adapters
+
+Plain text usually needs only `refresh_window_on_change` and `update_runs`. Rich or virtualized participants can configure additional behavior directly on the handle:
+
+| Method                     | Use                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `refresh_window_on_change` | Redraw only the owning window when this handle's selection changes.                   |
+| `subscribe`                | Receive `TextSelectionEvent` values for selection changes, clearing, and auto-scroll. |
+| `copy_with`                | Export source text or include virtualized content that is not currently painted.      |
+| `set_fallback_copy_text`   | Replace the participant's fallback copy text.                                         |
+| `resolve_content_key_with` | Attach a stable `TextSelectionContentKey` to an endpoint.                             |
+| `focus_with`               | Focus the participant when a drag begins inside it.                                   |
+| `clear_with`               | Synchronously clear participant-local state when the window selection clears.         |
+| `set_local_selection`      | Report participant-local selection such as select-all.                                |
+
+Callbacks are invoked outside selection-state leases. They may update the participant or query `TextSelection` without causing a reentrant entity borrow.
+
+When `subscribe` receives `TextSelectionEvent::AutoScroll(Some(delta))`, feed that delta into the participant's scrolling loop; `None` stops it. Positive deltas move toward the bottom. The shared showcase demonstrates this with content taller than its viewport.
+
+For a virtualized document, inspect `TextSelectionEvent::SelectionChanged` and use `TextSelectionSnapshot::coverage()`, `window_points()`, and each endpoint's `content_point()` and `content_key()`. Coverage distinguishes a bounded participant from one selected from its start, to its end, or in full, allowing `copy_with` to include unpainted content.
+
+## Isolate modal content with scopes
+
+Only handles in the active `TextSelectionScopeId` participate. Set the active window scope, then mark the corresponding rendered subtree:
+
+```rust
+use gpui_kit::base::{ElementExt as _, TextSelection, TextSelectionScopeId};
+
+let dialog_scope = TextSelectionScopeId::new();
+TextSelection::activate_scope(dialog_scope, window, cx);
+
+let dialog = dialog_content.text_selection_scope(dialog_scope);
+```
+
+Scope stacks are isolated per window and are cleaned up even if a scoped subtree panics while rendering. Changing the active scope clears the previous selection atomically.
+
+## Integration checklist
+
+- Retain one `TextSelectionLayer` element as the first child of each custom window root.
+- Keep each `TextSelectionHandle` stable across renders.
+- Register current geometry every rendered frame.
+- Use explicit document order and window-local scopes.
+- Pass the exact UTF-8 text used by each `TextLayout`.
+- Paint highlights before glyphs.
+- Keep parser, source export, and virtual-document knowledge in the participant.

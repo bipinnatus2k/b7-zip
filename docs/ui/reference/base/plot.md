@@ -1,18 +1,18 @@
 ---
 title: Plot
-description: gpui-base 中的无样式绘图能力：比例尺、图形、坐标轴、Plot element 与 hover 跟踪，可在任意设计系统中构建图表。
+description: Unstyled plotting in gpui-base — scales, shapes, axes, the Plot element, and hover tracking — for building charts in any design system.
 order: 8
 ---
 
 # Plot
 
-`gpui_kit::base::plot` 包含图表中属于行为和几何、而不属于设计的部分：把数据映射成像素的比例尺，把柱、线、面积和圆弧细分成路径的图形，坐标轴、网格和标签，把 [`Plot`] 变成子元素的 element，以及交互式 tooltip 背后的 hover 跟踪。
+`gpui_kit::base::plot` holds the parts of a chart that are behavior and geometry rather than design: scales that map data to pixels, shapes that tessellate bars, lines, areas and arcs, axes, grids and labels, the element that turns a [`Plot`] into a child, and the hover tracking behind an interactive tooltip.
 
-它不选择任何颜色、字体或动效时序。每个图形的填充和描边都由调用方传入，hover 动效则完全取决于样式层投射的配置。GPUI Component 的样式化图表，如 `LineChart`、`BarChart`、`PieChart` 等，都构建在它之上；不使用 GPUI Component 的设计系统也可以基于同一套基础实现自己的图表。
+It chooses no colors, fonts or timing. Every shape takes its fill and stroke from the caller, and hover motion is whatever the styled layer projects. The styled charts of GPUI Component — `LineChart`, `BarChart`, `PieChart` and the rest — are built on it, and a design system that does not use GPUI Component can build its own on the same foundation.
 
-GPUI Component 以 `gpui_kit::component::plot` 原样重新导出这个模块，已有的导入路径无需修改。
+GPUI Component re-exports this module unchanged as `gpui_kit::component::plot`, so existing imports keep working.
 
-## 导入
+## Import
 
 ```rust
 use gpui_kit::base::plot::{
@@ -22,9 +22,9 @@ use gpui_kit::base::plot::{
 };
 ```
 
-## 编写一个 Plot
+## Write a plot
 
-Plot 实现 [`Plot`] trait。`paint` 接收 Plot 占据的区域，并用窗口的绘制 API 在其中作画：
+A plot implements [`Plot`]. `paint` receives the bounds the plot fills and draws into them with the window's painting API:
 
 ```rust
 use gpui_kit::base::plot::{Plot, PlotElement, scale::{Scale, ScaleLinear, ScalePoint}, shape::Line};
@@ -55,7 +55,7 @@ impl Plot for Sparkline {
 }
 ```
 
-Plot 通过 [`PlotElement`] 成为 element。它会填满容器，依次执行 `prepaint`、`paint` 和 hover 流程，并绘制 Plot 返回的浮层：
+The plot becomes an element through [`PlotElement`], which fills its container, runs `prepaint`, `paint` and the hover pipeline, and paints the overlay the plot returns:
 
 ```rust
 impl IntoElement for Sparkline {
@@ -69,28 +69,28 @@ impl IntoElement for Sparkline {
 div().h_16().w_full().child(Sparkline { values, stroke })
 ```
 
-GPUI Component 的 `#[derive(IntoPlot)]` 会自动生成这段实现；不使用 GPUI Component 时手写即可。
+GPUI Component's `#[derive(IntoPlot)]` writes that impl for you; without GPUI Component, write it by hand.
 
-Plot 的尺寸跟随父元素，因此需要给父元素一个明确的高度。
+A plot sizes itself to its parent, so give the parent a definite height.
 
-## 比例尺
+## Scales
 
-比例尺把数据的定义域映射到像素或其他值的值域。
+Scales map a domain of data to a range of pixels, or of any other value.
 
-| 比例尺 | 定义域 | 用途 |
+| Scale | Domain | Use |
 | --- | --- | --- |
-| `ScaleLinear` | 连续数值 | 数值轴；值域可以自上而下（`[height, 0.]`） |
-| `ScaleBand` | 离散类别 | 柱状图：`band_width()` 是每根柱子的宽度，`tick` 是起点 |
-| `ScalePoint` | 离散类别 | 以类别为 x 值的折线图和面积图 |
-| `ScaleOrdinal` | 离散类别 | 把类别映射到颜色 |
+| `ScaleLinear` | Continuous numbers | Value axes; the range can run top-down (`[height, 0.]`) |
+| `ScaleBand` | Discrete categories | Bars: `band_width()` is each bar's width, `tick` its start |
+| `ScalePoint` | Discrete categories | Line and area charts over categorical x values |
+| `ScaleOrdinal` | Discrete categories | Mapping categories to colors |
 
-`ScaleLinear` 和各个图表接受任意 [`PlotValue`](https://docs.rs/gpui-base/latest/gpui_base/plot/trait.PlotValue.html)：`f32`、`f64`，启用 `decimal` feature 后还有 `rust_decimal::Decimal`。整数不在其列，因为线性比例尺要做除法，整数除法会截断位置。
+`ScaleLinear` and the charts accept any [`PlotValue`](https://docs.rs/gpui-base/latest/gpui_base/plot/trait.PlotValue.html): `f32`, `f64`, and `rust_decimal::Decimal` with the `decimal` feature. Integers are left out because a linear scale divides values.
 
-## 图形
+## Shapes
 
-`Bar`、`Line`、`Area` 和 `Arc` 通过把数据项转换成像素的访问器完成绘制；`Pie` 根据数值计算圆弧布局，`Stack` 为堆叠柱状图和面积图计算堆叠序列。`RadialLine` 与 Sankey 布局（`Sankey`、`SankeyLink`）分别用于雷达图和流向图。各图形的用法见 [GPUI Component 中的 Plot](../component/plot.md)。
+`Bar`, `Line`, `Area` and `Arc` paint themselves given accessors that turn a datum into pixels; `Pie` lays arcs out from values, and `Stack` computes stacked series for stacked bars and areas. `RadialLine` and the Sankey layout (`Sankey`, `SankeyLink`) serve radar and flow charts. See [Plot in GPUI Component](../component/plot.md) for a tour of each shape.
 
-`Line` 和 `Area` 用 `Curve` 决定点与点之间怎么连接，通过 `.curve(..)` 设置：`Curve::Natural`（默认）是穿过每个点的平滑曲线，`Curve::Linear` 是直线段，`Curve::StepAfter` 是阶梯线，每个值保持到下一个点。0.7.0 之前 `Curve` 叫 `StrokeStyle`，`.curve` 叫 `.stroke_style`。
+`Line` and `Area` connect their points by a `Curve`, set with `.curve(..)`: `Curve::Natural` (the default) draws a smooth curve through every point, `Curve::Linear` straight segments, and `Curve::StepAfter` a step that holds each value until the next point. `Curve` was named `StrokeStyle` before 0.7.0, and `.curve` was `.stroke_style`.
 
 ```rust
 use gpui_kit::base::plot::{Curve, shape::Line};
@@ -104,32 +104,32 @@ Line::new()
     .paint(&bounds, window);
 ```
 
-每帧都要重绘的图形可以用 [`PathCaches`] 按 Plot 的 id 在帧之间保留已细分的路径。
+Shapes that repaint every frame can keep their tessellated paths across frames with [`PathCaches`], keyed by the plot's id.
 
-## 坐标轴、网格与标签
+## Axes, grids and labels
 
-`PlotAxis` 绘制 x 轴与 y 轴线及 `AxisText` 标签，`Grid` 绘制实线或虚线的水平、垂直网格线，`PlotLabel` 在 Plot 坐标上绘制文字。`axis_gutter(font_size)` 给出带该字号标签的 x 轴在 Plot 下方占用的高度（默认 `TEXT_SIZE` 时为 18px）。Builder 只记录参数，标签在绘制时才定位，因此调用顺序不影响结果。颜色和字号都是参数，字体取自外层的文字样式。
+`PlotAxis` draws an x and y axis line with `AxisText` labels, `Grid` draws horizontal and vertical grid lines, solid or dashed, and `PlotLabel` paints free text at plot coordinates. `axis_gutter(font_size)` is the height an x-axis with labels of that size takes below the plot (18px at the default `TEXT_SIZE`). Builders only record values; labels are placed when the axis paints, so builder order does not matter. Colors and font sizes are arguments; the text face comes from the surrounding text style.
 
-## Hover 与 tooltip
+## Hover and tooltips
 
-Plot 在 `Plot::id` 中返回 id 即可启用 hover；若 `Plot::interactive` 返回 `false`，则保留 id 对应的状态和入场，但没有 hitbox 和 hover。之后 `PlotElement` 每帧跟踪光标（会识别遮挡，Plot 上方打开的弹出层会清除 hover），并依次询问 Plot：
+A plot opts into hover by returning an id from `Plot::id`; one that returns `false` from `Plot::interactive` keeps the id's state and its appear, but no hitbox or hover. `PlotElement` then tracks the cursor each frame, occlusion-aware so an open popup above the plot clears it, and asks the plot three questions:
 
-1. `tooltip_state`：把光标映射成 [`TooltipState`]，包括悬停的索引、十字线位置和数据点，或返回 `None`。
-2. `hover`：在绘制前接收当前的 [`PlotHover`]。光标离开后它会继续保留，同时 `progress()` 逐渐回落到零，让强调效果在最后一个数据项上淡出，而不是突然消失。首个悬停帧上 `is_entering()` 为 true。
-3. `tooltip`：返回浮层，例如十字线、数据点和提示框。浮层绘制在 Plot 之上；可能超出 Plot 边界的提示框应当用 `deferred` 包裹自身。
+1. `tooltip_state` — map the cursor to a [`TooltipState`]: the hovered index, the crosshair point and the data dots, or `None`.
+2. `hover` — receive the hovered [`PlotHover`] before painting. It lingers after the cursor leaves while `progress()` eases back to zero, so emphasis fades out over the last datum instead of vanishing. `is_entering()` is true on the first hovered frame.
+3. `tooltip` — return the overlay: a crosshair, dots, a tooltip box. The overlay paints above the plot; a box that may overflow the plot should wrap itself in `deferred`.
 
-Base 本身不绘制任何浮层，浮层由样式层构建。在 `Plot::tooltip` 中，浮层渲染在 Plot 的 element 作用域内，因此无需传参即可读取 hover 状态：
+Base draws no overlay of its own; the styled layer builds it. Inside `Plot::tooltip`, an overlay renders within the plot's element scope, so it can read the hover without being handed it:
 
-| 函数 | 返回值 |
+| Function | Returns |
 | --- | --- |
-| `hover_progress(window, cx)` | hover 淡入的程度，范围 `0..=1`；在 Plot 之外为 `1` |
-| `is_hover_entering(window, cx)` | 当前是否是首个悬停帧 |
-| `pointer_spring(cx)` | 指示器跟随悬停数据项所用的弹簧 |
-| `PlotHover::glide(id, target, window, cx)` | 在指示器弹簧上跟随 `target` 的位置，首个悬停帧直接采用目标值 |
+| `hover_progress(window, cx)` | How far the hover has faded in, `0..=1`; `1` outside a plot |
+| `is_hover_entering(window, cx)` | Whether this is the first hovered frame |
+| `pointer_spring(cx)` | The spring a pointer follows the hovered datum with |
+| `PlotHover::glide(id, target, window, cx)` | A position following `target` on the pointer spring, adopted at once on the entering frame |
 
-## 动效
+## Motion
 
-Base 不内置任何 Plot 动效：默认情况下 hover 会立即出现和消失，指示器直接跳到每个数据项。样式层通过 Base 主题投射自己的时序：
+Base installs no plot motion: by default the hover appears and disappears at once and pointers jump to each datum. The styled layer projects its timing through the Base theme:
 
 ```rust
 use std::time::Duration;
@@ -143,16 +143,16 @@ let motion = PlotMotion::default()
 Theme::global_mut(cx).plot = PlotTheme::new().with_motion(motion);
 ```
 
-`with_appear` 设置 plot 的 id 第一次绘制时数据画出来的方式。plot 在 `Plot::appear` 里拿到进度，调用时机在 `Plot::hover` 和 `Plot::paint` 之前；`PlotAppear::staggered` 把进度切给多个图形，每个错开一点开始。plot 在 `Plot::appear_generation` 返回 `Some` 即开启入场，值变化时重播；默认的 `None` 不跟踪任何状态，也不请求帧。有 id 但 `Plot::interactive` 为 false 的 plot 同样会入场；入场结束前不跟踪 hover。
+`with_appear` sets how a plot's data draws in the first time its id is painted. A plot receives the progress in `Plot::appear`, before `Plot::hover` and `Plot::paint`; `PlotAppear::staggered` gives each of several marks its own slice of it. A plot opts in by returning `Some` from `Plot::appear_generation`, and a new value replays the appear; the default `None` tracks nothing and asks for no frames. A plot with an id that is not `Plot::interactive` still appears, and hover tracking waits until the appear is done.
 
 ### Appear scope
 
-入场状态存在 plot 的元素状态里，所以 plot 一旦不再绘制（比如虚拟列表滚走的一行），回来时会重新入场。`PlotAppearScope` 按全局元素 id 和入场 generation 记下其中已经入场完毕的 plot，之后直接交给它们完成态的入场，不请求帧：
+The appear lives in the plot's element state, so a plot that stops being painted — a row a virtual list scrolled away — draws in again when it comes back. `PlotAppearScope` remembers which plots inside it have finished, by global element id and appear generation, and hands those a complete appear at once, with no frames asked for:
 
 ```rust
 PlotAppearScope::new(("transcript", conversation_id), list(state, render_row).flex_1())
 ```
 
-generation 变化仍会重播；入场到一半被移走的 plot 回来后从头入场。记录存在作用域自己的元素状态里，只要作用域每帧都在绘制就一直保留：关闭视图，或给作用域换一个 id，其中的 plot 就会重新入场。嵌套时最内层的作用域生效。作用域不参与布局，自带尺寸的子元素（比如 `list`）照常生效。
+A new generation still replays, and a plot taken away mid-appear draws in again from the start. The memory is the scope's own element state, so it lasts while the scope is painted every frame: close the view, or give the scope another id, and its plots draw in afresh. The innermost scope wins. The scope takes no part in layout, so a child that sizes itself, such as a `list`, keeps doing so.
 
-GPUI Component 会在主题变化时把自己的 motion token 投射到这里。动效遵循操作系统的“减少动态效果”设置，开启后所有值都会立即采用目标值。
+GPUI Component projects its motion tokens here whenever its theme changes. Motion honors the operating system's reduced-motion preference, under which every value adopts its target at once.

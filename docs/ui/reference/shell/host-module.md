@@ -1,15 +1,15 @@
 ---
 title: HostModule
-description: Host 如何把自己的 Rust 借给脚本——注册、脚本侧的 import、纯数据边界，以及 Host function 运行时受到的约束。
+description: How a host lends its own Rust to a script — registration, the import that reaches it, the plain-data boundary, and the rules a Host function runs under.
 order: 12
 maturity: [preview]
 ---
 
 # HostModule
 
-[Capabilities](./capabilities.md) 管的是脚本**不能**碰什么。这一篇讲的是另一半：Host 主动递出去的东西。
+[Capabilities](./capabilities.md) is the half that says what a script may **not** reach. This is the other half: what the host chooses to hand it.
 
-脚本无法加载 native 扩展。`dlopen` 进来的 Rust 没有稳定 ABI，而且一旦进了进程，它就持有进程的全部权限——允许这种事的沙箱等于没有沙箱。所以方向是反的：**Host 在编译期注册它愿意暴露的那部分 Rust**，脚本能够到的就只有这些，一点不多。
+A script cannot load a native extension. `dlopen`-ed Rust has no stable ABI, and once it is inside the process it holds every permission the process holds — a sandbox that permits that does not mean anything. So the direction is reversed. **The host registers, at compile time, the Rust it is willing to expose**, and a script reaches exactly that and nothing else.
 
 ```rust
 use gpui_kit::shell::{HostModule, HostValue};
@@ -27,33 +27,33 @@ import { project_name } from "workspace";
 project_name(); // "gpui-component"
 ```
 
-注册好的模块就是一个普通的 ES module，由解析 `gpui-kit` 和 `path` 的同一个 loader 负责。一次调用注册一个模块，重名会替换掉先前那个而不是合并进去——有三个模块的 Host 就调三次 `export_module`。本页余下的部分讲它的代价和它拒绝的东西。
+A registered module is an ordinary ES module, resolved by the same loader that answers `gpui-kit` and `path`. One call registers one module, and a repeated name replaces the earlier module rather than merging into it — a host with three of them calls `export_module` three times. The rest of this page is what that costs and what it refuses.
 
-## 为什么是 import 而不是查表
+## Why an import rather than a lookup
 
-显而易见的另一种做法是 runtime registry lookup，返回一包函数：
+The obvious alternative is a runtime registry lookup answering with a bag of functions:
 
 ```js
-// 这里没有采用的形态。
+// The shape this does not have.
 const workspace = native("workspace");
-workspace.projectName(); // 拼错了：迟早会抛
+workspace.projectName(); // typo: throws, eventually
 ```
 
 ```js
-// 实际采用的形态。
-import { projectName } from "workspace"; // 拼错了：链接阶段就失败
+// The shape it has.
+import { projectName } from "workspace"; // typo: fails to link
 ```
 
-它输两次，而且都输在**你什么时候才发现**上：
+It loses twice, and both times on _when_ you find out:
 
-- **导出名拼错了要到运行时才炸。** `workspace.projectName()` 能通过类型检查、能加载、能渲染，然后在第一次真正走到它的那一帧抛出——对于只有某个分支才会碰到的名字，那一帧可能离出错的那次编辑很远。import 在模块图链接时解析，所以同样的拼写错误会在应用跑第一行之前就把它拦住，并指名模块和导出。
-- **类型声明什么都说不了。** 只有 Host 知道自己注册了什么，所以 lookup 最多只能给出 `Record<string, (...args: any[]) => any>`；想要真类型的应用只能手写一份 `.d.ts`，而没有任何东西拿它跟 registry 对过账。而 module specifier 是一个类型声明**可以**写在上面的名字，所以声明[直接从 registry 生成](#给它们写类型)，拼错在编辑器里就是红的。
+- **A misspelled export would be a run-time failure.** `workspace.projectName()` type-checks, loads, renders, and then throws on the frame that first reaches it — which, for a name only one branch touches, can be a long way from the edit that caused it. An import is resolved when the module graph is linked, so the same typo stops the application before its first line runs, naming the module and the export.
+- **The type declarations would have nothing to say.** Only the Host knows what it registered, so a lookup could offer no better than `Record<string, (...args: any[]) => any>` — leaving an application that wants real types to hand-write a `.d.ts` that nothing checks against the registry. A module specifier is a name declarations _can_ be written against, so they are [generated from the registry itself](#typing-them) and the typo is red in the editor.
 
-import **没有**冻结的是名字背后的那个函数。每个导出都是一个转发桩，每次调用都重新经过注册表，所以撤销一个模块仍然立即生效：脚本手里那个已经 import 进来的函数会得到一次拒绝，而不是那个已被收回的闭包。被固定下来的只有**名字的集合**，固定在 import 它的那个模块被链接的时刻——这也是 Host 必须**先**调用 `export_module`、再加载应用的原因。
+What the import does **not** freeze is the function behind the name. Every export is a forwarding stub that resolves through the registry on each call, so withdrawing a module still takes effect immediately: a script holding an imported function gets a refusal, not the withdrawn closure. Only the _set of names_ is fixed, at the moment the importing module is linked — which is why a host calls `export_module` **before** it loads an application.
 
-## 注册表本身就是授权
+## The registry is the grant
 
-默认注册表是**空的**，和 `Capabilities::default()` 同一个形状。什么都没注册的 Host 就是没有授予任何扩展面，脚本 import 一个模块时会被指名告知：
+The default registry is **empty**, the same shape as `Capabilities::default()`. A host that registers nothing has granted no extension surface, and a script that imports a module is told so by name:
 
 ```text
 HostModule `market` is not available: this Host registered none.
@@ -61,7 +61,7 @@ HostModule access is granted by the embedding application, with
 gpui_kit::shell::export_module(...).
 ```
 
-注册了东西之后，消息就变成告诉你有什么：
+Register something and the message changes to name what does exist:
 
 ```text
 unknown HostModule `marker`; this Host registered: market, theme
@@ -71,15 +71,15 @@ unknown HostModule `marker`; this Host registered: market, theme
 HostModule `market` has no function `quote`; it provides: quotes, ticks, watch, watch_all
 ```
 
-这上面刻意没有再叠一层"每个模块单独授权"。名单是 Host 定的，所以**名单就是授权**——撤销某一项的办法是导出一个同名模块、或者清空整个集合，下一次调用即生效，不必重启。
+There is deliberately no per-module capability to grant on top of this. The host chose the list, so **the list is the grant** — and revoking one is a matter of exporting a module of the same name, or clearing the set, which takes effect on the next call rather than the next restart.
 
-对于要跑多个应用的 Host，每个公开的 `Policy` 各自带着自己冻结的 capabilities 和自己的模块注册表——用 `Policy::with_host_module` 一个一个加进去，形状和上面一样。这就是同一个 runtime 里的两个插件如何拿到不同权限、而不需要在 `await` 边界上来回换 thread-local 状态。身份和申请的系统权限写在 `gpui-shell.json` 里；HostModule 不在其中，因为它是 Host 注册的可执行行为。
+For a multi-application host, each public `Policy` carries its own frozen capabilities and its own module registry — built with `Policy::with_host_module`, one module at a time, the same way. That is how two plugins in one runtime receive different authority without swapping thread-local state across `await` boundaries. Identity and requested system permissions live in `gpui-shell.json`; HostModule registrations do not, because contributions are executable behavior registered by the host.
 
-## runtime 自己留用的名字
+## Names the runtime keeps
 
-HostModule 和内置模块、[Standard Runtime](./engine.md) 共用同一个 specifier 命名空间，而 resolver 先走到后两者。所以注册一个 `path` 并不会遮蔽真正的 `path`——它只会注册一个永远没人能 import 到的模块，而且悄无声息。
+A HostModule shares one specifier namespace with the built-in modules and the [Standard Runtime](./engine.md), and the resolver reaches those first. So registering `path` would not shadow the real `path` — it would register a module nothing can ever import, silently.
 
-`export_module` 直接拒绝这样的名字，并说清楚它归谁：
+`export_module` refuses such a name instead, and says who owns it:
 
 ```text
 `path` is one of the runtime's own module names and cannot be registered: a
@@ -88,26 +88,26 @@ are: gpui, gpui-base, gpui-fps, buffer, console, crypto, fs/promises, net, os,
 path, process, url, websocket, zlib
 ```
 
-完整名单是 `gpui_kit::shell::RESERVED_SPECIFIERS`。除此之外的名字都归你——也不会被应用目录里的同名文件遮蔽，因为 HostModule 的解析顺序在应用自己的文件之前。
+The full list is `gpui_kit::shell::RESERVED_SPECIFIERS`. Everything else is yours — and cannot be shadowed by a file in the application directory either, because HostModule registrations resolve before the application's own files.
 
-## 边界上只有纯数据
+## The boundary is plain data
 
-Host function 收到的是 `HostArguments`，返回的是 `HostValue`：null、布尔、数字、字符串、数组、对象。这六种是脚本引擎和 JSON 都能承载的交集，也正是同一份注册表能服务[引擎接缝](./engine.md)后面任意引擎的原因。
+A Host function receives `HostArguments` and returns a `HostValue`: null, boolean, number, string, array, or object. Those six cases are the intersection of what a script engine and JSON can both carry, which is what lets one registry serve any engine behind the [seam](./engine.md).
 
-它永远不会收到脚本句柄。句柄会让 Host 把一个脚本值的引用留到产生它的那次调用之后——也留到那个让周围上下文有效的 call scope 之后。
+It never receives a script handle. A handle would let the host keep a reference to a script value past the call that produced it — and past the call scope that made the surrounding context valid.
 
-参数按位置取出，类型检查和错误消息都是现成的：
+Arguments come out by position, with the type check and the error message included:
 
-| 调用                   | 得到                                         |
-| ---------------------- | -------------------------------------------- |
-| `arguments.string(0)`  | `&str`，或一个说明实际来的是什么的错误       |
-| `arguments.number(0)`  | `f64`                                        |
-| `arguments.integer(0)` | `i64`，拒绝带小数的数字                      |
-| `arguments.boolean(0)` | `bool`                                       |
-| `arguments.value(0)`   | 原始的 `HostValue`，给那些接受多种形状的函数 |
-| `arguments.get(0)`     | `Option<&HostValue>`，给可选参数             |
+| Call                   | Yields                                                               |
+| ---------------------- | -------------------------------------------------------------------- |
+| `arguments.string(0)`  | `&str`, or an error naming what arrived instead                      |
+| `arguments.number(0)`  | `f64`                                                                |
+| `arguments.integer(0)` | `i64`, refusing a fractional number                                  |
+| `arguments.boolean(0)` | `bool`                                                               |
+| `arguments.value(0)`   | The raw `HostValue`, for a function that accepts more than one shape |
+| `arguments.get(0)`     | `Option<&HostValue>`, for an optional argument                       |
 
-返回一条记录用的是 builder 而不是 map，因为对象往往**就是**脚本要渲染的那一行，字段顺序应该由 Host 说了算：
+Returning a record is a builder rather than a map, because an object frequently _is_ the row a script renders and insertion order should be the host's to decide:
 
 ```rust
 use gpui_kit::shell::HostObject;
@@ -118,13 +118,13 @@ HostObject::new()
     .field("watched", true)
 ```
 
-错误是一句话，不是一个类型：`HostError::new("no such symbol")` 到了脚本那边就是一个可以 catch 的 `Error`。
+An error is a message, not a type: `HostError::new("no such symbol")` reaches the script as a thrown `Error` the script can catch.
 
-## Host function 的三条规矩
+## Three rules a Host function runs under
 
-**不许回调进脚本引擎。** 一次 host 调用发生在一次脚本调用里面，而后者又在一次 Host 调用里面；从这里重新进入 VM，就是在引擎栈帧还在、渲染过程还没结束的时候去跑脚本代码。不持有任何脚本句柄让这件事很难被误写出来，而 dispatcher 干脆直接拒绝嵌套调用，这样即使 Host 找到了别的路径，得到的也是一个可诊断的错误而不是未定义行为。
+**It must not call back into the script engine.** A host call happens inside a script call, which is inside a host call; re-entering the VM from there would run script code with an engine frame already on the stack, in the middle of a render pass. Holding no script handle makes that hard to express by accident, and the dispatcher refuses a nested call outright so a host that finds another route gets a diagnosable error rather than undefined behavior.
 
-**读写 Host 状态才是重点。** 函数通过 `gpui_kit::shell::with_current_app` 拿到环境里的 `App`，不在一次活跃调用中时它是 `None`：
+**Reading and writing host state is the point.** A function reaches the ambient `App` through `gpui_kit::shell::with_current_app`, which is `None` outside a live call:
 
 ```rust
 fn with_app<R>(read: impl FnOnce(&mut App) -> R) -> Result<R, HostError> {
@@ -133,24 +133,24 @@ fn with_app<R>(read: impl FnOnce(&mut App) -> R) -> Result<R, HostError> {
 }
 ```
 
-**从里面发出的 `cx.notify()` 在调用退栈之后才送达。** 所以 Host function 可以改一个 entity 并请求所有观察它的 View 重渲染，而这次重渲染不会发生在调用它的那段脚本的下面。
+**`cx.notify()` from inside one is delivered after the call unwinds.** So a Host function may mutate an entity and ask the Views watching it to re-render, without that re-render happening underneath the script that called it.
 
-## 不该占住线程的活
+## Work that should not hold the thread
 
-`function` 是同步的：它返回一个值，脚本拿到那个值。慢的那种会占住渲染线程。
+`function` is synchronous: it returns a value, and the script gets that value. A slow one holds the thread that renders.
 
-`async_function` 返回的是一个 future，脚本拿到的是 promise：
+`async_function` returns a future instead, and the script gets a promise:
 
 ```rust
 HostModule::new("db")
     .declarations("export function query(sql: string): Promise<Row[]>;")
     .async_function("query", |arguments| {
-        // 同步的一半：在主线程上，在调用方的 scope 里。可以读 Host 状态，
-        // 在这里拒绝就是在调用点抛出。
+        // Synchronous half: on the main thread, inside the caller's scope. It
+        // may read host state, and refusing here throws at the call site.
         let sql = arguments.string(0)?.to_owned();
         let pool = with_app(|cx| cx.global::<Pool>().handle())?;
 
-        // 异步的一半：在 GPUI 的后台执行器上。
+        // Asynchronous half: on GPUI's background executor.
         Ok(async move { Ok(pool.query(&sql).await?.into_host_value()) })
     })
 ```
@@ -161,23 +161,23 @@ import { query } from "db";
 const rows = await query("select 1");
 ```
 
-### 切成两半就是这个设计本身
+### The split is the design
 
-闭包在主线程上跑，返回 future。所以参数检查、以及把工作需要的东西复制出来，都发生在 `with_current_app` 还答得上话的时候。之后 future 是 `Send + 'static`，在别处被驱动，那里既没有 `App` 也没有脚本引擎可碰。
+The closure runs on the main thread and returns the future. So the arguments are checked, and whatever the work needs is copied out, while `with_current_app` still answers. The future is then `Send + 'static` and driven elsewhere, where there is no `App` and no script engine to reach for.
 
-这跟[上面那三条](#host-function-的三条规矩)是同一条规矩，只不过从"强制执行"变成了"物理上做不到"。同步的函数体靠一个运行时守卫被摁住"不许重进引擎"；异步的那一半根本没法把这件事表达出来，因为后台线程上没有引擎可进。
+That is the same rule as [the three above](#three-rules-a-host-function-runs-under), made physical rather than enforced. A synchronous body is held to "do not re-enter the engine" by a run-time guard; an asynchronous one cannot express the violation, because on a background thread there is nothing to re-enter.
 
-### 脚本看到什么
+### What the script sees
 
-- **同步那一半的拒绝，在调用点抛出。** `arguments.string(0)?` 失败是写下这次调用的地方抛 `TypeError`，而不是一个要 await 才听得到的 rejected promise。
-- **future 的失败会 reject 这个 promise**，消息里带着 `module.function`，所以 `await` 外面包 `try`/`catch` 就是正常写法。
-- **被取消的调用会永远 pending。** View 消失、或者它的应用被重载，那么续体不会执行，也不会给一段被要求停下来的代码编造一个错误——跟 `cx.sleep` 的答案一致。
+- **A refusal from the synchronous half throws at the call site.** `arguments.string(0)?` failing is a `TypeError` where the call was written, not a rejected promise the script has to await to hear about.
+- **A failure from the future rejects the promise**, carrying `module.function` in the message, so `try`/`catch` around the `await` works normally.
+- **A cancelled call stays pending for ever.** If the View goes away or its application is reloaded, the continuation never runs and no error is invented for code that was asked to stop — the same answer `cx.sleep` gives.
 
-返回类型里的 `Promise` 要你自己写。注册表只核对两边的名字，不读签名，所以声明里漏掉 `Promise` 不会被任何东西抓到。
+Declare the return type as a `Promise` yourself. The registry checks that the names on both sides agree; it does not read signatures, so nothing catches a declaration that leaves the `Promise` off.
 
-## 给它们写类型
+## Typing them
 
-模块在 Rust 里、紧挨着注册代码，描述自己的 TypeScript 面貌：
+A module describes its own TypeScript face, in Rust, beside the registration:
 
 ```rust
 HostModule::new("market")
@@ -194,18 +194,18 @@ HostModule::new("market")
     .function("watch", /* … */)
 ```
 
-生成的 `gpui-kit.d.ts` 会把这段原样放进 `declare module "market"`，于是 `import { quotes } from "market"` 得到的检查和 `import { div } from "gpui-kit"` 完全一样。
+The generated `gpui-kit.d.ts` emits that verbatim inside `declare module "market"`, so `import { quotes } from "market"` is checked exactly the way `import { div } from "gpui-kit"` is.
 
-把它写在这里、而不是脚本旁边的 `.d.ts` 里，是让两半保持为一件事的关键。`.d.ts` 会是第二个文件、第二种语言，而且没有任何东西把它绑在注册表上。`export_module` 会拿声明的导出和实际注册的对账，不一致就拒绝：
+Writing it here rather than in a `.d.ts` beside the script is what keeps the two halves one thing. A `.d.ts` would be a second file, in a second language, with nothing holding it to the registry. `export_module` compares the declared exports with the registered ones and refuses a mismatch:
 
 ```text
 HostModule `market` declares a different set of functions than it registers;
 registered but not declared: quotes; declared but not registered: prices
 ```
 
-现在改了一边的函数名，得到的是启动时的一句话，而不是一个还在不断补全某个 Host 早就删掉的函数的编辑器。
+Renaming a function on one side is now a sentence at start-up rather than an editor that keeps completing a function the host deleted.
 
-不写声明也可以，代价只是精度。没有声明的模块会以宽松签名生成：
+Declaring nothing is allowed and costs only precision. An undeclared module is emitted with permissive signatures:
 
 ```ts
 declare module "audit" {
@@ -215,11 +215,11 @@ declare module "audit" {
 }
 ```
 
-模块名和每一个导出名仍然是被检查的——而且这个形状是诚实的，因为跨越边界的东西正好就是 `HostValue`（脚本这边这个类型，就是 Rust 那边的同名类型）。写成 `any` 会比运行时更宽：脚本传一个函数过来能通过类型检查，然后在调用时被拒绝。
+which still checks the module name and every export name — and is honest about the shape, since `HostValue` is exactly what crosses the boundary. `any` would be wider than the runtime: a script passing a function would type-check and then be refused at the call.
 
-## 一个真实的例子
+## A real one
 
-Gallery 的 Shell story 注册了一个 market 模块，这就是它那段脚本拥有的全部扩展面。主题值走的是 `cx.theme()`。 Host 侧长这样：
+The gallery's Shell story registers one market module, and it is the entire extension surface its script has. Theme values come from `cx.theme()` instead. This is the host side:
 
 ```rust
 fn market_module(market: &Entity<Market>) -> HostModule {
@@ -234,8 +234,8 @@ fn market_module(market: &Entity<Market>) -> HostModule {
             with_app(|cx| {
                 flip.update(cx, |market, cx| {
                     let watched = market.watch(&symbol)?;
-                    // 在这次调用退栈之后才送达，所以它不会重新进入引擎：
-                    // story 和脚本 View 会一起重渲染。
+                    // Delivered after this call unwinds, so it cannot re-enter
+                    // the engine: the story and the script view re-render together.
                     cx.notify();
                     Ok(HostValue::from(watched))
                 })
@@ -246,7 +246,7 @@ fn market_module(market: &Entity<Market>) -> HostModule {
 gpui_kit::shell::export_module(market_module(&market))?;
 ```
 
-用它的脚本是这样——读的是旁边那个 Rust 面板正在渲染的同一个 `Market` entity：
+And this is the script that uses it — the same `Market` entity a Rust panel beside it is rendering from:
 
 ```js
 import { quotes, watch } from "market";
@@ -255,10 +255,10 @@ const rows = quotes();
 const watched = rows.filter((quote) => quote.watched).length;
 ```
 
-`cargo run -- shell` 跑起来。两个面板通过两条路径读同一个 entity，一旦对不上就会立刻看出来。
+Run it with `cargo run -- shell`. The two panels read one entity through two paths, which is what makes a mismatch between them visible immediately.
 
-## 还没有的东西
+## Not there yet
 
-- **类和对象身份。** 模块导出的是函数。导出一个类意味着把一个活的 Host 对象交给脚本，这被上面那条纯数据边界排除了；今天用一个返回记录的工厂函数就能做同样的事。
-- **同一注册表内的按函数授权。** policy 授予的是 Host 组装好的那个注册表，不会再为每个函数加一个开关。
-- **向 Host 流式传输或回调。** 脚本不能把函数交给 HostModule；模块只能被调用。
+- **Classes and object identity.** A module exports functions. Exporting a class would mean handing the script a live host object, which the plain-data boundary above rules out; a factory function returning a record does the same work today.
+- **Per-function grants inside one registry.** A policy grants the registry the host assembled; it does not add another permission switch for each function.
+- **Streaming or callbacks into the host.** A script cannot hand a function to a HostModule; the module can only be called.

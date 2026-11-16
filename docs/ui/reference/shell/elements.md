@@ -1,17 +1,17 @@
 ---
 title: Elements
-description: 构造器、用 child / children / when 组合，以及元素描述为什么只能使用一次。
+description: Constructors, composition with child / children / when, and why an element description can only be used once.
 order: 4
 maturity: [preview]
 ---
 
 # Elements
 
-`gpui-shell` 里的元素是一段**描述**，不是一个对象。它只在一次渲染中存在，被使用时即被消费。本页讲能构建什么、怎么组合，以及一段描述被用了两次时运行时会做什么。
+An element in `gpui-shell` is a **description**, not an object. It exists for one `render` call and is consumed when it is used. This page covers what you can build, how to compose it, and what the runtime does when a description is used twice.
 
-## 构造器
+## Constructors
 
-每个模块只装它自己那个包提供的东西：
+Each module carries what its own crate provides:
 
 ```js
 import { div, svg, image } from "gpui-kit";
@@ -28,50 +28,50 @@ import {
 import { fps_monitor } from "gpui-fps";
 ```
 
-函数是小写的，组件类型首字母大写并通过 `.new` 构造。这与 Rust 侧一一对应：那边 `div()` 同样是自由函数，`Button::new(id)` 同样是类型上的关联函数。
+Functions are lowercase, and component types are capitalized and constructed through `.new`. That mirrors the Rust side one for one: `div()` is a free function there too, and `Button::new(id)` is an associated function on a type.
 
-| 构造器             | 来自        | 产出                                                            |
-| ------------------ | ----------- | --------------------------------------------------------------- |
-| `div()`            | `gpui-kit`  | 自身不带布局的元素                                              |
-| `value`            | `gpui-kit`  | 文本元素，参数会被转成字符串                                    |
-| `svg(path)`        | `gpui-kit`  | 来自应用自身目录、跟随主题着色的矢量图标                        |
-| `image(path)`      | `gpui-kit`  | 来自应用自身目录的全彩图片                                      |
-| `h_flex()`         | `gpui-base` | 一行                                                            |
-| `v_flex()`         | `gpui-base` | 一列                                                            |
-| `Button.new(id)`   | `gpui-base` | base 的 `Button`：激活、焦点、disabled 与 selected 状态，无样式 |
-| `Link.new(id)`     | `gpui-base` | 可聚焦的外部 HTTP(S) 链接；用 `.href(url)` 设置目标             |
-| `Checkbox.new(id)` | `gpui-base` | base 的受控 checkbox，无样式也无勾选标记                        |
-| `Switch.new(id)`   | `gpui-base` | base 的受控 switch，无样式                                      |
-| `Input.new(state)` | `gpui-base` | 由 [`InputState`](./state.md#留存状态) 支撑的文本框             |
-| `fps_monitor()`    | `gpui-fps`  | 原生 `gpui-fps` 性能 HUD，每个窗口共享一个 monitor              |
+| Constructor        | From        | Produces                                                                    |
+| ------------------ | ----------- | --------------------------------------------------------------------------- |
+| `div()`            | `gpui-kit`  | An element with no layout of its own                                        |
+| `"a string"`       | `gpui-kit`  | Text. A string is an element, so it goes straight into `.child(...)`        |
+| `svg(path)`        | `gpui-kit`  | A theme-tinted vector icon from the application's own directory             |
+| `image(path)`      | `gpui-kit`  | A full-colour image from the application's own directory                    |
+| `h_flex()`         | `gpui-base` | A row                                                                       |
+| `v_flex()`         | `gpui-base` | A column                                                                    |
+| `Button.new(id)`   | `gpui-base` | A base `Button`: activation, focus, disabled and selected state, no styling |
+| `Link.new(id)`     | `gpui-base` | A focusable external HTTP(S) link; set its target with `.href(url)`         |
+| `Checkbox.new(id)` | `gpui-base` | A base controlled checkbox, no styling and no indicator                     |
+| `Switch.new(id)`   | `gpui-base` | A base controlled switch, no styling                                        |
+| `Input.new(state)` | `gpui-base` | A text field backed by an [`InputState`](./state.md#retained-state)         |
+| `fps_monitor()`    | `gpui-fps`  | The native `gpui-fps` performance HUD, shared once per window               |
 
-这是入门够用的一组，不是全部。base 绑定的组件——`Select`、`Combobox`、`Tabs`、`Table`、`VirtualList`、`Slider`、`Popover`、`Avatar`、`Accordion`、`Pagination`、`CalendarState` 等等——完整清单在 [API 参考](./api.md#gpui-base-模块)里。
+This is the set you need to get started, not the whole of it. The full inventory of bound components — `Select`, `Combobox`, `Tabs`, `Table`, `VirtualList`, `Slider`, `Popover`, `Avatar`, `Accordion`, `Pagination`, `CalendarState` and the rest — is in the [API reference](./api.md#the-gpui-base-module).
 
-### 性能监视器
+### Performance monitor
 
-`fps_monitor()` 直接公开原生 `gpui-fps` HUD，不会把采样或绘制搬进 JavaScript。monitor 在首次使用时创建，并按窗口复用。一个窗口最多渲染一次，并把它放在设置了 `relative()` 的父元素中：
+`fps_monitor()` exposes the native `gpui-fps` HUD without moving its sampling or painting into JavaScript. The monitor is created on first use and reused per window. Render it at most once in a window, inside a `relative()` parent:
 
 ```js
 div().relative().size_full().child(content).child(fps_monitor());
 ```
 
-默认固定在右上角。可以沿用已有的 anchor 取值调整位置，例如 `fps_monitor().anchor("bottom_left")`。HUD 自己拥有完整外观，普通元素样式、children 和交互状态不会作用于它。
+It is pinned to the top right by default. Use the existing anchor vocabulary to move it, for example `fps_monitor().anchor("bottom_left")`. The HUD owns its presentation; ordinary element styles, children, and interaction states do not apply to it.
 
-### 为什么是 `.new(id)` 而不是 `new Button(id)`
+### Why `.new(id)` and not `new Button(id)`
 
-JavaScript 的习惯写法是 `new Button(id)`。运行时不提供它，理由正是本页的主题：`new` 承诺的是一个有身份的对象——可以保存、可以挂在实例上、可以再次使用。而描述恰恰不是这种东西。`Button.new(id)` 读起来是“构造一段描述”，它做的也正是这件事，并且与 Rust 侧一字不差。
+The JavaScript habit would be `new Button(id)`. The runtime does not offer it, and the reason is the whole subject of this page: `new` promises an object with an identity — something you can keep, store on the instance, and use again. That is exactly what a description is not. `Button.new(id)` reads as "construct a description", which is what it does, and it matches the Rust spelling character for character.
 
-`"gpui-component"` 也用同样的写法：`Button.new("save")`、`InputState.new("Name")`。它的导出同样接受 `new Button(...)`，那是 `.new` 出现之前的脚本写法；新代码请写 `.new`，让同一份文件只有一种构造形态。
+The same form works for `"gpui-component"`: `Button.new("save")`, `InputState.new("Name")`. Its exports also accept `new Button(...)`, which scripts written before `.new` existed use; write `.new` in new code so one file has one construction form.
 
-View 是相反的情形，用的就是标准写法：`class Counter extends View`。 View 确实有身份、有跨帧状态，并且由 GPUI 拥有。同一份文件里出现两种构造形态，是因为这两类东西的生命周期本来就不同。
+Views are the opposite case, and use the standard form: `class Counter extends View`. A View genuinely does have an identity and cross-frame state, and it is owned by GPUI. Two construction shapes in one file, because the two kinds of thing have different lifetimes.
 
-### id
+### Ids
 
-`Button`、`Link`、`Checkbox` 与 `Switch` 的 `id` 用于跨渲染标识元素，GPUI 据此保留焦点与元素状态。请保持它稳定，并在兄弟节点之间唯一——用 `` `item-${item.id}` ``，而不是一个会在列表被筛选时移位的数组下标。
+The `id` given to `Button`, `Link`, `Checkbox` and `Switch` identifies the element across renders, which is how GPUI preserves focus and element state. Keep it stable and unique among siblings — `` `item-${item.id}` `` rather than an array index that shifts when the list is filtered.
 
-其余元素——`div`、`h_flex`——的身份是**它在这次渲染所构建的树里所处的位置**。只要树的形状不变，这就够用；而一旦上方多出一个条件子节点，它下面的每个元素都会移位，按下状态、焦点以及其他按身份记录的东西都跟着移位。
+Anything else — a `div`, an `h_flex` — is identified by **where it sits in the tree your render built**. That is enough while the tree keeps its shape, and stops being enough the moment a conditional child appears above it: every element below shifts, and the pressed state, the focus and anything else keyed by identity shift with them.
 
-`.id(name)` 用来说明“这是哪个元素”，而不是“它落在了哪里”：
+`.id(name)` is how you say which element this is rather than where it landed:
 
 ```js
 div()
@@ -79,55 +79,55 @@ div()
   .active((el) => el.opacity(0.7));
 ```
 
-凡是身份必须扛得住邻居变化的元素，都给它取个名字。`Button`、`Link`、`Checkbox` 与 `Switch` 已经从 `new(id)` 拿到了身份，会忽略这里的名字——并且是给出警告，而不是默不作声。
+Name anything whose identity has to survive its neighbours changing. `Button`, `Link`, `Checkbox` and `Switch` already have an identity from `new(id)` and ignore this one (with a warning, rather than silently).
 
-### 文本
+### Text
 
-**字符串本身就是元素。** GPUI 为 `&str`、`String` 与 `SharedString` 实现了 `IntoElement`，所以文本的写法就是把字符串交给承载它的元素，没有 `text()` 可调：
+**A string is an element.** GPUI implements `IntoElement` for `&str`, `String` and `SharedString`, so text is written by handing the string to whatever holds it, and there is no `text()` to call:
 
 ```js
 v_flex().child(`${this.remaining} of ${this.items.length} remaining`).child(42);
 ```
 
-样式由承载它的元素带，和 Rust 那边完全一致：
+The style comes from the element holding it, exactly as it does in Rust:
 
 ```js
 div().text_size(12).font_semibold().child("AAPL");
 ```
 
-字符串子元素最终变成一个包含它的 `div`——这正是 `div().child(s)` 已经说明的事。
+A string child is materialized as a `div` containing it, which is what `div().child(s)` already says.
 
-### 图片
+### Images
 
 ```js
 svg("icons/check.svg").w(14).h(14).flex_none();
 image("images/brand.png").w(120).h(40);
 ```
 
-两种路径都相对于**应用根目录**——也就是交给 `gpui-shell` 的那个目录——而不是相对于调用构造器的文件。这个不对称常常让人意外，所以值得直说：`import "./ui.js"` 相对于发起 import 的文件解析，和所有 JavaScript 模块系统一样；而 `svg("icons/check.svg")` 与 `image("images/brand.png")` 相对于应用根目录解析，和 Web 应用的 public 目录一样。运行时无法知道是哪个模块调用了 asset 构造器，因此按文件解析的资源路径对它并不可得。
+Both paths resolve against the **application root** — the directory handed to `gpui-shell` — not against the file that called the constructor. That asymmetry surprises people, so it is worth stating plainly: `import "./ui.js"` resolves relative to the importing file, the way every JavaScript module system does, while `svg("icons/check.svg")` and `image("images/brand.png")` resolve relative to the application root, the way a web application's public directory does. The runtime cannot tell which module called an asset constructor, so per-file asset paths are not available to it.
 
-越出应用目录的路径会被拒绝。缺失的文件会按路径去重报告一次，并附上查找位置，而不是安静地什么都不画。
+Paths outside the application directory are rejected. A missing file is reported once per path with the location it was looked for, rather than silently drawing nothing.
 
-单个 asset 最多 16 MiB。列举 asset tree 时最多接受 10,000 个 entry 与累计 1 MiB 的 UTF-8 文件名，避免 asset discovery 无界增长内存。
+One asset may contain at most 16 MiB. Listing the asset tree is bounded at 10,000 entries and 1 MiB of UTF-8 name bytes, so asset discovery cannot grow memory without limit.
 
-单色图标应使用 `svg()`：它会继承周围的文字颜色，所以深色按钮里的图标不用脚本说第二遍就是浅色的。Logo、照片或插画等需要保留源文件颜色的内容应使用 `image()`。
+Use `svg()` for a monochrome icon: it inherits the surrounding text colour, so an icon inside a dark button comes out light without the script saying so twice. Use `image()` when the source colours must be preserved, such as a logo, photo or illustration.
 
 ```js
 renderIcon(cx) {
   return div()
     .bg(cx.theme().colors.foreground)
     .text_color(cx.theme().colors.surface)
-    .child(svg("icons/check.svg").w(11).h(11));  // 以 surface 绘制
+    .child(svg("icons/check.svg").w(11).h(11));  // draws in `surface`
 }
 ```
 
-## 组合
+## Composition
 
-| 方法                       | 作用                                 |
-| -------------------------- | ------------------------------------ |
-| `.child(element)`          | 添加一个子元素，该子元素随即被消费   |
-| `.children(iterable)`      | 按顺序添加多个                       |
-| `.when(condition, branch)` | 仅当 `condition` 为真时应用 `branch` |
+| Method                     | Effect                                           |
+| -------------------------- | ------------------------------------------------ |
+| `.child(element)`          | Adds one child. The child is consumed            |
+| `.children(iterable)`      | Adds several, in order                           |
+| `.when(condition, branch)` | Applies `branch` only when `condition` is truthy |
 
 ```js
 v_flex()
@@ -137,15 +137,15 @@ v_flex()
   .when(this.items.length === 0, (el) => el.child("Nothing yet"));
 ```
 
-`.when` 的存在是为了不让一个条件把链断成两截。`branch` **必须返回该元素**——不返回的分支会立刻抛异常，而不是悄悄丢掉它构建的一切：
+`.when` exists so a conditional does not break the chain in two. `branch` **must return the element** — a branch that returns nothing throws immediately, rather than quietly dropping everything it built:
 
 ```text
 when(...) must return the element
 ```
 
-这与 GPUI 自己的 `FluentBuilder`，以及本仓库 Rust 侧“元素构建保持一条流式链”的风格规则同源。
+This mirrors GPUI's own `FluentBuilder` and the repository's Rust style rule: keep element construction as one fluent chain.
 
-如果条件是在两个元素之间二选一，普通三元表达式比 `when` 更清楚：
+For a condition that chooses between two elements, an ordinary ternary is clearer than `when`:
 
 ```js
 .child(
@@ -155,34 +155,34 @@ when(...) must return the element
 )
 ```
 
-## 行为方法
+## Behavior methods
 
-这些不是样式。它们把状态报告给基础层，由基础层处理交互，外观仍然交给你。
+These are not styles; they report state to the base layer, which handles the interaction and leaves the appearance to you.
 
-| 方法                              | 用于                                | 作用                                               |
-| --------------------------------- | ----------------------------------- | -------------------------------------------------- |
-| `.on_click(handler)`              | `Button`                            | `handler(event, cx)`，点击**以及**键盘激活都会触发 |
-| `.on_change(handler)`             | `Checkbox`、`Switch`                | `handler(checked, cx)`，由脚本保存新值             |
-| `.disabled(value)`                | `Button`、`Checkbox`、`Switch`      | 阻止激活并报告该状态                               |
-| `.selected(value)`                | `Button`                            | 报告 selected 状态                                 |
-| `.checked(value)`                 | `Checkbox`、`Switch`                | 受控值                                             |
-| `.accessibility_label(text)`      | `Button`、`Checkbox`                | 屏幕阅读器读出的内容                               |
-| `.tooltip(text)`                  | `div`、`h_flex`、`v_flex`、`Button` | 指针停留后显示的说明文字                           |
-| `.id(name)`                       | `div`、`h_flex`、`v_flex`           | 一个稳定的身份，取代“在树中的位置”                 |
-| `.overflow_scrollbar()`           | `div`、`h_flex`、`v_flex`           | 双轴滚动并绘制原生 scrollbar                       |
-| `.overflow_x_scrollbar()`         | `div`、`h_flex`、`v_flex`           | 水平滚动并绘制原生 scrollbar                       |
-| `.overflow_y_scrollbar()`         | `div`、`h_flex`、`v_flex`           | 垂直滚动并绘制原生 scrollbar                       |
-| `.on_key_down(handler)`           | [可接输入的元素](#哪些元素接了输入) | 该元素持有键盘时的 `handler(event, cx)`            |
-| `.on_key_up(handler)`             | [可接输入的元素](#哪些元素接了输入) | 松开时同上                                         |
-| `.on_mouse_down(button, handler)` | [可接输入的元素](#哪些元素接了输入) | 按下 `"left"`、`"right"` 或 `"middle"`             |
-| `.on_mouse_up(button, handler)`   | [可接输入的元素](#哪些元素接了输入) | 松开                                               |
-| `.on_mouse_down_out(handler)`     | [可接输入的元素](#哪些元素接了输入) | 在该元素**之外**任意位置按下                       |
-| `.on_scroll_wheel(handler)`       | [可接输入的元素](#哪些元素接了输入) | 滚轮与触控板滚动                                   |
-| `.on_pinch(handler)`              | [可接输入的元素](#哪些元素接了输入) | 触控板或触摸屏上的双指缩放                         |
-| `.on_action(action, handler)`     | [可接输入的元素](#哪些元素接了输入) | 命名 action 被派发到它或它内部                     |
-| `.key_context(name)`              | [可接输入的元素](#哪些元素接了输入) | 该元素与其子树所处的按键绑定上下文                 |
+| Method                            | On                                         | Effect                                                        |
+| --------------------------------- | ------------------------------------------ | ------------------------------------------------------------- |
+| `.on_click(handler)`              | `Button`                                   | `handler(event, cx)`, on click **and** on keyboard activation |
+| `.on_change(handler)`             | `Checkbox`, `Switch`                       | `handler(checked, cx)`; the script stores the value           |
+| `.disabled(value)`                | `Button`, `Checkbox`, `Switch`             | Blocks activation and reports the state                       |
+| `.selected(value)`                | `Button`                                   | Reports the selected state                                    |
+| `.checked(value)`                 | `Checkbox`, `Switch`                       | The controlled value                                          |
+| `.accessibility_label(text)`      | `Button`, `Checkbox`                       | What a screen reader announces                                |
+| `.tooltip(text)`                  | `div`, `h_flex`, `v_flex`, `Button`        | A label shown after the pointer rests on the element          |
+| `.id(name)`                       | `div`, `h_flex`, `v_flex`                  | A stable identity, instead of position in the tree            |
+| `.overflow_scrollbar()`           | `div`, `h_flex`, `v_flex`                  | Scrolls both axes and paints native scrollbars                |
+| `.overflow_x_scrollbar()`         | `div`, `h_flex`, `v_flex`                  | Scrolls horizontally and paints a native scrollbar            |
+| `.overflow_y_scrollbar()`         | `div`, `h_flex`, `v_flex`                  | Scrolls vertically and paints a native scrollbar              |
+| `.on_key_down(handler)`           | [input-capable](#where-input-is-installed) | `handler(event, cx)` while this element holds the keyboard    |
+| `.on_key_up(handler)`             | [input-capable](#where-input-is-installed) | The same on release                                           |
+| `.on_mouse_down(button, handler)` | [input-capable](#where-input-is-installed) | A press of `"left"`, `"right"` or `"middle"`                  |
+| `.on_mouse_up(button, handler)`   | [input-capable](#where-input-is-installed) | Its release                                                   |
+| `.on_mouse_down_out(handler)`     | [input-capable](#where-input-is-installed) | A press anywhere **outside** this element                     |
+| `.on_scroll_wheel(handler)`       | [input-capable](#where-input-is-installed) | Wheel and trackpad scrolling over it                          |
+| `.on_pinch(handler)`              | [input-capable](#where-input-is-installed) | A trackpad or touch pinch over it                             |
+| `.on_action(action, handler)`     | [input-capable](#where-input-is-installed) | A named action dispatched to it or into it                    |
+| `.key_context(name)`              | [input-capable](#where-input-is-installed) | The key-binding context this element and its subtree sit in   |
 
-disabled、selected 与 checked 的**外观**由你来画。基础层只报告状态，脚本不说就什么都不会变：
+Disabled, selected and checked **appearance** is yours to draw. The base layer only reports the state; nothing changes on screen unless the script says so:
 
 ```js
 Button.new("clear")
@@ -191,7 +191,7 @@ Button.new("clear")
   .child("Clear completed");
 ```
 
-`.accessibility_label` 对纯图标控件最重要——没有它，这类控件什么都不会被读出来：
+`.accessibility_label` matters most on an icon-only control, which announces nothing without it:
 
 ```js
 Button.new(`remove-${item.id}`)
@@ -199,26 +199,26 @@ Button.new(`remove-${item.id}`)
   .child(svg("icons/trash.svg").w(14).h(14));
 ```
 
-### 受控值只报告意图
+### Controlled values report intent
 
-base 的 checkbox 不会自己改状态。它只报告用户的请求，由脚本决定：
+A base checkbox does not change its own state. It reports what the user asked for, and the script decides:
 
 ```js
 Checkbox.new(`item-${item.id}`)
-  .checked(item.done) // 值来自脚本状态
+  .checked(item.done) // the value comes from script state
   .on_change((done, cx) => {
-    // 回调只是一个请求
+    // the callback is a request
     this.toggle(item.id, done, cx);
   })
   .child(indicator(item.done))
   .child(label(item.caption));
 ```
 
-运行时绝不会替脚本悄悄维护一个 checked 标志。如果它这么做，脚本作者与 Rust 作者会对同一个控件持有不同的心智模型，而这两类作者共存于同一个应用里。
+The runtime never quietly maintains a checked flag on the script's behalf. If it did, script authors and Rust authors would hold different mental models of the same control inside one application.
 
-### 事件对象
+### Event objects
 
-`on_click` 的处理函数收到的是一个普通对象，字段名与 Rust 结构一致：
+An `on_click` handler receives a plain object whose field names mirror the Rust struct:
 
 ```js
 .on_click((event, cx) => {
@@ -227,9 +227,9 @@ Checkbox.new(`item-${item.id}`)
 });
 ```
 
-`platform` 在 macOS 上是 Command，其他平台是 Windows 键。这里只暴露基础层已经归一化过的语义——Base 把“回车激活按钮”与“点击按钮”归为同一个回调，脚本看不到这个差别。
+`platform` is Command on macOS and the Windows key elsewhere. Only semantics the base layer has already normalized are exposed — Base treats "Enter activates the button" and "the button was clicked" as the same callback, and the script does not see the difference.
 
-按键处理器拿到的组合键有两种形态。`keystroke` 是整串，拼法和写绑定时一致；`key` 与 `modifiers` 是同一个组合键拆开的样子，只关心其中一半时用它：
+A key handler receives the chord twice over. `keystroke` is the whole thing in the spelling a binding is written in; `key` and `modifiers` are the same chord taken apart, for when only one half matters:
 
 ```js
 .on_key_down((event, cx) => {
@@ -240,44 +240,44 @@ Checkbox.new(`item-${item.id}`)
 });
 ```
 
-**平台修饰键在所有平台上都拼作 `cmd`**，Linux 与 Windows 也一样。GPUI 会按编译目标平台来拼——`cmd-`、`super-`、`win-`——这对给人读的 keymap 是对的，对给程序比较的字符串是错的：同一份脚本要在三个平台上跑，`event.keystroke === "cmd-s"` 必须在三个平台上是同一件事。
+**The platform modifier is spelled `cmd` everywhere**, including Linux and Windows. GPUI spells it for the platform it was built for — `cmd-`, `super-`, `win-` — which is right for a keymap a person reads and wrong for a string a program compares: one script file runs on all three, so `event.keystroke === "cmd-s"` has to mean the same thing in all three.
 
-指针处理器拿到按钮、当前连击次数以及落点。`local_position` 与 `bounds` 在元素第一次绘制之前是没有的：
+A pointer handler receives the button, how many presses are in the current sequence, and where it landed. `local_position` and `bounds` are absent until the element has been painted once:
 
 ```js
 .on_mouse_down("right", (event, cx) => {
   // event.button === "right"
   // event.click_count === 1
-  // event.local_position?.x  —— 相对这个元素
+  // event.local_position?.x  — relative to this element
   this.openMenuAt(event.position, cx);
 });
 ```
 
-滚动处理器拿到的一律是像素；设备按行上报时，原始行数也在：
+A scroll handler receives pixels either way, and the original line count when the device reported lines:
 
 ```js
 .on_scroll_wheel((event, cx) => {
-  this.offset += event.delta.y;      // 一律是像素
-  // event.delta_lines?.y            —— 只有设备按行上报时才有
+  this.offset += event.delta.y;      // always pixels
+  // event.delta_lines?.y            — only when the device said lines
   cx.notify();
 });
 ```
 
-双指缩放按手势的每一步上报缩放变化，乘以 `1 + delta` 就能跟上手势。鼠标和不支持双指缩放的平台仍然要靠旁边的滚轮处理器：
+A pinch arrives as a zoom change per step of the gesture, so multiplying by `1 + delta` follows it. Keep the wheel handler beside it for mice and platforms without a pinch:
 
 ```js
 .on_pinch((event, cx) => {
-  this.zoom *= 1 + event.delta;      // 0.1 表示放大 10%
-  // event.phase                     —— "started"、"moved"、"ended" 或 "cancelled"
+  this.zoom *= 1 + event.delta;      // 0.1 is a 10% increase
+  // event.phase                     — "started", "moved", "ended" or "cancelled"
   cx.notify();
 });
 ```
 
-### 哪些元素接了输入
+### Where input is installed
 
-上面这九个方法是 GPUI 自己的 `InteractiveElement` 构建器，shell 把它们装在 `div`、`h_flex`、`v_flex`、`Button`、`Link`、`Checkbox`、`Switch`、`Radio`、`Toggle`、`Tabs` 与 `Tab` 上。
+The nine methods above are GPUI's own `InteractiveElement` builders, and the shell installs them on `div`, `h_flex`, `v_flex`, `Button`, `Link`, `Checkbox`, `Switch`, `Radio`, `Toggle`, `Tabs` and `Tab`.
 
-其余组件各自构建自己的 base 类型、挂自己的监听器，所以写在它们上面的处理器会被记进描述、但永远到不了 GPUI。日志里会说明，而不是留给你自己去发现：
+Every other component builds its own base type and hangs its own listeners on it, so a handler written on one of those is recorded in the description and never reaches GPUI. The log says so rather than leaving you to find it:
 
 ```text
 `on_key_down` is not wired on a Select: the shell installs GPUI's input
@@ -285,11 +285,11 @@ listeners on the element it owns outright, which is a plain `div`, `h_flex`
 or `v_flex`. Wrap it and write `on_key_down` on the wrapper
 ```
 
-**接线了不等于收得到。** 按键沿焦点路径传递，指针沿 hitbox 传递，所以一个不接受焦点句柄的组件——`Tab` 就是——听得到按下、永远听不到按键，无论两者接线得多好。哪些组件接受焦点句柄，见[焦点与无障碍](#焦点与无障碍)。
+**Wired is not the same as reachable.** A key event travels the focus path and a pointer event travels the hitbox, so a component that accepts no focus handle — `Tab` is one — hears presses and never hears keys, however well both are wired. Which components accept a focus handle is covered under [Focus and accessibility](#focus-and-accessibility).
 
-### Actions 与按键绑定
+### Actions and key bindings
 
-action 是比按键高一层的东西。`cx.bind_keys` 说哪个组合键在什么上下文里意味着 `"save"`；`on_action` 说 `"save"` 做什么。菜单项或工具栏按钮派发同一个名字就会走到同一个处理器，而两边都不必知道对方存在：
+An action is the level above a keystroke. `cx.bind_keys` says which chord means `"save"`, in which context; `on_action` says what `"save"` does. A menu item or a toolbar button dispatching the same name reaches the same handler, and neither end knows about the other:
 
 ```js
 init(_props, cx) {
@@ -312,19 +312,19 @@ render(_cx) {
 }
 ```
 
-`context` 是一个匹配元素 `key_context(...)` 的谓词，所以同一个组合键可以在列表里是一个意思、在编辑器里是另一个意思。keymap 属于应用而不属于某个窗口，所以在一个 View 里绑的组合键，在它的谓词匹配的任何地方都生效。
+`context` is a predicate matched against the `key_context(...)` an element declares, so one chord can mean one thing in a list and another in an editor. The keymap belongs to the application rather than to a window, so a chord bound in one View is live wherever its predicate matches.
 
-同一个元素上注册多个 `on_action` 是可以的，彼此独立。一个它们都没认领的 action 会继续往外层传——这正是内层面板处理 Save、外层窗口处理 Quit 的做法。
+Registering several `on_action`s on one element is fine and they are independent. An action none of them claims carries on to an element further out, which is what lets an inner pane handle Save while the window around it handles Quit.
 
-整份绑定列表会在安装任何一条之前先校验完：因为第四条有拼写错误而只装了一半的 keymap，比一条都没装更糟，而脚本没有办法知道装进去的是哪一半。
+The whole binding list is validated before any of it is installed: a keymap half-applied because the fourth entry had a typo is a worse state than one not applied, and a script cannot see which half made it.
 
-::: tip 事件处理器请用箭头函数
-箭头函数不绑定自己的 `this`，所以处理函数里的 `this` 仍然是 View 实例。用 `function () {}` 写会拿到错误的 `this`。这是为本运行时写脚本时最常见的一处错误，人和模型都一样。
+::: tip Use arrow functions for handlers
+An arrow function does not bind its own `this`, so `this` inside the handler is still the View instance. A `function () {}` handler gets the wrong `this`. This is the single most common mistake in scripts written for this runtime, by people and by models alike.
 :::
 
-## 焦点与无障碍
+## Focus and accessibility
 
-焦点目标由脚本自己持有。`cx.focus_handle()` 创建一个——对应 GPUI 的 `App::focus_handle`，那边并没有 `FocusHandle::new` 可供镜像——它像 [`InputState`](./state.md#留存状态) 一样挂在 View 上，再用 `.track_focus(handle)` 交给某个元素：
+A script owns its own focus targets. `cx.focus_handle()` creates one — `App::focus_handle` in GPUI, which has no `FocusHandle::new` for this to mirror — it lives on the View the way an [`InputState`](./state.md#retained-state) does, and `.track_focus(handle)` gives it to an element:
 
 ```js
 init(props, cx) {
@@ -339,33 +339,33 @@ render() {
 }
 ```
 
-`cx.focus_handle()` 需要一次活的 Host 调用；而在 `render` 里创建的 handle 每一帧都是新的，它所跟踪的焦点会被下一次重绘丢掉。所以它属于 `init` 或事件处理器，在 `render` 里调用会抛错。
+`cx.focus_handle()` needs a live host call, and a handle created inside `render` would be a new one on every frame — so the focus it tracked would be dropped by the next repaint. It belongs in `init` or in an event handler; calling it in `render` throws.
 
-| handle 上的方法       | 回答什么                     |
-| --------------------- | ---------------------------- |
-| `handle.focus()`      | 把键盘移到跟踪它的那个元素上 |
-| `handle.is_focused()` | 那个元素此刻是否持有键盘     |
-| `handle.release()`    | 释放这个 handle              |
+| On the handle         | Answers                                         |
+| --------------------- | ----------------------------------------------- |
+| `handle.focus()`      | Moves the keyboard onto the element tracking it |
+| `handle.is_focused()` | Whether that element currently has the keyboard |
+| `handle.release()`    | Drops the handle                                |
 
-`Tab` 与 `Shift-Tab` 由窗口根 View 处理：它按下表的顺序双向行走，并遵守已打开的 dialog 或 sheet 的 focus trap。
+`Tab` and `Shift-Tab` are handled by the window root, which walks the order below in both directions and honours the focus trap of an open dialog or sheet.
 
-| 方法                        | 作用于                                                             | 效果                                                                                       |
-| --------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `.track_focus(handle)`      | `div`、`h_flex`、`v_flex`、`Button`、`Checkbox`、`Radio`、`Toggle` | 把元素绑定到脚本持有的 handle                                                              |
-| `.tab_index(n)`             | 上述这些，外加 `Link`、`Switch`                                    | 元素在窗口 Tab 顺序中的位置；同时也把它变成一个 tab stop                                   |
-| `.tab_stop(value)`          | 与 `tab_index` 相同                                                | Tab 是否能落到它上面。`false` 保留它在顺序中的位置但不可达                                 |
-| `.role(name)`               | `div`、`h_flex`、`v_flex`、`Button`、`Checkbox`                    | 屏幕阅读器把这个元素读作什么                                                               |
-| `.aria_selected(value)`     | `div`、`h_flex`、`v_flex`                                          | 脚本自己搭的列表里某一项的选中状态                                                         |
-| `.aria_active_descendant()` | `div`、`h_flex`、`v_flex`                                          | 在祖先持有键盘时，把本元素报读为当前焦点项——比如输入框保持焦点的 combobox 中被高亮的那一项 |
+| Method                      | On                                                                 | Effect                                                                                                                                        |
+| --------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.track_focus(handle)`      | `div`, `h_flex`, `v_flex`, `Button`, `Checkbox`, `Radio`, `Toggle` | Binds the element to a handle the script owns                                                                                                 |
+| `.tab_index(n)`             | those, and `Link`, `Switch`                                        | Where the element sits in the window's Tab order; it also makes the element a tab stop                                                        |
+| `.tab_stop(value)`          | the same set                                                       | Whether Tab can land on it at all. `false` keeps its place in the order without making it reachable                                           |
+| `.role(name)`               | `div`, `h_flex`, `v_flex`, `Button`, `Checkbox`                    | What the element announces itself as                                                                                                          |
+| `.aria_selected(value)`     | `div`, `h_flex`, `v_flex`                                          | The selected state of an option in a list the script built                                                                                    |
+| `.aria_active_descendant()` | `div`, `h_flex`, `v_flex`                                          | Announces this element as the focused one while an ancestor holds the keyboard — the highlighted option of a combobox whose input keeps focus |
 
-三张表的范围不同，是因为组件本身不同。`Button`、`Checkbox`、`Radio`、`Toggle` 的焦点 handle 由一个你可以替换的值构建；`Link` 与 `Switch` 自己构建 handle，且没有可替换它的 builder。除 `Button` 与 `Checkbox` 之外的每个组件都自带 role——`Tab` 就是 tab，`Radio` 就是 radio——只有这两个把 role 当作可覆盖项，这正是「让一个按钮被读作菜单项」得以成立的原因。组件无法承接的调用会**写进日志**，而不是被悄悄丢掉：
+The sets differ because the components differ. `Button`, `Checkbox`, `Radio` and `Toggle` build their focus handle from a value you can replace; `Link` and `Switch` build their own and have no builder to replace it. Every component except `Button` and `Checkbox` announces a role of its own — a `Tab` is a tab, a `Radio` is a radio — and only those two treat the role as an override, which is what lets a button announce itself as a menu item. A call a component cannot honour is **reported in the log**, not silently dropped:
 
 ```text
 `role` is not wired on a Tab: base's Tab owns this part of its own focus and
 accessibility. Put it on an element around it
 ```
 
-朴素元素六个方法全都接受，脚本正是靠它们搭出 base 没有对应组件的 listbox、toolbar 或 dialog：
+The plain elements take all six, which is how a script builds the listbox, toolbar or dialog the base layer has no component for:
 
 ```js
 div()
@@ -376,32 +376,32 @@ div()
   .child(name);
 ```
 
-role 的取值逐字镜像 `gpui_kit::Role` 的 snake_case 拼写——`list_box`、`list_box_option`、`combo_box`、`menu_item`——整套取值以 `Role` 联合类型写在 `gpui-kit.d.ts` 里，编辑器能补全；不在其中的名字会在调用处失败：
+Role names mirror `gpui_kit::Role` in snake_case — `list_box`, `list_box_option`, `combo_box`, `menu_item` — and the whole set is in `gpui-kit.d.ts` as the `Role` union, so an editor completes them and a name that is not one fails at the call site:
 
 ```text
 unknown accessibility role `listbox`; the names mirror gpui_kit::Role in snake_case
 — see the Role type in gpui-kit.d.ts
 ```
 
-## 元素是一次性的
+## Elements are single-use
 
-这条规则最容易让新读者意外，所以下面写清它长什么样、以及为什么成立。
+This is the rule that most often surprises a new reader, so here is what it looks like and why it holds.
 
 ```js
 const row = h_flex().child("hello");
 
-v_flex().child(row).child(row); // 抛异常
+v_flex().child(row).child(row); // throws
 ```
 
 ```text
 element `h_flex` was already added to a parent; elements are single-use values
 ```
 
-跨帧保存也是同样的失败：
+Storing one across frames fails the same way:
 
 ```js
 init() {
-  this.header = h_flex().child("Todo");   // 错误
+  this.header = h_flex().child("Todo");   // wrong
 }
 
 render() {
@@ -414,17 +414,17 @@ this element belongs to a previous render pass; elements are single-use values
 and must be rebuilt each time render runs
 ```
 
-有一处毛刺值得知道：arena 每一趟都会清空并复用下标，所以一个过期元素偶尔会正好持有运行时刚分配给“它要挂上去的那个节点”的下标。误用仍然会被抓到，但信息变成 `an element cannot be added to itself`。两者含义相同——这个元素属于一趟已经结束的渲染。
+One rough edge worth knowing about: the arena is cleared and its indices reused on every pass, so a stale element occasionally holds the index the runtime has just handed to the node it is being attached to. The misuse is still caught, but the message reads `an element cannot be added to itself` instead. Both mean the same thing — the element belongs to a pass that has ended.
 
-### 为什么
+### Why
 
-这条限制来自 GPUI 本身：`RenderOnce::render` **按值**取走 `self`，`.child()` 也按值取走子元素。Rust 里编译器用移动语义强制这一点：使用已移动的值是编译错误。JavaScript 既没有移动语义也没有编译器，于是运行时在运行期强制同一条规则——而描述 arena 本来就有做这件事所需的记录，因为节点被挂载的那一刻就会被标记为已有父节点。
+The restriction comes from GPUI itself: `RenderOnce::render` takes `self` **by value**, and `.child()` takes its child by value. In Rust the compiler enforces that with move semantics: using a moved value is a compile error. JavaScript has no move semantics and no compiler, so the runtime enforces the same rule at run time — and the description arena already has the bookkeeping needed to do it, because it marks a node as parented the moment it is attached.
 
-另一种做法是在重复使用时复制描述。这一条被否决了：它会让同一段脚本在 Rust 与 JavaScript 里含义不同，而重复使用几乎总是错误而非本意。
+The alternative would be to copy the description on reuse. That was rejected: it would make the same script mean different things in Rust and in JavaScript, and reuse is almost always a mistake rather than an intention.
 
-### 可行的写法
+### The shape that works
 
-在 `render` 里构建，把重复部分抽成**每次返回新元素的函数**：
+Build in `render`, and factor repetition into **functions that return a new element each time**:
 
 ```js
 const label = (value, cx) => div().text_size(12).text_color(cx.theme().colors.foreground).child(value);
@@ -436,31 +436,31 @@ render(cx) {
 }
 ```
 
-[示例应用](https://github.com/longbridge/gpui-kit/tree/main/examples/js_todolist)就是这样写的：`ui.js` 把 `button`、`label`、`icon`、`checkbox` 等导出为函数，`main.js` 调用它们。读起来像一个组件库，而且不花什么代价——一次函数调用就是一段新描述的来源。
+That is how the [example application](https://github.com/longbridge/gpui-kit/tree/main/examples/js_todolist) is written: `ui.js` exports `button`, `label`, `icon`, `checkbox` and the rest as functions, and `main.js` calls them. It reads like a component library and costs nothing, because a function call is where a fresh description comes from.
 
-## 嵌套有上限
+## Nesting is bounded
 
-一份描述最多嵌套 **64 层**。子元素、`content` 这类已填入的 slot、组件以 element 参数接收的元素，都算一层。会嵌套得更深的那次调用直接抛错，并且不记录任何改动：
+A description nests at most **64 levels**, counting children, filled slots such as `content`, and the elements a component takes as arguments. The call that would go deeper throws, and records nothing:
 
 ```text
 this element would nest the description more than 64 levels deep; elements, filled slots and component element arguments may nest at most 64 levels
 ```
 
-绘制描述时，原生代码会逐层遍历它。没有这个上限，脚本可以搭出一条足以撑爆原生栈的链，那会直接结束进程，而不是抛出异常。真实布局远到不了 64 层。元素也不能被放进它自己里面，无论直接放还是经由 slot：这同样会抛错。
+Drawing a description walks it level by level in native code, so without the bound a script could build a chain deep enough to overflow the native stack, which ends the process rather than throwing. Real layouts stay far below 64. An element still cannot be placed inside itself, directly or through a slot: that throws too.
 
-View 里挂载的 View 和外层共用这个深度。每个 View 计入它自己描述的层数，再加上它自身的一层；一个套一个绘制的 View 合计最多 **65** 层，也就是一个处在上限的 View 所占的层数。[dock area](./api.md#dock) 额外计 4 层。这里不会抛错，因为挂载关系要到窗口绘制时才落实：会越过上限的 View 在该位置什么都不画；View 挂进它自己（直接挂，或经由别的 View、dock 绕回来）也一样。两种情况都会记一条错误日志，窗口其余部分照常绘制。同一个 View 挂在两个互不包含的父 View 下不算递归，两处都会画出来。
+Views mounted inside one another share the same depth. Each View counts the levels of its own description plus one for itself, and the Views drawn one inside another may add up to at most **65** — what one View at the bound takes. A [dock area](./api.md#dock) counts four levels more. Nothing is thrown here, because the mounts are only resolved while the window is drawn: a View that would cross the bound draws nothing in that position, and so does a View mounted inside itself, directly or through other Views or a dock. Each logs an error; the rest of the window draws as usual. The same View under two parents that do not contain each other is not a recursion, and draws in both places.
 
-## 回调属于它所在的那次渲染
+## Callbacks belong to their render
 
-传给 `.on_click` 的处理函数属于那次渲染产出的那份描述——而不是属于某一帧。那份描述会[被之后的每一帧复用，直到有东西让它失效](./state.md#render-什么时候执行)，处理函数在这期间一直可调用。描述里只记录一个 id；Rust 装配的闭包持有对运行时的弱引用加上这个 id。
+A handler passed to `.on_click` belongs to the description that render produced — not to a frame. That description is [replayed by every frame until something invalidates it](./state.md#when-render-runs), and the handler stays callable for all of them. The description records only an id; the closure Rust assembles holds a weak reference to the runtime plus that id.
 
-被替换掉的那份描述会多保留一代，因为事件可能针对一个已经被取代的帧派发。再晚到达的事件会被丢弃并记一条 `debug` 日志，而不是报错——作者没有做错什么，也没有什么可修。
+The description a render replaced is kept one generation longer, because an event can be dispatched against a frame that has already been superseded. An event that arrives later than that is dropped with a `debug` log rather than an error — the author did nothing wrong, and there is nothing for them to fix.
 
-实际后果是：渲染期注册的回调不是订阅。需要活得比本次渲染更久的东西——比如响应输入框的 `change` 事件——见 [State and Views](./state.md#输入事件)。
+The practical consequence is that a rendered callback is not a subscription. For something that must outlive the pass that created it — reacting to an input's `change` event, say — see [State and Views](./state.md#input-events).
 
-## 未知方法是错误
+## Unknown methods are errors
 
-既不是样式也不属于上面那批行为方法的调用，会在调用点失败；如果有相近的名字，会给出建议：
+A method that is neither a style nor one of the behavior methods above fails at the call site, with a suggestion when there is a close one:
 
 ```text
 unknown element method `items_centre` (did you mean `items_center`?)
@@ -471,20 +471,21 @@ unknown element method `on_clicked`; it is neither a style method nor one of
 child, children, when, on_click, on_change, disabled, selected, checked, id
 ```
 
-这件事比看上去重要。拼错的样式名不会改变画面——它只是没起作用——没有诊断的话完全不可见。运行时如何在不给每次渲染加负担的前提下产生这条信息，见 [Styling](./styling.md#未知方法)。
+This matters more than it looks. A mistyped style name changes nothing on screen — it simply fails to — and without a diagnostic it is invisible. See [Styling](./styling.md#unknown-methods) for how the runtime produces that message without paying for it on every render.
 
-## 还没有的东西
+## Not there yet
 
-元素接口现在已经包含 Tabs、Table、Progress、表单控件、Popover/HoverCard
-锚定浮层、Textarea、Scrollbar、PathBuilder、VirtualList，以及一个由脚本绘制
-chrome 的 [dock area](./dock.md)。仍刻意缺少：
+The element surface now includes Tabs, Table, Progress, form controls, anchored
+Popover/HoverCard surfaces, Textarea, Scrollbar, PathBuilder, VirtualList, and a
+[dock area](./dock.md) whose chrome the script draws. Still missing,
+deliberately:
 
-- 更高层的 List、Tree 系统，以及尚未接入的其他 `gpui-base` 组件；
-- `gpui.memo`——它能让未变化的子树跳过重建描述的那部分脚本工作。
+- the higher-level List and Tree systems and the remaining `gpui-base` components;
+- `gpui.memo`, which would let an unchanged subtree skip the script work that rebuilds its description.
 
-焦点现在归脚本所有，但还不完整。仍然缺少的部分：
+Focus is now the script's to own, but not all of it. Still missing:
 
-- **复合控件内部的键盘导航，需要自己写。** Tab 与 Shift-Tab 能在控件之间移动；在 listbox、菜单或 tab list *内部*移动的方向键不会自动出现。零件现在都有了——`on_key_down`、`cx.bind_keys` 与 `key_context`——但把 ↑ / ↓ 变成高亮移动这件事仍然是脚本的活。
-- **窗口尚无焦点时的第一次 Tab。** 只要还没有任何元素持有焦点，根 View 的 Tab 绑定就没有可达的分发路径；焦点必须先以别的方式进入——点击，或者 `handle.focus()`。
-- **`Tab`、`Tabs`，以及 table、group、progress 的各个部件**不在 Tab 顺序里。base 本身就把它们排除在键盘焦点之外，对它们调用 `tab_index` 会被记录而不是被承接。
-- **`Link` 与 `Switch` 上的 `track_focus`**，原因相同：它们自己构建 handle，且不暴露替换它的 builder。
+- **Keyboard navigation inside a composite, which is yours to write.** Tab and Shift-Tab move between controls; the arrow keys that move _within_ a listbox, a menu or a tab list do not appear on their own. The pieces exist now — `on_key_down`, `cx.bind_keys` and `key_context` — but turning ↑ / ↓ into a moving highlight is still the script's job.
+- **The first Tab into an unfocused window.** While nothing at all holds focus, the root's Tab binding has no dispatch path to reach; focus has to arrive some other way first — a click, or `handle.focus()`.
+- **`Tab`, `Tabs`, and the table, group and progress parts** stay out of the Tab order. Base leaves them out of keyboard focus, and `tab_index` on one of them is reported rather than honoured.
+- **`track_focus` on `Link` and `Switch`**, for the same reason: they build their own handle and expose no builder to replace it.

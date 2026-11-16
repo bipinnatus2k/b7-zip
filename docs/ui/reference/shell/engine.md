@@ -1,198 +1,198 @@
 ---
 title: The Engine Seam
-description: QuickJS 位于一条内部接口之后、这条分界线存在的理由，以及把脚本成本与帧成本分开的三项实测。
+description: QuickJS behind one internal interface, why the seam exists, and the three measurements that tell script cost apart from frame cost.
 order: 15
 maturity: [preview]
 ---
 
 # The Engine Seam
 
-脚本引擎位于一条内部接口之后。这条分界线（seam）之上的一切——元素描述 arena、把描述变成真实元素的 `materialize`、CallScope、样式表、主题、能力模型、浮层 Host 、hot-reload——都与引擎无关，只有引擎模块知道脚本值长什么样。
+The scripting engine sits behind one internal interface. Everything above it — the element description arena, the materializer, the call scope, the style table, the theme, the capability model, the overlay host, hot-reload — is engine independent, and only the engine module knows what a script value is.
 
 ```bash
 cargo run -p gpui-shell -- run examples/js_todolist
 ```
 
-[QuickJS](https://github.com/quickjs-ng/quickjs) 经由 [`rquickjs`](https://github.com/DelSkayn/rquickjs) 随发行版一起提供——后者 vendored 的是 `quickjs-ng` 这个分支——它也是今天唯一的引擎。它仍然放在 `quickjs` 这个 cargo feature 之后，不启用任何引擎构建是**编译错误**，而不是编出一个什么都不导出的 crate。
+[QuickJS](https://github.com/quickjs-ng/quickjs), via [`rquickjs`](https://github.com/DelSkayn/rquickjs) — which vendors the `quickjs-ng` fork — is the engine that ships and the only one today. It sits behind a `quickjs` cargo feature all the same, and building with no engine is a **compile error** rather than a crate that exports nothing.
 
-## 为什么会有这条分界线
+## Why there is a seam at all
 
-引擎选择是这个运行时里唯一无法在纸面上判定的决定。
+The engine choice is the one decision in this runtime that could not be settled on paper.
 
-其余的设计都可以从 GPUI 的元素模型推出来，在白板上就能争清楚。引擎不行，因为整套方案的成立与否取决于一个数字：**脚本代码描述一个真实界面需要多久。** builder 链上的每一次方法调用都是一次跨语言边界，如果这笔单次调用成本过高，任何设计都救不回来。
+Everything else in the design follows from GPUI's element model and can be argued about with a whiteboard. The engine cannot, because the whole approach stands or falls on a single number: **how long it takes script code to describe a realistic interface.** Every method call in a builder chain is one crossing of the language boundary, and if that per-call cost is too high, no amount of design fixes it.
 
-变的是这个数字*拿来跟什么比*。脚本的一次 `render` 不再等于一帧渲染：View 失效时会重建描述，[之后请求的帧可以复用它](./state.md#render-什么时候执行)——所以下面这笔脚本成本是按失效付，不是按重绘付。这让边界成本不像从前那么关键，但它并没有变成免费，而且仍然是决定要不要引入第二个引擎的那个数字。
+What the number is *compared against* changed once a script `render` stopped being a frame render. A description is rebuilt when its View is invalidated and [reused on later requested frames](./state.md#when-render-runs), so the script cost is paid per invalidation rather than per repaint. That makes the boundary cost matter less than it did — but it does not make it free, and it is still the number that would decide a second engine.
 
-所以这条分界线是一种“不必提前判断正确”的做法。决定交给实测，而第二个引擎会是一个新模块，不是一次重写。
+So the seam is a way of not having to be right in advance. The decision is made by measurement, and a second engine would be a new module rather than a rewrite.
 
-JavaScript 是默认，理由只有一条，而且是产品理由不是技术理由：**应用代码用它写出来更好读。** 呈现权在脚本手上，应用的绝大部分就是组合元素、写样式、处理事件——这类代码的可读性直接决定这个运行时值不值得用。类、箭头函数、模板字符串与解构，恰好落在这类代码上。附带收益是 JavaScript 在模型训练语料里覆盖最好，这对[三种场景](./index.md#适用场景)之一是决定性的。
+JavaScript is the default for one reason, and it is a product reason rather than a technical one: **application code reads better in it.** With presentation owned by the script, the vast majority of an application is composing elements, writing styles and handling events — and the readability of that code decides whether the runtime is worth using. Classes, arrow functions, template literals and destructuring land squarely on that kind of code. The secondary benefit is that JavaScript is the best-covered language in model training data, which matters for one of the [three settings](./index.md#where-it-fits).
 
-代价也如实写出来：QuickJS **没有 JIT**——它是字节码解释器，热点循环与单次调用成本原则上都赢不了带 JIT 的引擎。这是一笔真实的取舍，而下面的基准正是它一旦要紧就会显形的地方。
+The cost is stated rather than glossed over. QuickJS **has no JIT** — it is a bytecode interpreter, so hot loops and per-call costs will not beat a JIT-compiled engine on principle. That is a real trade, and the benchmark below is where it would show up if it mattered.
 
-## 那次实测
+## The measurement
 
-这里有三笔不同的成本，把它们当成一笔正是最初的错误。基准测试描述一个 40 × 5 的样式化单元格网格——443 个描述节点，每个约十次记录操作——并把每笔成本分开报告：
+There are three costs here, and treating them as one was the original mistake. The benchmark describes a 40 × 5 grid of styled cells — 443 description nodes, roughly ten recorded operations each — and reports each cost separately:
 
 ```bash
 cargo test -p gpui-shell --release --lib benchmark -- --nocapture
 ```
 
-| | 测的是什么 | 443 个节点 | 什么时候付 |
+| | What it measures | 443 nodes | Paid |
 | --- | --- | --- | --- |
-| **A** | 脚本 → Snapshot | **1.4 ms** | 基准中每次失效 |
-| **B** | Snapshot → GPUI 元素 | **0.7 ms** | 基准中每次 materialize |
-| **C** | 一整帧的缓存重绘 | **1.8 ms**，**没有执行脚本 `render`** | 基准中每次重绘 |
+| **A** | script → Snapshot | **1.4 ms** | each measured invalidation |
+| **B** | Snapshot → GPUI elements | **0.7 ms** | each measured materialization |
+| **C** | a full cached repaint | **1.8 ms**, **no script `render`** | each measured repaint |
 
-要用 release 跑，否则数字没有意义。本页所有绝对数值都来自一台 MacBook Pro（M3，8 核，24 GB）上的 release 构建，会随机器变化。
+Run it in release or the figures mean nothing. Every absolute number on this page comes from a release build on a MacBook Pro (M3, 8 cores, 24 GB), and moves with the machine.
 
-**C 既有断言，也有计时。** 对一个未变化的 View 重绘五十次，没有执行这个 View 的脚本 `render`；若执行了，基准会直接失败。这项测试没有测量空闲窗口的重绘频率，也不能排除其他界面中的帧路径回调。
+**C includes an assertion as well as a timing.** Fifty repaints of an unchanged View do not run that View's script `render`. If one does, the benchmark fails rather than merely getting slower. This test does not measure an idle window's repaint cadence or rule out other frame-path callbacks in a different interface.
 
-只测一个规模，看不出这三笔成本里哪几笔会随规模增长，所以第四个测试把同一个面板一路放大到 8,403 个节点。它挂在 `--ignored` 之后，因为最大的那一档要跑好几秒：
+One size cannot show which of the three costs scale, so a fourth test walks the same panel up to 8,403 nodes. It sits behind `--ignored` because the largest size takes seconds:
 
 ```bash
 cargo test -p gpui-shell --release --lib benchmark -- --ignored --nocapture
 ```
 
-描述一次，443 个节点是 1.1 ms；面板放大到 2,103、4,203、8,403 个节点，则依次是 5.1、10.3、20.5 ms。而一次实测的缓存重绘（包含 GPUI 布局与绘制）对应是 1.3、5.9、12.0、27.0 ms。两笔耗时都大致随节点数增长；本测试的缓存重绘不会重新执行该 View 的 JavaScript。对这个负载，可以得出三点：
+Describing costs 1.1 ms at 443 nodes, then 5.1, 10.3 and 20.5 ms as the panel grows to 2,103, 4,203 and 8,403. A measured cached repaint — including GPUI layout and paint — costs 1.3, 5.9, 12.0 and 27.0 ms. Both timings grow roughly with node count. The cached repaints in this test do not rerun the View's JavaScript. Three things that shows for this workload:
 
-- **4,203 个节点时，Snapshot 明显改变帧预算。** 实测 12 ms 的缓存重绘落在 60 Hz 的 16.67 ms 预算内；假如每帧再加上 10.3 ms 的描述成本，就会超过预算。这是针对该基准的预算比较，不是应用持续达到 60 FPS 的实测结论。
-- **描述这笔成本没有消失，只是挪了位置。** 8,403 个节点的约 20 ms 在 View 失效时支付，而不是每次缓存重绘都支付；但它仍然是约 20 ms，所以单次调用成本依旧是评判第二个引擎的那个数字。
-- **最大测试规模下，缓存帧不执行脚本 `render` 仍然很贵。** 实测 27 ms 的重绘包含 GPUI 元素、布局与绘制工作。如此大的 View 值得考虑虚拟化；单换更快的脚本引擎不能消除这笔实测帧成本。
+- **At 4,203 nodes, the Snapshot materially changes the frame budget.** A measured 12 ms cached repaint fits within the 16.67 ms budget of 60 Hz; hypothetically adding the 10.3 ms description cost to every frame would exceed it. This is a budget comparison for this benchmark, not a sustained 60 FPS result for an application.
+- **The description cost did not vanish, it moved.** About 20 ms for 8,403 nodes is paid when that View is invalidated rather than on every cached repaint, but it is still about 20 ms — which is why the per-call cost remains the number a second engine would be judged on.
+- **At the largest tested size, cached-frame cost is substantial without script `render`.** A 27 ms measured repaint includes GPUI element, layout and paint work. A View that large is a candidate for virtualization; a faster script engine alone would not remove that measured frame cost.
 
-把 A 对照设计给出的预算，答案仍是“在预算之内，但余量比预期少”：目标是一次脚本 `render` 花 1.5 ms，实测达标；但那份预算是按 800 个节点、每次记录操作约 150 ns 推出来的，而实测是 443 个节点上约 320 ns，三倍规模的面板放不进一次描述。变的是这件事有多要紧。假设旧模型在一秒内的 120 帧中每帧都重建这份 1.4 ms 的描述，仅描述就要花 168 ms；当前缓存帧路径只在失效时支付脚本成本。设计为超大面板列出的三条手段——压低单次调用成本、缓存未变化的子树、对长列表做虚拟化——依然[还没有实现](./elements.md#还没有的东西)，但它们现在是优化项，不再是前提条件。
+Read A against the design's own budget — 1.5 ms for one script `render` — and it clears it, but with less room than hoped: the budget was derived from roughly 150 ns per recorded operation across 800 nodes, and the measurement reports about 320 ns across 443. A panel three times this size would not fit in one pass. What changed is how often that matters. In a hypothetical model that rebuilt this 1.4 ms description on each of 120 frames in one second, description alone would take 168 ms; the current cached-frame path pays that script cost on invalidation instead. The levers the design names for genuinely enormous panels — driving the per-call cost down, memoizing unchanged subtrees, virtualizing long lists — are still [not implemented](./elements.md#not-there-yet), and are now optimizations rather than prerequisites.
 
-同一次实测还带来了两个实现选择，今天在运行时里看得到：
+Two implementation choices came out of the same measurement and are visible in the runtime today:
 
-- **元素是共用同一个原型的普通对象**，样式方法由一段 JavaScript prelude 遍历名字列表装到该原型上。不是每个元素一个 class，不是每次属性访问新建闭包，也不是 3000 个 Rust 闭包。
-- **带诊断的 `Proxy` 原型不是默认。** 用 `Proxy` 包住原型以便说出拼错的方法名，代价是整个描述过程的约 30%；所以运行时保留普通原型，只在一次渲染失败后用诊断原型重跑一遍，纯粹为了产出那条信息。见 [Styling](./styling.md#未知方法)。
+- **Elements are plain objects sharing one prototype**, with the style methods installed on that prototype by a JavaScript prelude that loops over the name list. Not one class per element, not a fresh closure per property access, and not 3,000 Rust closures.
+- **The diagnostic `Proxy` prototype is not the default.** Wrapping the prototype in a `Proxy` so a mistyped method can be named costs about 30% of the whole description pass, so the runtime keeps a plain prototype and re-runs a failed render once against the diagnostic one purely to produce the message. See [Styling](./styling.md#unknown-methods).
 
-### 实时行情负载实测
+### A live market-data workload
 
-合成基准把各项成本拆开测；Longbridge 行情终端则让它们在同一个真实负载中同时发生。下面的样本来自 release 构建，窗口处于活动状态，显示器分辨率为 3,840 × 2,160、刷新率为 144 Hz。Watchlist 持续接收实时行情，同时显示选中标的的详情与五日价格图。120 FPS 的目标对应每帧 **8.33 ms** 预算；屏幕刷新率与目标是两个不同数字，也都不保证实际达到的帧率。
+The synthetic benchmark isolates costs; a Longbridge market terminal exercises them together. The following sample used a release build in the active window on a 3,840 × 2,160 display running at 144 Hz. Its watchlist received live quote updates while the selected instrument's details and five-day price chart were visible. A 120 FPS target gives **8.33 ms** per frame; the display refresh rate and the target are different numbers, and neither guarantees the achieved frame rate.
 
-通过可选的运行时计数器按一秒区间采样，并将脚本描述成本与 native materialize 分开：
+Opt-in runtime counters sampled one-second intervals and separated script description work from native materialization:
 
-| 测量项 | 实测范围 |
+| Measurement | Observed range |
 | --- | --- |
-| 完整 JavaScript `render` 加 Spec recording | 每次脏渲染 **12.0–13.5 ms** |
-| Snapshot materialize | 每次 **0.93–1.08 ms** |
-| 行情更新触发的脚本渲染 | 每秒 **8–20 次** |
-| 窗口活动时的 materialize | 每秒 **59–78 次** |
+| Full JavaScript `render` plus Spec recording | **12.0–13.5 ms** per dirty render |
+| Snapshot materialization | **0.93–1.08 ms** per materialization |
+| Script renders caused by quote updates | **8–20 per second** |
+| Materializations while the window was active | **59–78 per second** |
 
-一次活动窗口下的 FPS HUD 样本为 **69 FPS**、帧时间 **10.9 ms**、掉帧率 **18.3%**。HUD 的测量包含 GPUI layout 与 paint，因此不能与前两项运行时计数直接互换，但它确认了端到端负载没有达到 8.33 ms 的目标。
+One active-window FPS HUD sample reported **69 FPS**, **10.9 ms** frame time and **18.3%** dropped frames. That HUD measurement includes GPUI layout and paint and therefore is not directly interchangeable with either runtime counter, but it confirms the end-to-end workload was missing the 8.33 ms target.
 
-有效结论比“JavaScript 很慢”更具体：未变化的 Snapshot 能在约 1 ms 内 materialize，明显低于一帧预算；但行情造成一次脏更新时，应用会重建并记录完整描述，完成 materialize 之前总计要花约 12–13.5 ms。因此，这个负载的主要成本是反复使根 Script View 失效；只优化 native materializer 无法恢复 120 FPS。
+The useful conclusion is narrower than “JavaScript is slow.” A clean Snapshot can be materialized in about 1 ms, comfortably inside the frame budget. A quote-driven dirty update, however, spends roughly 12–13.5 ms before that materialization is complete because the application rebuilds and records its full description. Repeatedly invalidating the root script View therefore dominates this workload; optimizing only the native materializer would not recover 120 FPS.
 
-这些数据有意排除了 debug 构建，也排除了窗口失去活动状态后的样本。两者都会显著改变调度与帧呈现，FPS 不适合用于架构比较。这组数据也是工作负载实测，不替代上面可复现的 crate 基准：行情频率、可见内容、硬件与显示时序都会改变绝对值。
+These figures deliberately exclude debug builds and samples taken after the window lost active status. Both change scheduling and frame presentation enough to make their FPS readings unsuitable for an architectural comparison. They are also a workload measurement, not a replacement for the reproducible crate benchmark above: quote frequency, visible content, hardware and display timing all affect the absolute result.
 
-## 线程与内存
+## Threads and memory
 
-VM 与 GPUI 的 `App` 共用一个线程——主线程——在同一个进程里。`ShellRuntime` 是一个内部用 `RefCell` 的 `Rc`，既不是 `Send` 也不是 `Sync`。这里没有 worker，也没有第二个 VM。
+The VM and GPUI's `App` share one thread — the main one — inside one process. `ShellRuntime` is an `Rc` with `RefCell` interiors, so it is neither `Send` nor `Sync`. There is no worker and no second VM.
 
-<img class="architecture-light" src="/shell-threads-memory-light.svg" alt="Host 进程。主线程上，GPUI 的 App 与 QuickJS VM 通过 FFI 边界互相调用普通函数。后台 worker 处理计时器与阻塞 I/O，再回到前台执行器 settle，期间不接触 VM。内存分为四块：上限 256 MiB 的 JavaScript 堆、由 Snapshot 拥有的描述 arena、按 Snapshot generation 索引的回调 arena，以及只存活一次绘制的 GPUI 帧 arena。">
-<img class="architecture-dark" src="/shell-threads-memory-dark.svg" alt="Host 进程。主线程上，GPUI 的 App 与 QuickJS VM 通过 FFI 边界互相调用普通函数。后台 worker 处理计时器与阻塞 I/O，再回到前台执行器 settle，期间不接触 VM。内存分为四块：上限 256 MiB 的 JavaScript 堆、由 Snapshot 拥有的描述 arena、按 Snapshot generation 索引的回调 arena，以及只存活一次绘制的 GPUI 帧 arena。">
+<img class="architecture-light" src="/shell-threads-memory-light.svg" alt="The host process. On the main thread, GPUI's App and the QuickJS VM exchange plain function calls across the FFI boundary. Background workers handle timers and blocking I/O, then settle work on the foreground executor without touching the VM. Memory splits four ways: the JavaScript heap capped at 256 MiB, the description arena owned by the Snapshot, the callback arena keyed by Snapshot generation, and GPUI's frame arena which lasts one draw.">
+<img class="architecture-dark" src="/shell-threads-memory-dark.svg" alt="The host process. On the main thread, GPUI's App and the QuickJS VM exchange plain function calls across the FFI boundary. Background workers handle timers and blocking I/O, then settle work on the foreground executor without touching the VM. Memory splits four ways: the JavaScript heap capped at 256 MiB, the description arena owned by the Snapshot, the callback arena keyed by Snapshot generation, and GPUI's frame arena which lasts one draw.">
 
-后台工作从不接触 VM。计时器（`cx.sleep`、`cx.timer`）在那里倒计时，文件、进程、fetch、TCP 与 WebSocket 也把阻塞工作交给那里。结果回到前台执行器 settle，所以 JavaScript 续体仍在主线程、在一个 `Task` scope 里执行。元素产出之后，GPUI 也会用自己的线程完成自身工作。
+Background work never touches the VM. Timers (`cx.sleep`, `cx.timer`) count down there, and filesystem, process, fetch, TCP and WebSocket operations hand off their blocking work there. Results settle on the foreground executor, so JavaScript continuations still run on the main thread in a `Task` scope. GPUI also does its own work on its own threads once the elements exist.
 
-做性能分析时，有三条推论要紧：
+Three consequences matter when profiling:
 
-- **一次 builder 调用就是一次函数调用。** 它只跨过 FFI 边界，此外别无其他——没有序列化，没有 IPC 往返，除了参数本身的转换之外也没有拷贝。基准测试按记录下来的操作数报告这笔成本，四档面板测下来落在 **240–340 ns**。
-- **脚本工作仍与 UI 共用线程。** 文件、进程、fetch、TCP 与 WebSocket 会把阻塞工作交给后台 worker，再回到 foreground executor settle；但 JavaScript 计算与 HostModule 调用仍和 GPUI 在同一线程上，必须保持有界。
-- **失控的脚本无法从另一个线程抢占。** 切断它的是解释器自己的中断——`render` 里 50 ms、事件处理器里 500 ms——而且 `catch` 吞不掉它。
+- **A builder call is a function call.** It crosses the FFI boundary and nothing else — no serialization, no IPC round trip, no copy beyond the conversion of the argument itself. The benchmark reports that cost per recorded operation, and across the four panel sizes it lands at **240–340 ns**.
+- **Script work still shares the UI thread.** Filesystem, process, fetch, TCP and WebSocket operations hand blocking work to background workers and settle on the foreground executor, but JavaScript computation and HostModule calls run beside GPUI and must stay bounded.
+- **A runaway script cannot be preempted from another thread.** What cuts it off is the interpreter's own interrupt — 50 ms inside `render`, 500 ms inside an event handler — and a `catch` block cannot swallow it.
 
-内存分成四块，各有各的归属，也各有各的释放时机：
+Memory splits four ways, each with a different owner and a different moment of release:
 
-| 是什么 | 待在哪里 | 什么时候释放 |
+| What | Where it lives | Released when |
 | --- | --- | --- |
-| 对象、闭包、模块作用域 | QuickJS 堆，上限 256 MiB | 它自己的 GC 跑过，或者运行时销毁 |
-| 元素描述 arena | Rust 侧；移交给它产出的那份 Snapshot | 那份 Snapshot 销毁时 |
-| 已注册的回调 | Rust 侧的 arena，按 Snapshot 的 generation 索引 | 那份 Snapshot 销毁并退役它那一代时 |
-| GPUI 元素 | GPUI 自己的帧 arena | 构建它们的那次绘制结束时 |
+| Objects, closures, module scope | The QuickJS heap, capped at 256 MiB | Its GC runs, or the runtime drops |
+| The element description arena | Rust; moved into the Snapshot it produced | That Snapshot drops |
+| Registered callbacks | A Rust arena keyed by Snapshot generation | That Snapshot drops and retires its generation |
+| GPUI elements | GPUI's own frame arena | The draw that built them ends |
 
-一个 View 持有的是**两份** Snapshot 而不是一份：当前生效的那份描述，以及被它替换掉的上一份。上一份要多留一代，因为一个已经在途的帧可能仍在读它，提前释放会把那一帧还需要的回调一并退役掉。
+A View holds **two** Snapshots rather than one: the live description, and the one it replaced. The previous is kept a generation longer because a frame already in flight may still be reading it, and releasing it early would retire callbacks that frame still needs.
 
-跨过边界的东西没有一个是对象。元素句柄是指向 arena 的一个整数下标；由 Host 留存的状态——`InputState` 的 rope、光标与选区——待在一个 GPUI 实体里，脚本通过句柄寻址它；每一个参数与返回值都是纯数据。
+Nothing that crosses the boundary is an object. An element handle is an integer index into the arena, retained host state — an `InputState`'s rope, cursor and selection — lives in a GPUI entity the script addresses through a handle, and every argument and result is plain data.
 
-## 链接它要付多少
+## What linking it costs
 
-Host 在取这个依赖之前必须知道两个数：二进制大多少，内存多占多少。
+Two numbers a host has to know before it takes the dependency: how much bigger the binary gets, and how much more memory it holds.
 
-测的是本仓库里最小的两个真实程序，这样得到的是这个 crate 的代价，而不是某个应用碰巧还装了什么的代价：
+Measured on the two smallest real programs in this repository, so the figures are the cost of this crate rather than the cost of whatever else an application happens to contain:
 
-| | `hello_world` | `gpui-shell` 跑 `js_todolist` | 增加 |
+| | `hello_world` | `gpui-shell` running `js_todolist` | Added |
 | --- | --- | --- | --- |
-| 二进制，stripped | 12.6 MiB | 26.1 MiB | **+13.5 MiB** |
-| 二进制，unstripped | 16.5 MiB | 33.8 MiB | +17.3 MiB |
-| 常驻内存 | 67 MiB | 81 MiB | **+14 MiB** |
+| Binary, stripped | 12.6 MiB | 26.1 MiB | **+13.5 MiB** |
+| Binary, unstripped | 16.5 MiB | 33.8 MiB | +17.3 MiB |
+| Resident memory | 67 MiB | 81 MiB | **+14 MiB** |
 
-`hello_world` 是 41 行 Rust，跑在 `gpui` 和 `gpui-component` 上——一个窗口和一个计数器。`gpui-shell` CLI 是能跑起一个脚本应用的最小 Host；这里它跑的是 `examples/js_todolist`，四个模块共 519 行 JavaScript，背后是一个活的 QuickJS 运行时。内存取四次运行的中位数，丢弃缓存还冷时读数偏高的第一次；二进制是 `--release`、workspace 默认 profile，用 `strip(1)` 处理。
+`hello_world` is 41 lines of Rust over `gpui` and `gpui-component` — a window and a counter. The `gpui-shell` CLI is the smallest host that can run a script application; here it is running `examples/js_todolist`, 519 lines of JavaScript across four modules, with a live QuickJS runtime behind it. Memory is the median of four runs, discarding a first run that reads high while caches are cold; the binaries are `--release` with the workspace's default profile, stripped with `strip(1)`.
 
-**+13.5 MiB 是个常数，这是这里最有用的一点。** 同一对测量放到组件 gallery 上——一个体量五倍于此的程序——stripped 增加的还是 13.5 MiB，只是占比从 +107% 变成 +19.8%。两次独立测量在三位有效数字上一致，这才让它成为关于 `gpui-shell` 的事实，而不是对某一个应用的一次读数。
+**The +13.5 MiB is a constant, and that is the most useful thing here.** The same pair measured on the component gallery — a program five times the size — adds the same 13.5 MiB stripped, where it is +19.8% rather than +107%. Two independent measurements agreeing to three significant figures is what makes this a fact about `gpui-shell` rather than a reading of one application.
 
-内存那两行看起来矛盾，其实不矛盾。在 gallery 上这个差异**落在测量噪音里**：那个构建多次运行读数在 194–208 MiB 之间，而 14 MiB 本来就小于它自身的波动范围。最小程序能分辨出来，是因为 67 MiB 里没有那么多东西可以把它藏起来。
+The memory rows look like they disagree and do not. On the gallery the difference is *within measurement noise*: that build reads 194–208 MiB across runs, and 14 MiB is simply below its own spread. The minimal program can resolve it because 67 MiB has less to hide it in.
 
-### 二进制大在哪
+### Where the binary goes
 
-主要不是 QuickJS。解释器本身一到两 MB，剩下的是随它一起来的标准运行时。`fetch`、`websocket` 和 `crypto` 带进了 `hyper`、`rustls`、`ring`、`h2`、一份 `webpki` 根证书库和压缩相关的 crate，而 `gpui-component` 一个都不带——`hello_world` 里没有 HTTP、没有 TLS、也没有 `tokio`。整个这套栈都是从这个 crate 进来的。
+Not mostly QuickJS. The interpreter is one to two megabytes; the rest is the Standard Runtime it arrives with. `fetch`, `websocket` and `crypto` bring `hyper`, `rustls`, `ring`, `h2`, a `webpki` root store and the compression crates, and `gpui-component` alone brings none of them — `hello_world` links no HTTP, no TLS and no `tokio`. The whole stack enters through this crate.
 
-这也解释了这张表更早的一版为什么写的是 +4.7 MiB：那是标准运行时之前的数字。`fs`、`net`、`crypto`、`fetch`、`websocket`、`zlib` 都是之后才加进来的。
+That also explains why an older measurement of this table read +4.7 MiB: it predates the Standard Runtime. `fs`, `net`, `crypto`, `fetch`, `websocket` and `zlib` all arrived after it.
 
-而且今天没有"只要元素表面、不要这些"的配置。`quickjs` 是唯一的引擎 feature 而且是 `default`，用 `--no-default-features` 构建会直接 `compile_error!`，标准运行时也在这同一个 feature 里面。把两者拆开是新工作，不是把一个已经存在的开关暴露出来。
+There is no configuration that takes the element surface without them. `quickjs` is the only engine feature and it is `default`; building with `--no-default-features` is a `compile_error!`, and the Standard Runtime is inside that same feature. Splitting the two would be new work rather than exposing a switch that already exists.
 
-有两处看起来能省、实际不能的地方，都是实测出来的，不是推出来的：
+Two savings that look available and are not, both measured rather than reasoned about:
 
-- **去掉那五个 Shell 并不注册的上游 crate**——`llrt_fetch`、`llrt_fs`、`llrt_net`、`llrt_os`、`llrt_console`，它们此前只为一处编译期断言而成为依赖——二进制**一个字节都不变**。它们那些重量级 feature 解析到的 crate，其它依赖本来就会拉进来。不过它们还是被移除了：14 个不占字节的 crate 仍然要付编译时间和供应链审计面，而且依赖一个 Shell 刻意不用的上游 `fetch`，读起来就像它在用。
-- **把 `reqwest` 收窄到 `fetch.rs` 真正用到的范围**——去掉 `charset`、`multipart`、`socks`、`stream` 和 `macos-system-configuration`，这几个那个文件一个都够不着——省下 **0.1 MiB**。
+- **Dropping the five upstream crates Shell does not register** — `llrt_fetch`, `llrt_fs`, `llrt_net`, `llrt_os` and `llrt_console`, which were dependencies only for a compile-time assertion — changes the binary by **zero bytes**. Their heavy features resolve to crates other dependencies already pull. They are gone anyway, because 14 crates that cost nothing in bytes still cost compile time and supply-chain surface, and depending on an upstream `fetch` that Shell deliberately does not use reads as though it does.
+- **Narrowing `reqwest` to what `fetch.rs` actually uses** — dropping `charset`, `multipart`, `socks`, `stream` and `macos-system-configuration`, none of which that file can reach — saves **0.1 MiB**.
 
-所以这 13.5 MiB 里没有水分。它就是 `hyper`、`rustls`、`ring` 和解释器本身；Host 只要想要 `fetch`、`websocket`、`crypto` 里的任何一个，就得把它们全部链接进来。
+So the 13.5 MiB is not slack. It is `hyper`, `rustls`, `ring` and the interpreter, and a host that wants any of `fetch`, `websocket` or `crypto` links all of it.
 
-### 每个运行时
+### Per runtime
 
-上面这些数字对应一个运行时。挂多个的 Host——比如每个插件一个的插件 Host——每次都要付一遍引擎的构造成本：一个 QuickJS runtime 和 context、模块注册表、全局对象、 Host 安装器，以及一段 43 KB 的 prelude，每次构造都会解析一遍。[Capabilities](./capabilities.md#沙箱) 里那个 256 MiB 的堆上限是天花板，不是预留；脚本不分配就不会占用。
+The figures above are for one runtime. A host that mounts several — a plugin host with one per plugin — pays the engine's construction each time: a QuickJS runtime and context, the module registry, the globals, the host installers, and a 43 KB prelude that is parsed on every construction. The 256 MiB heap cap from [Capabilities](./capabilities.md#the-sandbox) is a ceiling, not a reservation; nothing is committed until a script allocates it.
 
-## 分界线两侧各有什么
+## What is on each side
 
-这个比例本身就是这条分界线存在的论据：上面是真正的设计，下面是“脚本值长什么样”。
+The proportion is itself the argument for the seam: above it is the actual design, below it is "what does a script value look like".
 
-| 分界线之上——与引擎无关 | 分界线之下——由引擎实现 |
+| Above the seam — engine independent | Below the seam — what an engine implements |
 | --- | --- |
-| 渲染 Snapshot：脚本 `render` 一次产出什么、之后的帧复用什么 | 把引擎值转换成运行时里与引擎无关的值类型 |
-| 元素描述 arena、一次性检查与调试树 | 模块系统的形态——ES module 加解析器，还是 `require` 加路径表 |
-| `materialize`：把描述变成真实 GPUI 元素，纯 Rust | 方法派发——共享原型上的函数，还是 `__index` 元方法 |
-| CallScope：phase、generation，以及整个 crate 唯一的 `unsafe` | 回调句柄类型 |
-| 样式表、有参样式与拼写建议 | 把与引擎无关的错误类型转成该语言自己的异常 |
-| 默认 token 调色板与颜色 token 解析 | View 如何定义——`class extends View`，还是元表 |
-| 能力模型与路径解析 | 沙箱中与语言相关的部分 |
-| 长度与颜色的转换 | |
-| 与引擎无关的错误类型、回调 arena、错误浮层 | |
-| `ScriptView`、`ShellRoot`、hot-reload | |
+| The render Snapshot: what one script `render` produces and what frames replay | Converting an engine value to the runtime's neutral value type |
+| The element description arena, single-use checking, and the debug tree | The module system's shape — ES modules and a resolver, versus `require` and a path list |
+| Materialization: descriptions into real GPUI elements, pure Rust | Method dispatch — functions on a shared prototype, versus an `__index` metamethod |
+| The call scope: phases, generations, and the crate's only `unsafe` | The callback handle type |
+| The style table, parametric styles and spelling suggestions | Converting the neutral error type into the language's own exception |
+| The default token palette and colour token resolution | How a View is defined — `class extends View`, versus a metatable |
+| The capability model and path resolution | The language-specific part of the sandbox |
+| Length and colour coercion | |
+| The neutral error type, the callback arena, the error overlay | |
+| `ScriptView`, `ShellRoot`, hot-reload | |
 
-左侧的模块，源码里没有一处出现 VM 的名字。这才是这条分界线为真的证据：它不是一个 trait，而是“crate 的其余部分只通过十来个入口触达引擎、此外别无他途”这一事实。
+None of the modules on the left names a VM anywhere in its source. That is what makes the seam real: it is not a trait, it is the fact that the rest of the crate reaches the engine through about a dozen entry points and nothing else.
 
-在这里用 trait 反而更糟。两个句柄类型——View 类与 View 实例——在 QuickJS 一侧各自带着生命周期标注，硬套一层 trait 只会把这份复杂度搬进类型系统，而不会消掉它。
+A trait would actually be worse here. The two handle types — a View class and a View instance — carry lifetimes of their own on the QuickJS side, and forcing them through a trait would move that complexity into the type system without removing any of it.
 
-契约里最吃重的一条规则关于*什么时候*而不是做什么：**引擎的 `build_snapshot` 是进入脚本 `render` 的唯一入口，而且没有任何东西按帧调用它。** 一个会见缝插针地渲染的引擎——重绘时、悬停时、定时器到点时——会把脚本成本重新压回帧预算，而这正是这条分界线要防的耦合。基准 C 就是抓这件事的。
+The contract's load-bearing rule is about *when*, not what: **the engine's `build_snapshot` is the only entry into script `render`, and nothing calls it per frame.** An engine that rendered opportunistically — on a repaint, on a hover, on a timer — would put script cost back on the frame budget, which is the coupling the seam exists to prevent. Benchmark C is what would catch it.
 
-## 可移植性
+## Portability
 
-如果将来真的增加第二个引擎，**脚本在两者之间不可移植。** 它们会是不同的语言： View 在 JavaScript 里是 `class Counter extends View`，换一门语言就是别的写法。
+If a second engine is ever added, **scripts will not be portable between them.** They would be different languages: a View is `class Counter extends View` in JavaScript and would be something else anywhere else.
 
-必须相同的是围绕它的其余一切——绑定接口、渲染协议、phase 规则、能力模型、错误信息。设计提出的要求是行为层面的：同一个用例在两个引擎下必须产出**同一棵描述树**，同样的应用活动必须触发**同样次数的脚本 `render`**。这正是防止这条分界线腐烂成两个各行其是的运行时的东西。
+What has to be the same is everything around them — the binding surface, the render protocol, the phase rules, the capability model, the error messages. The requirement the design imposes is behavioural: the same use case must produce the **same description tree** under either engine, and the same application activity must trigger the **same number of script `render` calls**. That is what would keep the seam from rotting into two divergent runtimes.
 
-## 已知缺口：异步还没有完全落在分界线之上
+## Known gap: async is not fully behind the seam
 
-这条分界线的契约目前不覆盖异步。
+The seam's contract does not yet cover asynchronous work.
 
-QuickJS 要求 Host 自己去清空 job 队列——没人来问，`await` 之后的代码就永远不执行——而这不是每个引擎都有的形态。所以调度器无法整体落在分界线之上。它需要引擎再提供两个操作：把一个 Host 任务变成脚本可等待的值，以及跑完待执行的 job。
+QuickJS requires the host to drain its job queue itself — nothing after an `await` runs until somebody asks — and that is not a shape every engine shares. So the scheduler cannot sit entirely above the seam. It needs two operations from an engine: turning a host task into something the script can await, and running the pending jobs.
 
-Promise job 会在 Host 调用边界被 drain；render 如果只是发现还有 pending job，会排入一次 foreground drain，而不是在 paint 路径上执行任意 continuation。这保住了核心不变量：异步 continuation 可以让 View 失效，但一帧绝不会仅仅因为自己是一帧就重新进入 JavaScript。
+Promise jobs are drained at host-call boundaries, and a render that merely notices pending jobs queues a foreground drain instead of executing arbitrary continuations on the paint path. That preserves the central invariant: an async continuation may invalidate a View, but a frame never re-enters JavaScript just because it is a frame.
 
-在这两条被处理之前，调度器是 QuickJS 专属的。它将来要遵守的规则，与任何新增能力的规则一样：除非确实无法表达，否则加在分界线之上。
+Until both are addressed, the scheduler is QuickJS-specific. The rule it will be held to is the one that applies to any new capability: it goes above the seam unless it genuinely cannot be expressed there.
 
-## 为什么不用 WebAssembly，也不用独立进程
+## Why not WebAssembly, or a separate process
 
-这条分界线会引出的两个问题。
+Two questions the seam invites.
 
-`gpui-shell` 把 VM 跑在**Host 进程内、主线程上**，与 GPUI 的 `App` 在一起。正是这一点，才让单次记录调用停在 240–340 ns。独立进程会在每一次记录 builder 调用上加一次 IPC 往返；即便有了 Snapshot 把频率降下来，这份预算依然没有。同样的理由也解释了为什么没有 `Worker`：VM 与 `App` 都是主线程独占的。
+`gpui-shell` runs the VM **in the host process, on the main thread**, alongside GPUI's `App`. That is what makes the 240–340 ns per recorded call possible at all. A separate process would put an IPC round trip on every recorded builder call, and there is no budget for one even at the reduced frequency Snapshots buy. For the same reason there is no `Worker`: the VM and the `App` are both main-thread only.
 
-wasm 目标是分界线画在这个位置的另一个理由。QuickJS 是纯 C，能编到 WebAssembly；不是每个候选引擎都能，有些还会生成机器码，这在禁止可写可执行内存的平台上是一项约束。这些事实都不决定今天的引擎，但它们是“引擎是架构的一个参数，而不是架构的一部分”这句话被写下来的原因。
+The wasm target is the other reason the seam is drawn where it is. QuickJS is plain C and compiles to WebAssembly; not every candidate engine does, and some generate machine code, which is a constraint on platforms that forbid writable-executable memory. Neither fact decides today's engine, but they are why "the engine is a parameter, not a part of the architecture" is written down at all.

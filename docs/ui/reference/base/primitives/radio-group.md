@@ -1,47 +1,53 @@
 ---
 title: Radio Group
-description: 将单选项分组，并为单项选择提供键盘导航。
+description: Groups radio items and provides keyboard navigation for a single selection.
 order: 22
 ---
 
 # Radio Group
 
-将单选项分组，并为单项选择提供键盘导航。
+Groups radio items and provides keyboard navigation for a single selection.
 
-和所有 GPUI Base 原语一样，Radio Group 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
+Like every `gpui-base` primitive, Radio Group supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
 
-## 示例
+## Example
 
-原生示例和页面上方的 WASM 预览共用同一份实现：
+The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
 
 ```bash
 cargo run -p gpui-base-examples -- radio-group
 ```
 
-## 导入
+## Import
 
 ```rust
 use gpui_kit::base::{Radio, RadioGroup};
 ```
 
-## 结构与 API
+## Anatomy and API
 
-示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/radio-group.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/radio-group.rs)，原生与浏览器预览编译的是同一文件。
+The example composes `Radio`, `RadioGroup`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
 
-## 状态与事件
+The authoritative module is [`components/radio_group.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/radio_group.rs). Native and browser previews compile this same file.
 
-组持有唯一选中值，并协调各项的焦点与选择。
+## State and events
 
-受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
+The group coordinates one selected value and keyboard movement; `Radio` renders each option.
 
-## 完整 Rust 示例
+Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
 
-<<< ../../../../crates/base/examples/showcase/components/radio_group.rs{rust}
+## Complete Rust example
 
-## 可访问性
+The complete implementation used by the runnable showcase is embedded directly from Rust source:
 
-提供组标签，保留方向键导航以及各项的选中、禁用语义。
+<<< ../../../crates/base/examples/showcase/components/radio_group.rs{rust}
 
-## 注意事项
+The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
 
-在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。
+## Accessibility
+
+Label the group, expose one checked item, and support arrow keys among enabled choices.
+
+## Notes
+
+Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.

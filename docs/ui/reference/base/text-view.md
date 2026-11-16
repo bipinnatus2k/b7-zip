@@ -1,6 +1,6 @@
 ---
 title: TextView
-description: 直接使用 gpui-base 渲染可选择的 Markdown 与 HTML。
+description: Render selectable Markdown and HTML directly with gpui-base.
 order: 4
 example: text-view
 exampleKind: base
@@ -8,13 +8,13 @@ exampleKind: base
 
 # TextView
 
-`gpui-base` 现在拥有完整的 `TextView` 实现，可渲染 Markdown 和常用 HTML。解析、链接、图片、列表、表格、代码块、滚动、行数限制、插件、文本选择和复制都不依赖 `gpui-component`。
+`gpui-base` owns the complete `TextView` implementation for rendering Markdown and common HTML. It includes document parsing, links, images, lists, tables, code blocks, scrolling, line clamping, plugins, selection, and copying without depending on `gpui-component`.
 
-上方可运行示例只依赖 `gpui-base`。其中 Rust 代码块特意没有着色，因为语法高亮默认不开启。
+The live example above uses only `gpui-base`. Its fenced Rust block is intentionally unhighlighted: syntax highlighting is opt-in.
 
-## 设置窗口
+## Set up the window
 
-应用启动时调用一次 `gpui_kit::base::init`，并在每个窗口渲染一个 `TextSelectionLayer`。它统一协调 `TextView`、[`SelectableText`](./text-selection.md) 和自定义文本 renderer 的选择行为。
+Call `gpui_kit::base::init` once during application startup and render one `TextSelectionLayer` per window. The layer coordinates selection across `TextView`, [`SelectableText`](./text-selection.md), and custom text renderers.
 
 ```rust
 use gpui_kit::prelude::*;
@@ -28,42 +28,42 @@ impl Render for AppView {
             .child(TextSelectionLayer)
             .child(TextView::markdown(
                 "readme",
-                "# Hello\n\n选择并复制这段 **Markdown**。",
+                "# Hello\n\nSelect and copy this **Markdown**.",
             ))
     }
 }
 ```
 
-如果应用已经调用 `gpui_kit::component::init`，其中已包含 Base 初始化；`gpui-component::Root` 也会安装窗口选择层。
+If the application already calls `gpui_kit::component::init`, Base initialization is included. A window using `gpui_base::Root`—including one opened by `gpui_kit::open_window`—installs the selection layer automatically; do not render a second layer in its content.
 
-TextView 默认支持选择。拖动选区靠近视口边缘时，共享选择层会自动滚动相关的 `overflow_*_scroll` 区域，不需要额外设置 TextView 的滚动或选择参数。只有明确需要禁用选择时才使用 `.selectable(false)`。
+TextView is selectable by default. While dragging a selection near a viewport edge, the shared selection layer scrolls the related `overflow_*_scroll` region automatically; no TextView scroll or selection parameter is required. Use `.selectable(false)` only to disable selection explicitly.
 
-双击选中单词，三击选中段落。双击或三击后不松开继续拖动，或之后按住 Shift 点击，选区会按整词或整段扩展，并保留最初选中的单词或段落。
+Double-click selects a word and triple-click a paragraph. A drag that continues the click, or a Shift-click after it, extends the selection by whole words or paragraphs and keeps the first one selected.
 
-从表格单元格内开始的拖动只会选中该单元格的内容；指针离开单元格后，选区停在单元格边缘。从表格外开始的拖动仍会跨过整个表格。如需复制整个表格，请使用 `table_actions` 提供复制操作。
+A drag that starts in a table cell selects only in that cell; when the pointer leaves the cell, the selection stops at its edge. A drag that starts outside the table selects through it. Use `table_actions` to offer a copy of the whole table.
 
-## Markdown 与 HTML
+## Markdown and HTML
 
-短内容可以使用自动生成调用点 ID 的 helper，需要明确稳定 ID 时使用构造器：
+Use the helpers for call-site-derived IDs, or constructors when an explicit stable ID is useful:
 
 ```rust
 use gpui_kit::base::{html, markdown, TextView};
 
-let short_markdown = markdown("一段 **Markdown**。");
-let short_html = html("<p>一段 <strong>HTML</strong>。</p>");
+let short_markdown = markdown("A **short** message.");
+let short_html = html("<p>A <strong>short</strong> message.</p>");
 
 let preview = TextView::markdown("document-preview", markdown_source).scrollable(true);
 
 let article = TextView::html("article", html_source);
 ```
 
-`scrollable(true)` 让视图填满容器并垂直滚动；未设置时视图随内容增长。`max_lines(n)` 可把非滚动预览限制在最多 `n` 行正文高度。
+`scrollable(true)` makes the view fill its container and scroll vertically. Without it, the view grows to fit its content. `max_lines(n)` clamps a non-scrollable preview to at most `n` body-text lines.
 
-## 可直接使用的默认样式
+## Complete default styling
 
-所有构造方式都会使用 `TextViewStyle::default()`。默认值已经包含可读的正文、次要文字、链接、选择色、代码背景、边框、标题、段落、行内代码和表格样式。只使用 Base 的项目不需要先定义一套样式才能显示文本。
+Every constructor starts with `TextViewStyle::default()`. The default contains readable neutral foreground, muted, link, selection, code-background, border, heading, paragraph, inline-code, and table styles. A Base-only application does not need to construct a style before rendering text.
 
-应用可以只覆盖自己设计系统负责的颜色：
+Override only the values owned by your design system:
 
 ```rust
 use gpui_kit::base::TextViewStyle;
@@ -77,11 +77,28 @@ let style = TextViewStyle::default()
 TextView::markdown("themed", source).style(style)
 ```
 
-`TextViewStyle::from_theme(&theme)` 可读取 `gpui_kit::base::Theme` 的语义颜色。使用上层组件主题时，可调用 `gpui_kit::component::text::text_view_style(cx.theme())`。
+Heading refinements receive the Markdown heading level (1-6) and are applied
+on top of the built-in size, weight, and spacing for that level:
 
-表格正文行默认没有悬停高亮。`with_table_row_hover(color)` 会用 `color` 填充指针下方的正文行，表头行保持自己的背景。GPUI Component 会把它设为主题的 `table_hover`，也就是 `Table` 组件高亮行时使用的颜色。
+```rust
+use gpui_kit::{StyleRefinement, Styled as _, rems};
 
-没有显式设置 `.style()` 的 TextView 可以跟随容器设置的文字颜色，这样放在聊天气泡这类有填充底色的容器里也能看清。在应用默认值里开启：
+let style = TextViewStyle::default().with_heading(|level| match level {
+    1 => StyleRefinement::default().pt(rems(1.)).pb(rems(0.75)),
+    _ => StyleRefinement::default(),
+});
+```
+
+`TextViewStyle::from_theme(&theme)` maps the semantic colors from a `gpui_kit::base::Theme`. Applications using the higher-level component theme can use `gpui_kit::component::text::text_view_style(cx.theme())`.
+
+Table body rows have no hover highlight by default. `with_table_row_hover(color)`
+fills the body row under the pointer with `color`; the header row keeps its own
+background. GPUI Component sets it to the theme's `table_hover`, the color the
+`Table` component highlights its rows with.
+
+A text view without an explicit `.style()` can follow the text color its
+container sets, so rich text stays readable on a filled surface such as a chat
+bubble. Turn it on in the application defaults:
 
 ```rust
 use gpui_kit::base::{TextViewDefaults, TextViewStyle};
@@ -92,13 +109,18 @@ TextViewDefaults::new()
     .install(cx);
 ```
 
-正文使用继承来的颜色。如果这个颜色和样式的正文颜色在明度上相差很大，说明底色与页面明暗相反，此时链接、次要文字、代码和表格背景、边框、选择色也都从它推算，并且不再使用已安装的语法高亮。只有在每个窗口的根部都设置了文字颜色时才开启；GPUI Component 的 Root 会设置，Component 也默认开启了这一项。
+The body text takes the inherited color. When that color is far from the
+style's foreground in lightness, the surface is inverted from the page, so
+links, muted text, code and table backgrounds, borders and selection are derived
+from it too, and the installed syntax highlighter is left out. Enable this only
+when every window sets a text color at its root; GPUI Component's Root does,
+and Component turns it on.
 
-## 语法高亮由使用者开启
+## Syntax highlighting is opt-in
 
-`gpui-base` 默认不启用语法高亮，也不包含 tree-sitter 语言依赖。应用未提供 `code_block_highlighter` 时，围栏代码块只使用中性的代码背景和普通前景色。
+`gpui-base` does not enable syntax highlighting and has no tree-sitter language dependency. Fenced code blocks use the neutral code surface and plain foreground until the application supplies `code_block_highlighter`.
 
-回调接收 `CodeBlock`，并返回 UTF-8 字节范围及对应的 GPUI `HighlightStyle`：
+The callback receives a `CodeBlock` and returns byte ranges paired with GPUI `HighlightStyle` values:
 
 ```rust
 use gpui_kit::HighlightStyle;
@@ -120,13 +142,14 @@ TextView::markdown("highlighted", source).code_block_highlighter(|block| {
 })
 ```
 
-范围相对于 `CodeBlock::code()`；无效范围会被丢弃。高亮器实现和语言注册完全由应用管理。
+Ranges are UTF-8 byte ranges relative to `CodeBlock::code()`. Invalid ranges are discarded. The highlighter implementation and its language registrations remain entirely application-owned.
 
-## Markdown 扩展
+## Markdown extensions
 
-`MarkdownExtensions` 默认使用兼容 CommonMark/GFM 的解析方式。YAML
-frontmatter 不属于这两项标准，因此默认关闭。当 block parser 或插件处理
-`markdown_ast::Node::Yaml` 时，需要明确启用该 construct：
+`MarkdownExtensions` starts with CommonMark/GFM-compatible parsing. YAML
+frontmatter is disabled by default because it is not part of either standard.
+Enable the construct explicitly when a block parser or plugin handles
+`markdown_ast::Node::Yaml`:
 
 ```rust
 use gpui_base::{MarkdownExtensions, TextView};
@@ -137,14 +160,14 @@ TextView::markdown("metadata", source)
     .markdown_extensions(extensions)
 ```
 
-如果没有匹配的插件，已启用的 YAML frontmatter 会使用现有的 YAML
-code-block fallback。可以通过 `.plugin(...)` 挂载自定义插件；
-`gpui-component` 提供带主题样式的
-`FrontmatterPlugin`；Base 不依赖该 presentation。
+Without a matching plugin, enabled YAML frontmatter uses the existing YAML
+code-block fallback. A custom plugin can be attached with `.plugin(...)`;
+`gpui-component` provides a themed
+`FrontmatterPlugin`; Base remains independent of that presentation.
 
 ## Inline plugin
 
-与 Block plugin 一样，Inline plugin 实现 `MarkdownPlugin`，通过 `.plugin(...)` 注册。`MarkdownPlugin` 默认 `is_block() == false`，使用 `render_inline`；Block plugin 继续使用 `render`。
+Implement `MarkdownPlugin` and register it with `.plugin(...)`, just like a Block plugin. A `MarkdownPlugin` with the default `is_block() == false` uses `render_inline`; block plugins keep `render`.
 
 ```rust
 use gpui::{App, Styled, Window, div};
@@ -190,25 +213,29 @@ TextView::markdown("inline-formulas", "Formulas $x^2$ and $y^2$")
     .plugin(FormulaPlugin)
 ```
 
-`render_inline` 返回 `Some(InlineElement::new(element))`，支持任意 GPUI `IntoElement`，包括带样式的文本、图片和组合元素。样式、hover 和子元素事件直接使用原生 GPUI API。renderer 收到的 `InlineRenderContext` 包含实际文本样式、字号、行高和 rem 大小。这些渲染类型不依赖 Markdown；本例的解析和注册仍属于 Markdown API。
+`render_inline` returns `Some(InlineElement::new(element))` for any GPUI `IntoElement`, including styled text, images, and composed elements. Use native GPUI styling, hover handlers, and child events. The renderer receives `InlineRenderContext` with the effective text style, font size, line height, and rem size. These rendering types are independent of Markdown; parsing and registration in this example remain Markdown-specific.
 
-TextView 测量元素的固有尺寸，将整个元素作为一个原子对象排版。需要指定基线时，在 `InlineElement` 上调用 `.with_baseline(px(...))`，数值为从顶部到基线的逻辑像素距离。只能在对象前后换行。固定尺寸的元素即使超过行宽，也保留真实尺寸；需要限宽时使用 GPUI 样式约束。TextView 不会整体缩放元素子树。
+TextView measures the element's intrinsic size and lays it out as one atom. Set `.with_baseline(px(...))` on `InlineElement` when the content needs an explicit baseline, measured from its top edge in logical pixels. Objects wrap only before or after the whole element. Fixed-size elements retain their dimensions even when wider than a line; constrain their size with GPUI styles where needed. TextView does not scale the entire element subtree.
 
-当 parser 捕获值或插件配置改变，但注册名称不变时，使用 `MarkdownExtensions::parser_revision(config_version)` 触发重新解析。每次 render 重建相同配置时应保持该 revision 不变。
+Use `MarkdownExtensions::parser_revision(config_version)` when parser captures or plugin configuration change without changing the registered names. Keep the revision stable for equivalent registrations rebuilt during rendering; changing it reparses the existing source.
 
-可以直接用原生 `HoverCard` 包裹 trigger 来显示资料卡。Markdown 示例使用 `StyledText` 设置淡色 `@` 和用户名下划线，通过 `Anchor::TopCenter` 居中定位 `HoverCard`。`[@huacnlee](mention:huacnlee)` 的纯文本复制输出账号，Markdown 复制保留原始链接语法。
+Compose a native `HoverCard` around the trigger to show a profile card. The Markdown example uses a `StyledText` label with a muted `@`, an underlined username, and a `HoverCard` anchored at `Anchor::TopCenter`. Plain copy of `[@huacnlee](mention:huacnlee)` emits the handle; Markdown copy retains the original link syntax.
 
-选择以整个渲染元素为单位。双击选中对象，三击选中所在混排行；拖选可以双向跨越文字与连续对象。子元素事件保留原生 GPUI 行为，插件中的交互控件应与 TextView 的选择手势协调。
+Selection treats the rendered element as a whole. Double-click selects an object; triple-click selects its mixed text line. Drag selection can cross text and consecutive objects in either direction. Child events remain native GPUI events, so plugin authors should coordinate interactive controls with TextView's selection gestures.
 
-`source_range()` 返回包括分隔符在内的全局 UTF-8 字节范围。`.text(...)` 提供纯文本复制和降级内容；`.markdown(...)` 提供 Markdown 复制内容，默认使用节点原始源码。未提供纯文本时使用源码。`.accessibility_label(...)` 提供无障碍名称，默认使用纯文本。`render_inline` 返回 `None` 时使用原子文本降级。图片的加载中和失败内容由插件通过 `img(...).with_loading(...).with_fallback(...)` 提供。
+`source_range()` exposes full-document UTF-8 byte offsets including delimiters. `.text(...)` supplies plain copy and fallback text; `.markdown(...)` supplies Markdown copy, defaulting to the original node source. Missing plain text falls back to source. `.accessibility_label(...)` supplies the accessible name, defaulting to the plain text. Returning `None` from `render_inline` uses atomic text fallback. For images, the plugin supplies loading and failure content through `img(...).with_loading(...).with_fallback(...)`.
 
-异步资源应由应用缓存：保留 `TextViewState`，准备完成后通过弱 entity 更新缓存并调用 `state.invalidate_inline_layout(cx)`。这会重新测量行内内容和虚拟列表高度，不重解析文档，也不丢弃已有逻辑选区。缓存键应区分源码、字号和主题，过期结果应丢弃。渲染回调应读取已准备的资源，不应在布局期间同步调用公式排版引擎。`examples/markdown` 提供公式实现和预览缩放控件。
+For asynchronous resources, retain a `TextViewState`, update the application-owned cache, then call `state.invalidate_inline_layout(cx)` through the view's weak entity. This remeasures inline content and virtual-list heights without reparsing or dropping the current logical selection. Associate results with source/font/theme keys and discard obsolete completions. Render callbacks should read prepared resources; do not run an equation engine synchronously during layout. `examples/markdown` contains the formula implementation and a preview zoom control.
 
-默认解析 inline math 语法，通过 Plugin 自定义渲染，无需额外开关。行内代码里的美元符号仍保留为代码。没有 Plugin 认领某个 math 节点时，TextView 按原始 `$...$` 源码渲染为普通文本，因此正文中单纯出现美元符号的句子（`spent $5 and $10`）显示和复制都保持原样。块级公式同样会被解析：`$$` 围栏产生块级节点，由 Block plugin（`is_block() == true`）渲染；无人认领时降级为代码块。
+Inline math syntax is parsed by default. Register a plugin to customize its rendering; no separate syntax switch is needed. Inline code continues to protect dollar signs from math parsing. When no plugin claims a math node, TextView renders its original `$...$` source as literal text, so prose that merely contains dollar signs — `spent $5 and $10` — reads and copies back unchanged. Block math is parsed too: a `$$` fence becomes a block node, which a block plugin (`is_block() == true`) renders, and which falls back to a code block when no plugin claims it.
 
-## Block surface
+## Block surfaces
 
-block surface 把一个引用块中的块绘制在你自己的容器中（例如提示框或带底色的摘要面板），这些块仍属于同一篇文档。按名称注册后，在顶层引用块的第一行单独写出标记 `[!name]`，写法与 [GitHub alert](https://docs.github.com/zh/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#alerts) 相同：
+A block surface draws a blockquote's blocks inside a container of your own,
+such as a callout or a tinted summary panel, while they stay part of one
+document. Register it by name and open a top-level blockquote with the marker
+`[!name]` on a line of its own, as a [GitHub alert](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#alerts)
+does:
 
 ```rust
 use gpui::{ParentElement as _, Styled as _, div, px};
@@ -216,7 +243,7 @@ use gpui_base::{MarkdownExtensions, TextView};
 
 let extensions = MarkdownExtensions::default().block_surface("summary", |_, cx| {
     div()
-        // 在这里读取主题颜色，切换主题时无需重新解析。
+        // Read your theme here, so a theme change needs no new parse.
         .bg(summary_background(cx))
         .rounded(px(12.))
         .p(px(16.))
@@ -230,25 +257,44 @@ TextView::markdown(
 .markdown_extensions(extensions)
 ```
 
-名称匹配不区分 ASCII 大小写，因此 `> [!NOTE]` 会使用注册为 `note` 的 surface。不认识该名称的渲染器会显示普通引用块。这些块会追加到回调返回的容器中，排在容器自身内容之后；容器自身内容和标记行都不属于文档文本。选区、查找、范围高亮和 reveal 都可以跨越并进入 surface。全选复制原样返回源码；部分源码复制会放在标记行下并加上引用前缀，与引用块的复制方式一致。
+Names match ASCII-case-insensitively, so `> [!NOTE]` opens a surface registered
+as `note`. Renderers that don't know the name show an ordinary blockquote. The
+blocks are appended to the container the callback returns, after anything it
+shows itself; neither that nor the marker line is document text. Selection,
+find, range highlights and reveals work across and inside the surface. A
+select-all copies the source verbatim, and a partial source copy is quoted
+under the marker line, as a blockquote copy is quoted.
 
-只有顶层、且名称已注册的引用块才会成为 surface。嵌套的引用块仍是引用块；标记后同一行还有文字的也是如此，例如 Obsidian 的 `> [!note] Title`：标题由容器自己显示。surface 不能嵌套。surface 是可滚动视图中的一行，内容应控制在几屏之内。流式追加内容到 surface 时，每次追加都会重新解析并测量整个 surface，因此流式输出长 surface 的耗时与其长度成平方关系；标记行写完之前，它显示为普通引用块。
+Only a top-level blockquote with a registered name becomes a surface. A nested
+one stays a blockquote, and so does one with text after the marker on its line,
+such as Obsidian's `> [!note] Title`: the container shows its own title.
+Surfaces do not nest. A surface is one row of a scrollable view, so keep it to a
+few screens. While a streaming view appends to a surface, each append parses
+and measures the whole surface again, so streaming a long one costs time
+quadratic in its length; until its marker line is complete, it shows as a
+blockquote.
 
-## 保留状态与动态更新
+## Retained state and streaming updates
 
-内容需要持续更新时使用 `TextViewState`：
+Use `TextViewState` when content changes without replacing the view:
 
 ```rust
 use gpui_kit::base::{TextView, TextViewState};
 
 let document = cx.new(|cx| TextViewState::markdown(initial_source, cx));
 
+// Render
 TextView::new(&document)
 
+// Later
 document.update(cx, |state, cx| state.set_text(updated_source, cx));
 ```
 
-`TextViewMotion` 是视图的动效策略。Base 负责播放，但不带任何时长：所有时长默认为零，未加样式的视图会直接显示流式到达的文字。给 `stream_fade` 一个时长，更新追加的文字就会在落点处淡入；可选的 `stream_fade_stagger` 让同一次更新里后面的词比前一个词稍晚开始：
+`TextViewMotion` is the view's motion policy. Base plays it but ships no
+timing: every duration defaults to zero, so an unstyled view adopts streamed
+text at once. Give `stream_fade` a duration to fade the text an update
+appends in where it lands, and optionally `stream_fade_stagger` to start
+each further word of one update a little after the one before it:
 
 ```rust
 use std::time::Duration;
@@ -263,45 +309,84 @@ TextView::new(&document).motion(
 )
 ```
 
-不设错位时每次更新整块一起淡入。设了错位时，追加的文字按词拆分（词带上其后的空白），中日韩文字按字拆分；一次追加很长时会压缩错位，保证最后一个词在一个淡入时长内开始。追踪器比较的是渲染后的文字而不是源码字节，因此 `set_text` 传入以当前文本为前缀的更长文本会被视为追加；流式过程中被补齐的 Markdown 标记（`**bo` 变成粗体 `bold`）只让发生变化的字形重新淡入，不会整段闪烁。每次只比较更新触及的块，并且只在还有文字在淡入时才请求下一帧。系统开启减少动态效果时跳过淡入。
+Without a stagger each update fades as one chunk. With one, appended text is
+split into words with their trailing whitespace, and CJK text into
+characters; a long update compresses its stagger so the last word starts
+within one fade. The tracker compares rendered text rather than source
+bytes, so a `set_text` whose text extends the current one counts as an
+append, and Markdown that completes as it streams (`**bo` becoming bold
+`bold`) fades the changed glyphs rather than the whole paragraph. Only the
+blocks the update reaches are compared, and frames are requested only while
+something is still fading. Reduced motion skips the fade.
 
-`TextViewState::set_range_highlights` 在 `rendered_text()`（与纯文本复制得到的文字一致）的指定范围后面绘制背景，应用可以借此显示搜索结果或引用位置，无需重新解析或修改文档样式。这些范围只参与绘制、不参与排版，因此不会改变布局。Markdown 源码里的范围（例如 `selected_source_range()` 返回的范围）可以用 `rendered_text().range_for_source(range)` 转换过来。`reveal_range` 通过视图自身的列表、外层 `gpui::list`，或者其他容器上的 `TextView::on_reveal`，把范围起点所在的行滚动到可见区域内；规则详见[高亮文本范围](../component/text-view.md#高亮文本范围)和[滚动到范围](../component/text-view.md#滚动到范围)。
+`TextViewState::set_range_highlights` paints backgrounds behind ranges of
+`rendered_text()`, the text plain copy produces, so an application can show
+its search results or citations without reparsing or restyling the document.
+The ranges are painted, not shaped, so they never change layout.
+Ranges of the Markdown source, such as those `selected_source_range()`
+returns, convert to it with `rendered_text().range_for_source(range)`.
+`reveal_range` scrolls the line a range starts on into view, through the
+view's own list, an enclosing `gpui::list`, or `TextView::on_reveal` for any
+other container; see [Highlight ranges](../component/text-view.md#highlight-ranges)
+and [Scroll to a range](../component/text-view.md#scroll-to-a-range).
 
-通过 `SelectionFormat` 可以选择复制渲染文本或 Markdown 源码；`SelectionFormat::SourceAcrossStyles` 只在选区跨越多种样式时复制源码，例如跨过 `**bold**` 的边界或跨越两个块。链接路由、代码块操作、表格操作、图片和 Markdown 插件继续使用与兼容 API 相同的 builder，详见 [gpui-component TextView 文档](../component/text-view.md)。
+Selection can copy rendered text or Markdown source through `SelectionFormat`; `SelectionFormat::SourceAcrossStyles` copies the source only when the selection takes in more than one style, such as text on both sides of a `**bold**` boundary or two blocks. Link routing, code-block actions, table actions, images, and custom Markdown plugins use the same builders as the compatibility API documented on the [gpui-component TextView page](../component/text-view.md).
 
-## 可运行源码
+## Runnable source
 
-网页预览和本地命令使用同一份 Base-only 源码：
+The live preview and native command use the same Base-only source:
 
-<<< ../../../crates/base/examples/showcase/components/text_view.rs{rust}
+<<< ../../crates/base/examples/showcase/components/text_view.rs{rust}
 
 ```bash
 cargo run -p gpui-base-examples -- text-view
 ```
 
-## 显示变化后的选区保持
+## Selection across presentation changes
 
-样式、语法高亮、继承字体或宽度变化时，已完成的选区默认保持相同的逻辑文本范围和复制内容，同时应用新的显示样式和换行布局。移动已挂载的视图不会用旧的鼠标矩形重新计算选区。新的选择操作或显式清除会正常更新选区；替换原文或 Markdown 解析配置仍会清除选区。拥有视图的代码必须保持状态和选择参与者挂载；这个行为不会固定外层虚拟列表中已卸载的行。
+Completed selections retain their logical text range and Copy payload when styles, syntax highlighting, inherited fonts, or width change. Current presentation and wrapping still apply. Moving the mounted view does not reinterpret the old pointer rectangle. A new selection gesture or explicit clear updates the selection normally. Replacing the source or Markdown parser configuration clears the selection. The owning view must keep the state and selection participant mounted; this behavior does not pin rows in an outer virtual list.
 
 
-## 构建外部富文本组件
+## Build an external rich-text component
 
-`gpui_kit::base::text::editor_host` 对外提供 TextView 的渲染能力，外部组件可以保留自己的编辑模型。将文档投影为 `BlockNode`，由组件管理命令、历史记录、选区、焦点和原生输入。
+`gpui_kit::base::text::editor_host` exposes the TextView renderer without
+requiring an external component to adopt its editing model. Project your own
+document into `BlockNode` values; keep commands, history, selection, focus and
+native input in your component.
 
-- 通过 `Paragraph::with_leaf_key` 或 `CodeBlock::with_leaf_key` 标记叶节点。同一收集范围内的 key 必须唯一。克隆最初共享运行时状态；为克隆设置 key 时，会将其叶节点状态与原节点分离。
-- 使用 `RenderContext::new(style)` 设置局部样式，或使用 `from_app(cx)` 读取 TextView 默认值。通过 `with_code_block_highlighter`、`with_image_source`、`on_link_click` 和 `with_link_reference` 局部配置高亮、图片来源、链接操作及引用链接。
-- 使用 `render_with_id` 渲染块，并传入稳定的业务 ID。叶节点的几何 key 与 GPUI element ID 分别承担不同职责。
-- 在自定义 element 的 prepaint 阶段调用 `collect_leaf_geometry(decorations, || child.prepaint(window, cx))`。它只返回当前范围内执行过 prepaint 的叶节点，嵌套范围相互隔离。
-- 内容、字体、宽度或滚动位置变化后，应替换几何结果。`LeafGeometry` 是不可变快照，坐标使用窗口逻辑像素；索引使用 UTF-8 字节，每个行内原子节点以 U+FFFC 表示，占三个字节。
-- Decoration 使用有序的半开区间。文本背景绘制在字形下方；原子节点的 decoration 覆盖整个节点并绘制在内容上方。原子节点的选区颜色应使用半透明色。
+- Build leaves with `Paragraph::with_leaf_key` or `CodeBlock::with_leaf_key`.
+  Keys must be unique within a collection scope. Clones initially share runtime
+  state; rekeying a clone detaches its leaf state from the original.
+- Use `RenderContext::new(style)` for local presentation or `from_app(cx)`
+  for TextView defaults. Local overrides include
+  `with_code_block_highlighter`, `with_image_source`, `on_link_click` and
+  `with_link_reference`.
+- Render blocks with `render_with_id` using stable domain IDs. Leaf geometry
+  keys and GPUI element IDs serve separate purposes.
+- In a custom element's prepaint, call
+  `collect_leaf_geometry(decorations, || child.prepaint(window, cx))`.
+  It returns only leaves prepainted in that scope. Nested scopes are isolated.
+- Replace geometry after content, typography, width or scrolling changes.
+  `LeafGeometry` is an immutable snapshot in window logical pixels; offsets
+  are UTF-8 bytes with three bytes per inline atom (U+FFFC).
+- Decorations are ordered half-open ranges. Text backgrounds paint behind
+  glyphs; atom decorations cover the whole atom and paint over its content.
+  Use translucent colors for atom selection.
 
-这个 API 复用 TextView 的水平块流渲染器。宿主仍需管理原生输入的 UTF-16 转换、无障碍集成和虚拟化。当前的字节索引几何无法表达双向文本中的光标 affinity，也无法区分软换行边界的两侧，因此还不是完整的视觉光标导航 API。
+This API shares TextView's horizontal block-flow renderer. The host still owns
+UTF-16 conversion for native input, accessibility integration and virtualization.
+The current byte-index geometry does not represent bidirectional caret affinity
+or both sides of a soft-wrap boundary; do not treat it as a complete visual
+navigation API.
 
-## 行内代码样式
+## Inline code style
 
-通过 `TextView::inline_code_style(StyleRefinement)` 覆盖行内代码样式。覆盖在主题、显式样式和表面颜色适配之后应用；未指定的属性保留默认值，指定的颜色在反色表面上也保持不变。
-
-Base 样式提供对应的 `TextViewStyle::with_inline_code_style` 构建方法和 `inline_code_style()` 读取方法。现有 `with_inline_code(HighlightStyle)` 保持兼容，新的覆盖样式具有更高优先级。
+`TextView::inline_code_style(StyleRefinement)` refines inline code after the
+resolved theme/style and surface-color adaptation. Unspecified properties
+keep their defaults, and explicit colors remain unchanged on inverted surfaces.
+The Base style also exposes `TextViewStyle::with_inline_code_style` and the
+`inline_code_style()` reader. Existing `with_inline_code(HighlightStyle)`
+continues to work; the new refinement takes precedence.
 
 ```rust
 use gpui_kit::{StyleRefinement, Styled as _, rems};
@@ -318,13 +403,24 @@ TextView::markdown("notes", "Run `cargo build` first.")
     )
 ```
 
-支持字体、字号、字体特性、后备字体、字重、斜体、文字颜色、下划线、删除线、背景、边框宽度／颜色／线型、圆角和内边距。字号使用像素或相对于窗口的 rem；非有限值和非正值会被忽略。默认字号仍为周围文字的 0.875 倍，默认不绘制边框。内边距和边框宽度参与换行与表格列宽计算。外边距、定位、flex、显式容器尺寸、overflow 和交互属性不参与渲染；行高由段落控制。
+Supported properties are font family, size, features, fallbacks, weight,
+italic, color, underline, strikethrough, background, border widths/color/style,
+corner radii, and padding. Font sizes use pixels or window-relative rems;
+non-finite or non-positive sizes retain the default. Without a font-size override,
+code remains 0.875 times its surrounding text. Without a border override, code
+has no border. Padding and border widths participate in wrapping and table
+measurement. Margin, positioning, flex, explicit box size, overflow, and
+interaction properties are not used; line height remains owned by the paragraph.
 
-## 列表与引用块样式
+## List and blockquote style
 
-通过 `TextView::list_style(StyleRefinement)` 和 `blockquote_style(StyleRefinement)` 覆盖列表标记和引用块样式。覆盖在主题、显式样式和表面颜色适配之后应用；未指定的属性保留默认值，指定的颜色在反色表面上也保持不变。
-
-Base 样式提供对应的 `TextViewStyle::with_list_style`、`with_blockquote_style` 构建方法，以及 `list_style()`、`blockquote_style()` 读取方法。
+`TextView::list_style(StyleRefinement)` and
+`blockquote_style(StyleRefinement)` refine list markers and blockquotes after
+the resolved theme/style and surface-color adaptation. Unspecified properties
+keep their defaults, and explicit colors remain unchanged on inverted surfaces.
+The Base style also exposes `TextViewStyle::with_list_style` and
+`with_blockquote_style`, with `list_style()` and `blockquote_style()`
+readers.
 
 ```rust
 use gpui_kit::{StyleRefinement, Styled as _};
@@ -336,6 +432,19 @@ TextView::markdown("notes", "1. First\n2. Second\n\n> Quoted")
     .blockquote_style(StyleRefinement::default().border_color(primary))
 ```
 
-列表标记样式作用于每个列表项的项目符号或序号列，叠加在默认样式之上：次要文字颜色、以列表缩进为最小宽度、文字右对齐、右内边距为缩进的 0.3 倍。颜色、字体、字号、字重等文字属性用于标记本身；宽度、内边距等盒模型属性会改变标记列。其文字颜色也用于未勾选任务复选框的边框；已勾选的复选框仍使用链接颜色。
+The list marker refinement applies to the bullet or number column of each
+item, over its defaults: muted text color, a minimum width of the list indent,
+right-aligned text, and a right padding of 0.3 times that indent. Text
+properties such as color, font family, size, and weight style the marker; box
+properties such as width and padding change the marker column. Its text color
+also outlines an unchecked task-list checkbox; a checked one keeps the link
+color.
 
-引用块样式作用于引用容器，叠加在默认样式之上：次要文字颜色、边框颜色的 2px 左边框、左内边距为正文字号的 0.9 倍。边框宽度和颜色用于引用竖线；文字属性、背景、内边距和圆角作用于引用及其内部内容。子块显式设置的样式仍优先，例如标题和表格的字号。其他元素属性与普通 `div` 一样作用于容器。代码块、表格、分隔线和已完成任务仍使用共享的次要文字颜色和边框颜色。
+The blockquote refinement applies to the quote container, over its defaults:
+muted text color, a 2px left border in the border color, and a left padding of
+0.9 times the body font size. Border widths and color style the quote bar;
+text properties, background, padding, and corner radii style the quote and the
+blocks inside it. Child blocks keep their own explicit styles, including
+heading and table font sizes. Other element properties apply to the container
+as they do to any `div`. Code blocks, tables, rules, and done tasks keep the
+shared muted and border colors.

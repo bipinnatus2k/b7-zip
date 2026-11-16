@@ -1,20 +1,20 @@
 ---
 title: Packaging
-description: 把脚本应用发布成桌面应用——`gpui-shell bundle` 生成体积很小的 macOS .app 或 Linux 压缩包，使用已安装的 gpui-shell 或自动下载，也可以生成 Windows 便携文件夹；还可以手工组装自带二进制的独立包。
+description: Ship a script application as a desktop application — `gpui-shell bundle` makes a small macOS .app or Linux archive that uses an installed gpui-shell or downloads it, or a portable Windows folder, and a standalone package can carry the binary itself.
 order: 16
 maturity: [preview]
 ---
 
 # Packaging
 
-脚本应用运行在预编译的 `gpui-shell` 二进制上。整个过程不需要编译，所以打包要解决的只是这个二进制从哪里来：
+A script application runs on the prebuilt `gpui-shell` binary. Nothing is compiled, so packaging is a matter of where that binary comes from:
 
-- **`gpui-shell bundle`** 为 macOS、Linux 或 Windows 打包。macOS 和 Linux 的包不带二进制：在用户的机器上，包会使用已安装的 `gpui-shell`，或者下载打包时所用的那个版本；只下载一次，所有打包的应用共用，所以包的大小和应用本身差不多。Windows 的包是一个便携文件夹，二进制就是应用的可执行文件。
-- **独立包**需要手工组装，把二进制放在应用旁边，适合自己的安装程序或自定义目录结构。见[独立包](#独立包)。
+- **`gpui-shell bundle`** makes a bundle for macOS, Linux or Windows. The macOS and Linux bundles leave the binary out: on the user's machine they use an installed `gpui-shell`, or download the release they were made with, once, for every bundled application to share, so they are about the size of the application itself. The Windows bundle is a portable folder that carries the binary as the application's executable.
+- **A standalone package**, assembled by hand, carries the binary beside the application, for an installer or a layout of your own. See [Standalone packages](#standalone-packages).
 
-## 打包之前
+## Before packaging
 
-应用需要一个带稳定 `id` 的 manifest。打包后的应用按这个 `id` 保存数据，而不是按路径，所以移动 `.app` 或安装更新都不会丢失用户的数据。
+The application needs a manifest with a stable `id`, because a packaged application keeps its storage under that `id` rather than under its path: moving the `.app` or installing an update does not lose the user's data.
 
 ```json
 {
@@ -27,102 +27,102 @@ maturity: [preview]
 }
 ```
 
-其中的 `capabilities` 会按原样授予，所以只申请应用真正用到的部分，见 [Capabilities](./capabilities.md)。打包前先运行 `gpui-shell check -d clock`。
+Its `capabilities` are granted as written, so ask only for what the application uses — see [Capabilities](./capabilities.md). Run `gpui-shell check -d clock` before packaging.
 
-`gpui-shell new clock` 会按这个结构创建一个起步目录。
+`gpui-shell new clock` creates a directory in this shape to start from.
 
-## 一条命令打包
+## Bundling with one command
 
 ```bash
 gpui-shell bundle -d clock
 ```
 
-| 目标      | `dist/` 中的产物                              | 内容                                                                       |
-| --------- | --------------------------------------------- | -------------------------------------------------------------------------- |
-| `macos`   | `Clock.app`                                   | `Info.plist`、作为 `Contents/MacOS/Clock` 的启动脚本、`Resources/app` 中的应用 |
-| `linux`   | `clock-1.0.0-linux.tar.gz` 和 `install.sh`    | 压缩包里是启动脚本 `clock` 和 `app/`；安装脚本在压缩包外，与它并列         |
-| `windows` | `clock-1.0.0-windows-x86_64.zip`              | `Clock.exe`（就是 `gpui-shell.exe` 本身）和 `app\`                         |
+| Target    | Output in `dist/`                                   | What it holds                                                                           |
+| --------- | --------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `macos`   | `Clock.app`                                         | `Info.plist`, a launcher as `Contents/MacOS/Clock`, the application in `Resources/app`   |
+| `linux`   | `clock-1.0.0-linux.tar.gz` and `install.sh`         | the archive: the launcher `clock` and `app/`; the installer beside it, outside the archive |
+| `windows` | `clock-1.0.0-windows-x86_64.zip`                    | `Clock.exe` — `gpui-shell.exe` itself — and `app\`                                      |
 
-macOS 和 Linux 的包里没有 `gpui-shell` 二进制，所以在任何平台上都能打，也和 CPU 架构无关。Windows 的包带着 x86-64 的 `gpui-shell.exe`，所以 zip 约 20 MB；`bundle` 从哪里获取它见 [Windows](#windows)。
+The macOS and Linux bundles hold no `gpui-shell` binary, so they can be made on any platform and do not depend on the CPU architecture. The Windows bundle carries `gpui-shell.exe` for x86-64, which makes its zip about 20 MB; see [Windows](#windows) for where `bundle` gets it.
 
-这些名字都来自 manifest：`name` 用作 `.app` 的名字、Windows 可执行文件的名字和窗口标题，它的小写形式（`clock`）用作命令名和压缩包名；`version` 写进压缩包名和 `Info.plist`；`id` 用作 bundle identifier、Linux 的安装目录和 desktop entry 的文件名，以及窗口的 application id。所以打包必须有 `gpui-shell.json`。macOS 和 Linux 的启动脚本与安装脚本会写入 `name` 和 `--download-url`，所以两者含有换行或其他控制字符时，打包直接报错。
+The names come from the manifest: `name` names the `.app`, the Windows executable and the window title, a lowercase form of it (`clock`) names the command and the archives, `version` goes into the archive names and `Info.plist`, and `id` is the bundle identifier, the Linux install directory and desktop entry, and the window's application id. A bundle needs `gpui-shell.json` for all of this. The macOS and Linux bundles refuse a `name` or `--download-url` that holds a line break or another control character, because their launcher and installer scripts carry both.
 
-| 选项                    | 含义                                                                  |
-| ----------------------- | --------------------------------------------------------------------- |
-| `<name>`、`-d <dir>`    | 要打包的应用，写法同 `run`；省略时为当前目录                          |
-| `--platform <platform>` | `macos`、`linux` 或 `windows`；省略时为命令所在的平台                 |
-| `--icon <png>`          | 正方形 PNG，最好是 1024×1024                                          |
-| `--out <dir>`           | 输出目录；省略时为当前目录下的 `dist`                                  |
-| `--download-url <url>`  | 仅用于 Linux：压缩包将发布到的地址，让单独运行的 `install.sh` 能下载它 |
+| Option                  | Meaning                                                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `<name>`, `-d <dir>`    | The application, as for `run`; the current directory when omitted                        |
+| `--platform <platform>` | `macos`, `linux` or `windows`; the platform the command runs on when omitted             |
+| `--icon <png>`          | A square PNG, ideally 1024×1024                                                           |
+| `--out <dir>`           | Where the bundle is written; `dist` in the current directory when omitted                 |
+| `--download-url <url>`  | Linux only: where the archive will be published, so `install.sh` alone can download it    |
 
-复制应用时会去掉只在开发时需要的内容：隐藏文件和目录、`node_modules/`、所有 `gpui-kit.d.ts`，以及根目录下的 `jsconfig.json` 和 `AGENTS.md`。输出目录本身也会排除，所以 `dist/` 可以放在应用目录里，`gpui-shell new` 也已把它写进 `.gitignore`。目录里的其他内容都会打包进去，所以应用不加载的测试和脚本请放在别处。
+The application is copied without what only development needs: hidden files and directories, `node_modules/`, every `gpui-kit.d.ts`, and the root `jsconfig.json` and `AGENTS.md`. The output directory is left out too, so `dist/` may sit inside the application — `gpui-shell new` lists it in `.gitignore`. Everything else in the directory goes in, so keep tests and scripts that the application does not load elsewhere.
 
-### 运行时
+### The runtime
 
-macOS 和 Linux 的包需要的 `gpui-shell` 版本不低于打包时所用的版本：用 `gpui-shell` 0.8.0 打的包，接受 0.8.0 及更新的版本。安装包时（Linux）或打开时（macOS），包会按这个顺序查找：`~/.local/bin/gpui-shell`、`PATH` 上的 `gpui-shell`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.cargo/bin`。
+The macOS and Linux bundles need `gpui-shell` at the version that made them or later: a bundle made with `gpui-shell` 0.8.0 accepts 0.8.0 and anything newer. When the bundle is installed (Linux) or opened (macOS), it looks for one, in order: `~/.local/bin/gpui-shell`, `gpui-shell` on `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.cargo/bin`.
 
-如果都不够新，就从 GitHub 下载对应的 release，用 release 附带的 `.sha256` 校验后安装为 `~/.local/bin/gpui-shell`，和[安装脚本](./getting-started.md)使用同一个位置，不需要 sudo。之后装上的更新版本会被直接使用，包不会把运行时降级。
+When none is recent enough, it downloads the matching release from GitHub, checks it against the release's `.sha256`, and installs it as `~/.local/bin/gpui-shell` — the same place the [install script](./getting-started.md) uses — without sudo. A newer runtime installed later is used as is; the bundle never downgrades one.
 
-因此，除非已经装有足够新的 `gpui-shell`，第一次安装或启动需要联网。没有网络的机器，请先用拷贝过去的 release 压缩包安装 `gpui-shell`。
+The first installation or launch therefore needs a network connection unless a recent enough `gpui-shell` is already installed. For machines without one, install `gpui-shell` first, from a release archive copied over.
 
-启动脚本用 `gpui-shell run --dir <app> --packaged` 启动应用。`--packaged` 会让应用的数据始终保存在 manifest 的 `id` 下，与目录在哪里无关；窗口标题使用 manifest 的 `name`；不往目录里写编辑器文件，所以签过名的包不会因此失效，只读的安装位置也能正常运行。`--packaged` 和 `bundle` 在同一个版本中发布，所以任何满足包版本要求的运行时都支持它。
+The launcher starts the application with `gpui-shell run --dir <app> --packaged`. `--packaged` keeps the application's data under its manifest `id` wherever the directory is, titles the window with the manifest `name`, and writes no editor files into the directory, so a signed bundle stays sealed and a read-only install location works. `--packaged` arrives in the same release as `bundle`, so any runtime recent enough for a bundle has it.
 
 ### macOS
 
-把 `Clock.app` 拖进“应用程序”文件夹就完成了安装。它的可执行文件是一个启动脚本：第一次打开时查找或下载 `gpui-shell`，下载期间显示通知，失败时弹出提示，然后交给它运行应用。`--icon` 会生成 `Clock.icns`，包含不超过原图尺寸的所有标准尺寸。
+`Clock.app` installs by being dragged into Applications. Its executable is a launcher script: on first open it finds or downloads `gpui-shell`, showing a notification while it downloads and an alert if it cannot, then hands the application to it. `--icon` becomes `Clock.icns` with every standard size up to the image's.
 
-`.app` 不做签名：签名需要你自己的开发者身份，分发给别人之前请按 [macOS 签名](#macos-签名)一节签名并公证。
+The `.app` is not signed: signing needs your identity, so sign and notarize it as [Signing on macOS](#signing-on-macos) describes before giving it to anyone.
 
 ### Linux
 
-`bundle` 会写出两个文件：压缩包，以及与它并列的 `install.sh`。只用压缩包，就能在解压的位置直接运行应用：
+`bundle` writes two files: the archive, and `install.sh` beside it. The archive alone is enough to run the application where it is unpacked:
 
 ```bash
 tar -xzf clock-1.0.0-linux.tar.gz
 ./clock-1.0.0-linux/clock
 ```
 
-`install.sh` 为当前用户安装应用。它写有压缩包的 SHA-256，只安装与之相符的压缩包，按下面的顺序取第一个可用的来源：
+`install.sh` installs it for the current user. It holds the archive's SHA-256 and installs only an archive that matches, from the first of:
 
-1. 作为参数传入的压缩包路径或 URL；
-2. 脚本旁边的 `clock-1.0.0-linux.tar.gz`；
-3. 打包时指定的 `--download-url` 加上压缩包的文件名。
+1. the archive or URL given as its argument;
+2. `clock-1.0.0-linux.tar.gz` beside the script;
+3. the `--download-url` the bundle was made with, followed by the archive's name.
 
 ```bash
-sh install.sh                                         # 使用旁边的压缩包
-curl -fsSL https://example.com/clock/install.sh | sh  # 打包时用了 --download-url https://example.com/clock
+sh install.sh                                         # the archive beside it
+curl -fsSL https://example.com/clock/install.sh | sh  # made with --download-url https://example.com/clock
 ```
 
-要使用第二种方式，把 `install.sh` 和压缩包一起发布到那个地址，比如 release 的附件或任何静态托管。`install.sh` 先确保 `gpui-shell` 可用，这样第一次启动不用等下载；然后只往 `~/.local` 下写文件，不需要 sudo：
+For the second form, publish `install.sh` and the archive together at that URL — a release's assets, or any static host. `install.sh` makes sure `gpui-shell` is available first, so the first launch does not wait for a download, then writes only under `~/.local`, without sudo:
 
-| 路径                                                    | 内容                     |
-| ------------------------------------------------------- | ------------------------ |
-| `~/.local/share/com.example.clock/`                     | 启动脚本和 `app/`        |
-| `~/.local/bin/clock`                                    | 指向启动脚本的链接       |
-| `~/.local/share/applications/com.example.clock.desktop` | 启动项                   |
-| `~/.local/share/icons/hicolor/<size>x<size>/apps/`      | 图标（使用 `--icon` 时） |
+| Path                                                    | What                                       |
+| ------------------------------------------------------- | ------------------------------------------ |
+| `~/.local/share/com.example.clock/`                     | the launcher and `app/`                    |
+| `~/.local/bin/clock`                                    | a link to the launcher                     |
+| `~/.local/share/applications/com.example.clock.desktop` | the launcher entry                         |
+| `~/.local/share/icons/hicolor/<size>x<size>/apps/`      | the icon, with `--icon`                    |
 
-再次运行就是更新：先完整复制出新版本，替换失败时恢复旧版本。如果安装目录是一个链接，或者 `~/.local/bin/clock` 不是它创建的，它会拒绝覆盖。`sh install.sh --uninstall` 会删除这些文件；按 `id` 保存的用户数据和共用的 `gpui-shell` 都会保留。
+Running it again updates the installed copy: the new copy is made first, and the old one is restored if the swap fails. It refuses to replace a linked installation or a `~/.local/bin/clock` it did not create. `sh install.sh --uninstall` removes these files; the application's saved data, kept under its `id`, and the shared `gpui-shell` stay.
 
 ### Windows
 
-`clock-1.0.0-windows-x86_64.zip` 是一个便携文件夹：用户解压到任意位置，打开 `Clock.exe` 即可。不需要安装，也不需要管理员权限。
+`clock-1.0.0-windows-x86_64.zip` is a portable folder: the user unzips it anywhere and opens `Clock.exe`. Nothing is installed, and no administrator rights are needed.
 
 ```text
 clock-1.0.0-windows-x86_64\
-├── Clock.exe                 # gpui-shell.exe，已标记为 GUI 程序
+├── Clock.exe                 # gpui-shell.exe, marked as a GUI program
 └── app\
     ├── gpui-shell.json
     └── main.js
 ```
 
-`Clock.exe` 就是打包所用版本的 release 中的 `gpui-shell.exe`，只改了一处：它被标记为 GUI 程序，所以打开时不会出现控制台窗口。它会在自己旁边找到 `app\`，并按 `id` 保存应用的数据，所以移动文件夹或换成更新的版本都不会丢失数据。`--icon` 不会嵌入：可执行文件仍使用 `gpui-shell` 的图标。如需签名，请在打包之后用你的证书执行 `signtool sign /fd SHA256 /a Clock.exe`。
+`Clock.exe` is the release's `gpui-shell.exe` of the version doing the bundling, with one change: it is marked as a GUI program, so opening it shows no console window. It finds `app\` beside itself and keeps the application's data under its `id`, so moving the folder or replacing it with a newer one keeps the data. `--icon` is not embedded: the executable keeps `gpui-shell`'s icon. To sign it, run `signtool sign /fd SHA256 /a Clock.exe` with your certificate after bundling.
 
-在 Windows 上，`bundle` 直接复制正在运行的 `gpui-shell.exe`。在 macOS 和 Linux 上，它从 GitHub 下载 release `v<version>` 中的 `gpui-shell-x86_64-pc-windows-msvc.zip`，用它的 `.sha256` 校验后，把可执行文件缓存为 `~/.gpui-shell/cache/runtime/v<version>/x86_64-pc-windows-msvc/gpui-shell.exe`（设置了 `GPUI_SHELL_HOME` 时在它下面）。没有网络时要为 Windows 打包，请先把那个 release 的 `gpui-shell.exe` 放到这个位置。
+On Windows, `bundle` copies the running `gpui-shell.exe`. On macOS and Linux it downloads the release `v<version>` of `gpui-shell-x86_64-pc-windows-msvc.zip` from GitHub, checks it against its `.sha256`, and caches the executable as `~/.gpui-shell/cache/runtime/v<version>/x86_64-pc-windows-msvc/gpui-shell.exe` (under `GPUI_SHELL_HOME` when that is set). To bundle for Windows without a network connection, put that release's `gpui-shell.exe` there first.
 
-## macOS 签名
+## Signing on macOS
 
-分发给别人的包必须签名并公证，否则 Gatekeeper 会拒绝打开。包里的所有内容都要签名，脚本也是其中一部分：
+A bundle given to other people has to be signed and notarized, or Gatekeeper refuses to open it. Sign everything the bundle contains — the scripts are part of it:
 
 ```bash
 codesign --force --options runtime --timestamp \
@@ -132,37 +132,37 @@ xcrun notarytool submit Clock.zip --keychain-profile notary --wait
 xcrun stapler staple Clock.app
 ```
 
-签名也会封存脚本，签名之后对 `Resources/app` 的任何改动都会让签名失效，所以签名要放在最后一步。
+Signing seals the scripts too, so any change to `Resources/app` after signing breaks the signature: sign last.
 
-## 独立包
+## Standalone packages
 
-`bundle` 只在 Windows 便携文件夹里放二进制。如果要发布自带二进制的 macOS 或 Linux 包，比如给无法下载的机器用，或者交给自己的安装程序，就需要手工组装：把预编译的 `gpui-shell` 二进制和应用目录并排放在一起。二进制在不带参数启动时，会在自己旁边寻找应用；Finder、`.desktop` 启动项、开始菜单快捷方式都是这样启动程序的，它们都没法传路径。这样启动的应用，会得到和 `--packaged` 相同的处理。
+`bundle` puts the binary only in the portable Windows folder. To ship it in a macOS or Linux package — for a machine that cannot download, or for an installer of your own — assemble the package by hand: the prebuilt `gpui-shell` binary and the application's directory side by side. The binary looks for an application next to itself when it is started with no arguments, which is how a desktop launcher — Finder, a `.desktop` entry, a Start menu shortcut — starts it, since none of them can pass a path. Such an application is treated the way `--packaged` treats one.
 
-| 平台    | 可执行文件位置                     | 应用目录位置                         |
-| ------- | ---------------------------------- | ------------------------------------ |
-| macOS   | `Clock.app/Contents/MacOS/`        | `Clock.app/Contents/Resources/app/`  |
-| Linux   | 包目录                             | 可执行文件旁边的 `app/`              |
-| Windows | 包目录                             | 可执行文件旁边的 `app\`              |
+| Platform | Where the executable is            | Where the application goes          |
+| -------- | ---------------------------------- | ----------------------------------- |
+| macOS    | `Clock.app/Contents/MacOS/`        | `Clock.app/Contents/Resources/app/` |
+| Linux    | the package directory              | `app/` beside the executable        |
+| Windows  | the package directory              | `app\` beside the executable        |
 
-可执行文件可以改名，比如把 `gpui-shell` 改成 `Clock`：应用是按可执行文件所在的位置找到的，和它叫什么名字无关。像 `bundle` 一样，去掉只在开发时需要的内容。
+The executable may be renamed — `Clock` instead of `gpui-shell` — because the application is found by where the executable is, not by what it is called. Leave out what only development needs, as `bundle` does.
 
-### 获取二进制
+### Getting the binary
 
-每个 GitHub Release 都为每个平台附带一个压缩包，旁边附有 `.sha256`：
+Each GitHub release carries one archive per platform, with a `.sha256` beside it:
 
-| 目标平台              | 产物                                         |
-| --------------------- | -------------------------------------------- |
-| macOS，Apple 芯片     | `gpui-shell-aarch64-apple-darwin.tar.gz`     |
-| macOS，Intel          | `gpui-shell-x86_64-apple-darwin.tar.gz`      |
-| Linux，x86-64         | `gpui-shell-x86_64-unknown-linux-gnu.tar.gz` |
-| Windows，x86-64       | `gpui-shell-x86_64-pc-windows-msvc.zip`      |
+| Target                      | Asset                                        |
+| --------------------------- | -------------------------------------------- |
+| macOS, Apple silicon        | `gpui-shell-aarch64-apple-darwin.tar.gz`     |
+| macOS, Intel                | `gpui-shell-x86_64-apple-darwin.tar.gz`      |
+| Linux, x86-64               | `gpui-shell-x86_64-unknown-linux-gnu.tar.gz` |
+| Windows, x86-64             | `gpui-shell-x86_64-pc-windows-msvc.zip`      |
 
 ```bash
 curl -fsSLO https://github.com/longbridge/gpui-kit/releases/latest/download/gpui-shell-aarch64-apple-darwin.tar.gz
 tar -xzf gpui-shell-aarch64-apple-darwin.tar.gz
 ```
 
-在构建脚本里固定版本时，把 `latest/download` 换成 `download/v0.7.3`。也可以自己构建：在仓库里运行 `cargo build -p gpui-shell --release`，二进制位于 `target/release/gpui-shell`。
+Pin a version in a build script by replacing `latest/download` with `download/v0.7.3`. To build it yourself instead, run `cargo build -p gpui-shell --release` in the repository; the binary is `target/release/gpui-shell`.
 
 ### macOS
 
@@ -171,7 +171,7 @@ Clock.app/
 └── Contents/
     ├── Info.plist
     ├── MacOS/
-    │   └── Clock              # 改名后的 gpui-shell 二进制
+    │   └── Clock              # the gpui-shell binary, renamed
     └── Resources/
         ├── Clock.icns
         └── app/
@@ -179,7 +179,7 @@ Clock.app/
             └── main.js
 ```
 
-`Info.plist` 指定可执行文件和图标。bundle identifier 使用 manifest 的 `id`，让两者保持同一个身份：
+`Info.plist` names the executable and the icon. Use the manifest's `id` as the bundle identifier so the two stay one identity:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -208,7 +208,7 @@ Clock.app/
 </plist>
 ```
 
-组装只需要几次复制：
+Assembling it is a few copies:
 
 ```bash
 set -e
@@ -221,7 +221,7 @@ rsync -a --exclude node_modules --exclude gpui-kit.d.ts --exclude jsconfig.json 
   --exclude AGENTS.md clock/ "$app/Contents/Resources/app/"
 ```
 
-`iconutil -c icns Clock.iconset` 可以从一个 PNG 图片目录生成 `Clock.icns`。要让同一个包同时支持 Apple 芯片和 Intel，不要只复制其中一个，而是把两个 release 二进制合并成可执行文件：
+`iconutil -c icns Clock.iconset` makes `Clock.icns` from a folder of PNG images. For one bundle that runs on both Apple silicon and Intel, merge the two release binaries into the executable instead of copying one:
 
 ```bash
 lipo -create -output "$app/Contents/MacOS/Clock" \
@@ -229,20 +229,20 @@ lipo -create -output "$app/Contents/MacOS/Clock" \
   gpui-shell-x86_64-apple-darwin/gpui-shell
 ```
 
-然后按 [macOS 签名](#macos-签名)一节签名并公证。
+Then sign and notarize it as [Signing on macOS](#signing-on-macos) describes.
 
 ### Linux
 
 ```text
 clock/
-├── clock                     # 改名后的 gpui-shell 二进制
+├── clock                     # the gpui-shell binary, renamed
 ├── clock.png
 └── app/
     ├── gpui-shell.json
     └── main.js
 ```
 
-把这个目录打成压缩包发布，并把 desktop entry 安装为 `~/.local/share/applications/com.example.clock.desktop`（为所有用户安装时放在 `/usr/share/applications`），`Exec` 指向解压后的可执行文件。文件名请使用 manifest 的 `id`：窗口的 application id 就是这个 `id`，Wayland 桌面靠它把窗口和启动项对应起来。
+Ship the directory as an archive, and install a desktop entry as `~/.local/share/applications/com.example.clock.desktop` (or under `/usr/share/applications` for every user), with `Exec` pointing at the unpacked executable. Name the file after the manifest `id`: the window's application id is that `id`, which is how a Wayland desktop matches the window to its entry.
 
 ```ini
 [Desktop Entry]
@@ -254,24 +254,24 @@ Categories=Utility;
 StartupWMClass=com.example.clock
 ```
 
-同样的目录结构可以原样放进 `.deb`、`.rpm` 或 AppImage：关键是 `app/` 要留在可执行文件旁边。运行时的依赖和所有 GPUI 应用一样：Vulkan 驱动、`libxkbcommon`，以及 Wayland 或 X11 会话。
+The same layout goes into a `.deb`, an `.rpm` or an AppImage unchanged: what matters is that `app/` stays beside the executable. The binary needs what any GPUI application needs at run time — a Vulkan driver, `libxkbcommon`, and a Wayland or X11 session.
 
 ### Windows
 
 ```text
 Clock\
-├── Clock.exe                 # 改名后的 gpui-shell.exe
+├── Clock.exe                 # gpui-shell.exe, renamed
 └── app\
     ├── gpui-shell.json
     └── main.js
 ```
 
-`gpui-shell.exe` 是控制台程序，这样它的命令才能输出内容。原样复制后从资源管理器或快捷方式启动，它会在应用窗口旁边多出一个自己的控制台窗口；`bundle` 写出的可执行文件则被标记为 GUI 程序，除此之外与这个目录结构相同。把这个文件夹打成 zip，或者交给 Inno Setup、WiX 等安装程序；快捷方式指向 `Clock.exe`，不带参数。
+`gpui-shell.exe` is a console program, so its commands can print. Copied as it is and started from Explorer or a shortcut, it gets a console window of its own beside the application's; the executable `bundle` writes is marked as a GUI program instead, which this layout otherwise matches. Zip the folder, or hand it to an installer such as Inno Setup or WiX; a shortcut targets `Clock.exe` with no arguments.
 
-## 相关
+## Related
 
-| 页面 | 内容 |
+| Page | What it covers |
 | --- | --- |
-| [Getting Started](./getting-started.md) | 安装运行时、`run`、`new`、`check`、`bundle` 和已安装的应用 |
-| [Capabilities](./capabilities.md) | manifest 可以申请哪些能力，打包后的应用会被授予什么 |
-| [Dependencies](./dependencies.md) | Git 依赖，首次启动时拉取到 `~/.gpui-shell/cache` |
+| [Getting Started](./getting-started.md) | Installing the runtime, `run`, `new`, `check`, `bundle` and installed applications |
+| [Capabilities](./capabilities.md) | What a manifest may ask for, and what a packaged application is granted |
+| [Dependencies](./dependencies.md) | Git dependencies, fetched on first launch into `~/.gpui-shell/cache` |

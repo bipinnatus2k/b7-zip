@@ -1,55 +1,63 @@
 ---
 title: Popover
-description: 支持受控或内部开关状态的锚定浮层。
+description: An anchored floating surface with controlled or internally managed open state.
 order: 19
 ---
 
 # Popover
 
-支持受控或内部开关状态的锚定浮层。
+An anchored floating surface with controlled or internally managed open state.
 
-和所有 GPUI Base 原语一样，Popover 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
+Like every `gpui-base` primitive, Popover supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
 
-## 示例
+## Example
 
-原生示例和页面上方的 WASM 预览共用同一份实现：
+The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
 
 ```bash
 cargo run -p gpui-base-examples -- popover
 ```
 
-## 导入
+## Import
 
 ```rust
 use gpui_kit::base::{Popover};
 ```
 
-## 结构与 API
+## Anatomy and API
 
-示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/popover.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/popover.rs)，原生与浏览器预览编译的是同一文件。
+The example composes `Popover`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
 
-## 状态与事件
+The authoritative module is [`components/popover.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/popover.rs). Native and browser previews compile this same file.
 
-使用 `.anchor(Anchor::TopCenter).offset(px(8.))` 可让弹层在触发器下方居中，并留出八像素间距。
-Base 的 offset 默认为零。`Top*` 在下方，`Bottom*` 在上方，
-`LeftCenter` 在右侧，`RightCenter` 在左侧。anchor 描述弹层自身的锚点。
-窗口边界限制不会翻转弹层或更改 anchor。
+## State and events
 
-`on_position` 在内容 prepaint 前提供最终弹层和触发器边界，供自定义绘制使用。
-Base 不绘制箭头；带样式的 Component Popover 提供 `.arrow(true)`（默认 `false`），箭头跟随 anchor 对齐。
+Use `.anchor(Anchor::TopCenter).offset(px(8.))` to open below the trigger,
+centered, with an eight-pixel gap. The Base offset defaults to zero.
+`Top*` anchors open below, `Bottom*` above, `LeftCenter` to the right,
+and `RightCenter` to the left. The anchor names the popup's own point.
+Window-edge clamping does not flip the popup or change its anchor.
 
-触发器切换打开状态；点击外部或 Escape 可按配置关闭。
+`on_position` observes resolved popup and trigger bounds before content
+prepaint for custom presentation. Base does not draw an arrow; styled Component
+Popover provides `.arrow(true)` directly (default `false`), aligned to its anchor.
 
-受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
+Open state can be parent-controlled; activation, outside click, and Escape request lifecycle changes.
 
-## 完整 Rust 示例
+Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
 
-<<< ../../../../crates/base/examples/showcase/components/popover.rs{rust}
+## Complete Rust example
 
-## 可访问性
+The complete implementation used by the runnable showcase is embedded directly from Rust source:
 
-管理触发器与内容的关系和焦点，不要让关闭后焦点丢失。
+<<< ../../../crates/base/examples/showcase/components/popover.rs{rust}
 
-## 注意事项
+The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
 
-在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。
+## Accessibility
+
+Support Escape/outside dismissal and return focus; move focus only when its content requires it.
+
+## Notes
+
+Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.

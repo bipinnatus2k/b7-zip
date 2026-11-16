@@ -1,35 +1,35 @@
 ---
 title: Dependencies
-description: shell package——什么样的 Git 仓库算一个，以及 manifest 如何命名、选择版本、抓取与导入它，直到编辑器看见它。
+description: Shell packages — what makes a Git repository one, and how a manifest names, selects, fetches and imports it, down to what an editor sees.
 order: 9
 maturity: [preview]
 ---
 
-# 依赖
+# Dependencies
 
-应用用相对路径 import 自己的文件。除此之外，它写下的每一条 import 只有两个来源：运行时提供的**内建模块**——`gpui-kit`、`gpui-base`、`gpui-shell`、`gpui-fps`，以及标准运行时的 `fs/promises`、`path`、`crypto`、`net`、`websocket`——或者一个**依赖**：manifest 声明、gpui-shell 在 entry module 求值之前从 Git 抓取的 JavaScript package。
+An application imports its own files by relative path. Every other import it writes comes from one of two places: a **built-in module** the runtime provides — `gpui-kit`, `gpui-base`, `gpui-shell`, `gpui-fps`, and the standard runtime's `fs/promises`, `path`, `crypto`, `net`, `websocket` — or a **dependency**, a JavaScript package the manifest declares and gpui-shell fetches from Git before the entry module is evaluated.
 
-这里没有 registry，没有包管理器，也没有安装步骤。一个依赖就是一个 Git remote、一个 ref，加上脚本 import 它时用的名字。
+There is no registry, no package manager and no install step. A dependency is a Git remote, a ref, and the name a script imports it by.
 
 ## Shell package
 
-依赖可以是 manifest 指向的任何一个 Git 仓库。`omarchy-ui` 属于其中一类，而这一类有自己的名字：**shell package**——为 gpui-shell 而写、而不是为 Node 或浏览器而写的 JavaScript package，就像 crate 是为 Cargo 而写的一样。五件事决定一个仓库是不是 shell package：
+A dependency is any Git repository the manifest points at. `omarchy-ui` is a particular kind of one, and that kind has a name: **a shell package** — a JavaScript package written for gpui-shell rather than for Node or a browser, the way a crate is written for Cargo. Five things make a repository one:
 
-| shell package                                               | 原因                                                    |
-| ----------------------------------------------------------- | ------------------------------------------------------- |
-| 发布 ES module，且不需要构建步骤                            | 运行时直接求值 checkout 里的文件，而且 `require` 不存在 |
-| 根目录 `package.json` 带 `"type": "module"` 与 `main`       | 它让声明只需一行，并同时向运行时和编辑器指明 entry      |
-| 只 import 内建模块与自己的文件                              | 其余的都解析不了——它无法反向伸回 import 它的应用        |
-| 把 `gpui-kit` 与 `gpui-base` 当作由环境提供，而非自己的依赖 | 它们来自加载它的运行时，版本由 Host 决定                |
-| 不声明任何属于自己的 capability                             | 它的 `fs` 与 `fetch` 调用都跑在使用方应用的授权之下     |
+| A shell package                                                      | Because                                                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Ships ES modules, and needs no build step                            | The runtime evaluates the checkout's files as they are, and `require` does not exist  |
+| Has a root `package.json` with `"type": "module"` and a `main`       | It makes the declaration one line, and names the entry for the runtime and the editor |
+| Imports only the built-in modules and its own files                  | Nothing else resolves — it cannot reach the application that imported it              |
+| Treats `gpui-kit` and `gpui-base` as provided, never as dependencies | They come from the runtime that loaded it, at the version the host chose              |
+| Declares no capabilities of its own                                  | Its `fs` and `fetch` calls run under the consuming application's grants               |
 
-这个名字不会被任何代码读取：依赖是靠被声明来识别的，不是靠被贴标签。它的作用是让一个作者写下、另一个作者找到；写给搜索引擎的那一份，是仓库上的 `gpui-shell` topic。
+Nothing reads the name: a dependency is recognized by being declared, not by being labelled. It is what one author writes so another can find the package, and `gpui-shell` is the repository topic that spells it for a search engine.
 
-[`omarchy-ui`](https://github.com/huacnlee/omarchy-ui) 就是一个 shell package，本页余下部分都以它为例。
+[`omarchy-ui`](https://github.com/huacnlee/omarchy-ui) is one, and it is the example on the rest of this page.
 
-## 声明一个依赖
+## Declaring a dependency
 
-`omarchy-ui` 是一个提供展示组件与主题工具的 shell package。在 `gpui-shell.json` 里加一行就够了：
+`omarchy-ui` is a package of presentation components and theme utilities. One line in `gpui-shell.json` adds it:
 
 ```json
 {
@@ -42,7 +42,7 @@ maturity: [preview]
 }
 ```
 
-map key 就是脚本使用的裸模块名——package 内部并不参与决定它。是 manifest 给 package 起名，就像 import 的 `as` 子句那样：两个应用可以用不同名字引用同一个 remote，而仓库改名也不会改变 import：
+The map key is the bare module name — nothing inside the package chooses it. The manifest names the package the way an `as` clause names an import, so two applications may reach the same remote under different names, and renaming a repository does not rename the import:
 
 ```js
 import {
@@ -76,26 +76,26 @@ export function render(cx) {
 }
 ```
 
-其他什么都不用改。脚本还是[快速开始](./getting-started.md)里的那个脚本，依赖只是拓宽了它能 import 的范围。
+Nothing else changes. The script is still the script from [Getting Started](./getting-started.md); the dependency only widens what it may import.
 
-## 什么能解析，解析到哪里
+## What resolves, and to what
 
-| 写法                                  | 解析结果                                             |
-| ------------------------------------- | ---------------------------------------------------- |
-| `"omarchy-ui"`                        | package entry——见 [package entry](#package-entry)    |
-| `"omarchy-ui/src/style"`              | checkout 内的该文件，`.js` 后缀可省略                |
-| package 内部的 `"./theme.js"`         | 该 package 自己 checkout 内的文件                    |
-| package 内部的 `"gpui-kit"`           | 内建模块，与应用代码中完全一致                       |
-| 另一个已声明的依赖名                  | 那个 package 的 entry——已声明的 package 之间互相可见 |
-| 从 package 内部用裸名 import 应用文件 | 拒绝：package 不能反向伸回 import 它的应用           |
+| Written                                                  | Resolves to                                                                |
+| -------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `"omarchy-ui"`                                           | The package entry — see [Package entry](#package-entry)                    |
+| `"omarchy-ui/src/style"`                                 | That file inside the checkout; the `.js` extension is optional             |
+| `"./theme.js"` inside a package                          | A file inside that package's own checkout                                  |
+| `"gpui-kit"` inside a package                            | The built-in module, exactly as in application code                        |
+| Another declared dependency name                         | The other package's entry — declared packages can see one another          |
+| An application file, by bare name, from inside a package | Refused: a package cannot reach back into the application that imported it |
 
-解析结果一旦离开起点所在的 checkout，就会在模块加载前被拒绝，因此 `../` 无法走出一个 package、进入旁边的缓存。在应用目录内，同一条边界就是应用根目录，也正是[沙箱](./capabilities.md#沙箱)对相对 import 已有的规则。
+A specifier that resolves outside the checkout it started in is refused before the module is loaded, so `../` cannot walk out of a package and into the cache beside it. Inside the application directory the same boundary is the application root, which is the rule [the sandbox](./capabilities.md#the-sandbox) already applies to relative imports.
 
-**依赖不是第二层沙箱。** 它在应用自己的上下文里求值，持有的授权与 manifest 完全相同：package 读文件，用的就是你的 `fs.read` 范围。声明一个依赖，等于像引入一个 Rust crate 那样信任它的代码，而你钉住的 ref 决定了那究竟是哪一份代码。
+**A dependency is not a second sandbox.** It is evaluated in the application's own context and holds exactly the grants the manifest holds: a package that reads a file is reading it under your `fs.read` scope. Declaring a dependency is trusting its code the way importing a Rust crate is, and the ref you pin is what decides which code that is.
 
-## 选择版本
+## Selecting a version
 
-字符串形式是严格的 GitHub 简写或完整 Git URL，两者都可带可选的 `#ref`：
+The string form is a strict GitHub shorthand or a full Git URL, each with an optional `#ref`:
 
 ```json
 {
@@ -108,22 +108,22 @@ export function render(cx) {
 }
 ```
 
-| 形式                       | 选中                         |
-| -------------------------- | ---------------------------- |
-| `owner/repository`         | `main`                       |
-| `owner/repository#ref`     | 该 branch、tag 或 commit-ish |
-| `https://…/repository`     | remote 的 `HEAD`             |
-| `https://…/repository#ref` | 该 branch、tag 或 commit-ish |
+| Form                       | Selects                        |
+| -------------------------- | ------------------------------ |
+| `owner/repository`         | `main`                         |
+| `owner/repository#ref`     | That branch, tag or commit-ish |
+| `https://…/repository`     | The remote's `HEAD`            |
+| `https://…/repository#ref` | That branch, tag or commit-ish |
 
-简写形式故意收得很紧：恰好一组 `owner/repository`，字符限于字母数字与 `.`、`-`、`_`，最多一个 `#`，前后不能有空白，fragment 必须是合法的 Git ref 名。其余一律作为 manifest 错误，而不是从一个笔误里猜出 URL。完整 URL 可以是任意 Git 传输方式，包括 `ssh://` 与 `git@host:owner/repo`。
+Shorthand is deliberately strict: exactly one `owner/repository` pair of alphanumerics, `.`, `-` and `_`, at most one `#`, no surrounding whitespace, and a fragment that is a valid Git ref name. Anything else is a manifest error rather than a URL guessed from a typo. A full URL may be any Git transport, `ssh://` and `git@host:owner/repo` included.
 
-**branch、tag 或 remote `HEAD` 在每次加载应用时都会重新 fetch 并解析；commit ID 永远选中同一个 commit。** 依赖一个 branch，意味着下次开窗时代码会在你脚下变化——这在你自己开发 package 时很方便，而在你发布之后就是一个供应链决定。凡是不由你掌控的东西，请钉住 tag 或 commit。
+**A branch, a tag or a remote `HEAD` is re-fetched and re-resolved on every application load; a commit ID always selects that commit.** Depending on a branch means the code changes under you the next time the window opens, which is convenient while you develop a package and a supply-chain decision once you ship one. Pin a tag or a commit for anything you do not control.
 
-抓取需要 Host 的 `PATH` 上有 `git`，并且发生在脚本 capability 存在之前——这是 gpui-shell 代表应用运行 Git，不是脚本在访问网络，因此它不受 `capabilities.network` 管辖，也不需要 `fs.execute`。当没有东西要抓（缓存里已有该 commit）时，这次加载完全不产生网络访问；而当依赖是移动 ref 且当前没有网络时，fetch 失败，应用不会加载。
+Fetching needs `git` on the host's `PATH`, and it happens before script capabilities exist — it is gpui-shell running Git on the application's behalf, not the script reaching the network, so it is not covered by `capabilities.network` and does not need `fs.execute`. With nothing to fetch (the cache already holds the commit) a load performs no network access at all; with a moving ref and no network, the fetch fails and the application does not load.
 
 ## Package entry
 
-checkout 就绪后，gpui-shell 读取 package 根目录的 `package.json`，把字符串类型的 `main` 作为 entry。`omarchy-ui` 发布的是：
+After the checkout exists, gpui-shell reads the package's root `package.json` and takes a string `main` as the entry. `omarchy-ui` publishes:
 
 ```json
 {
@@ -133,15 +133,15 @@ checkout 就绪后，gpui-shell 读取 package 根目录的 `package.json`，把
 }
 ```
 
-于是 `import { Title } from "omarchy-ui"` 求值的是 `src/index.js`。没有 `package.json`，或者其中没有 `main` 时，entry 是根目录的 `index.js`。
+So `import { Title } from "omarchy-ui"` evaluates `src/index.js`. When `package.json` is missing, or has no `main`, the entry is the root `index.js`.
 
-运行时读 `main`，编辑器读 `types`。两者出自同一个文件——这正是为什么一个附带 `.d.ts` 的 package 不需要应用做任何事，就能在调用处拥有完整类型。
+The runtime reads `main`; an editor reads `types`. Both come out of the same file, which is why a package that ships `.d.ts` files needs nothing from the application to be fully typed at the call site.
 
-JSON 格式错误、非字符串 `main`，以及缺失、不是文件或逃出 checkout 的 entry，都会在应用 JavaScript 执行前令加载失败。
+Malformed JSON, a non-string `main`, and an entry that is absent, not a file, or escapes the checkout all fail the load before any application JavaScript runs.
 
-## Object 形式
+## The object form
 
-最初的 object 形式保持完全兼容。它必须显式且只指定一个 `branch` 或 `tag`，其 repository 相对的 `entry` 默认是 `index.js`：
+The original object form remains supported unchanged. It requires exactly one explicit `branch` or `tag`, and its repository-relative `entry` defaults to `index.js`:
 
 ```json
 {
@@ -155,9 +155,9 @@ JSON 格式错误、非字符串 `main`，以及缺失、不是文件或逃出 c
 }
 ```
 
-现有 manifest 无需迁移。改用字符串形式，意味着由 package 通过 `package.json` 的 `main`（或根目录 `index.js`）自己发布 entry，而不是让每个使用方各写一遍。
+Existing manifests do not need to migrate. Moving to the string form means the package publishes its entry itself, through `package.json` `main` or a root `index.js`, instead of every consumer repeating it.
 
-## 缓存
+## The cache
 
 ```text
 ~/.gpui-shell/cache/dependencies/
@@ -166,86 +166,86 @@ JSON 格式错误、非字符串 `main`，以及缺失、不是文件或逃出 c
 └── checkouts/<remote>/<commit>/
 ```
 
-`<remote>` 是去掉 fragment 后完整 URL 的 SHA-256，它既是 remote 的身份，也是缓存的身份。每个 remote 一把锁，串行化 mirror 更新。checkout 按 commit 寻址且从不改写，因此并发启动与旧的 hot-reload generation 各自读到自己开始时的那棵树。
+`<remote>` is a SHA-256 of the exact fragment-free URL, which is both the remote's identity and its cache identity. A per-remote lock serializes mirror updates. Checkouts are commit-addressed and never rewritten, so concurrent launches and an older hot-reload generation each keep reading the tree they started with.
 
-每次使用都会拿 mirror 的 configured origin 与 manifest 校验，且比较的是原始配置值——Git 的 `url.*.insteadOf` 仍可以选择另一个实际 fetch URL，镜像站或企业内网替换因此照常可用。Git 以非交互方式运行，禁用凭据提示，每条命令限时 30 秒，于是一个要求输入密码的仓库会给出错误信息，而不是把一个正等着打开的窗口挂在那里。
+The mirror's configured origin is verified against the manifest on every use, and it is the raw configured value that is compared — Git's `url.*.insteadOf` may still choose a different effective fetch URL, which is how a mirror or an internal host substitution keeps working. Git runs non-interactively, with credential prompts disabled and a 30-second limit per command, so a repository that wants a password fails with a message instead of hanging a window that is waiting to open.
 
-这份缓存不会被自动清理。它是内容寻址的，所以直接删掉是安全的：下次加载会重新抓取需要的部分。
+Nothing prunes this cache automatically. It is content-addressed, so deleting it is safe: the next load re-fetches what it needs.
 
-## 编辑器看见的东西
+## What an editor sees
 
-运行时靠 manifest 回答 `import { Title } from "omarchy-ui"`。编辑器则是从 import 所在文件向上查找 `node_modules`，它从来没听说过 `gpui-shell.json`。放着不管，一条正确的 import 会被标红成找不到的模块，它背后的每个名字也随之失去类型、参数提示和文档。
+The runtime answers `import { Title } from "omarchy-ui"` from the manifest. An editor answers it by walking `node_modules` up from the importing file, and it has never heard of `gpui-shell.json`. Left alone, a correct import is underlined as a module that cannot be found, and every name behind it loses its type, its parameter hints and its documentation.
 
-因此每次加载——以及 `gpui-shell types`——都会把 materialize 出来的 checkout 按 manifest 给的名字链接进应用的 `node_modules`：
+So every load — and `gpui-shell types` — links each materialized checkout into the application's `node_modules` under the name the manifest gave it:
 
 ```text
 projects/
 ├── gpui-shell.json
 ├── main.js
-├── gpui-kit.d.ts          运行时生成——请忽略
-├── jsconfig.json      只生成一次，之后归你
+├── gpui-kit.d.ts          generated by the runtime — ignore it
+├── jsconfig.json      scaffolded once, then yours
 └── node_modules/
     └── omarchy-ui  →  ~/.gpui-shell/cache/dependencies/checkouts/<remote>/<commit>
 ```
 
-这样编辑器读到的，就是运行时即将执行的同一批文件，它显示的签名与 JSDoc 都来自 package 自身，不会与实际运行的代码脱节。
+The editor then reads the same files the runtime is about to execute, so the signatures and JSDoc it shows are the package's own and cannot drift from what runs.
 
-只有 gpui-shell 自己写下的条目会被替换或删除——指向自身依赖缓存的 symlink，或带有它标记文件的目录。同名的已安装 package 不会被动到；manifest 中已移除的依赖，其链接也会一并清除。若平台拒绝创建 symlink（例如未开启开发者模式、权限不足的 Windows 进程），gpui-shell 改为写入一个转发该 checkout 的小 package：裸 import 的类型效果相同，只有 package subpath import 无法解析。
+Only entries gpui-shell wrote are ever replaced or removed — a symlink into its own dependency cache, or a directory carrying its marker file. An installed package of the same name is left alone, and the link of a dependency the manifest no longer declares goes away. Where the platform refuses a symlink, such as an unprivileged Windows process without developer mode, gpui-shell writes a small package that re-exports the checkout instead: a bare import types the same way, and only a package-subpath import is left unresolved.
 
-当目录里既没有 `jsconfig.json` 也没有 `tsconfig.json` 时会生成一份 `jsconfig.json`，且只生成一次——已有的配置永远不会被替换。它不是装饰：靠推断得到的 `moduleResolution` 可能落到那种从不查看 `node_modules` 的解析方式，把运行时明明能解析的依赖标红；而默认的 `lib` 会把浏览器的全局对象塞给脚本，它们的声明与 `gpui-kit.d.ts` 产生冲突，于是描述 API 的那个文件本身反倒被报成错误。
+A `jsconfig.json` is scaffolded when the directory has neither that nor a `tsconfig.json`, and it is written once — an existing configuration is never replaced. It is not decoration. An inferred `moduleResolution` can land on the one that never looks in `node_modules`, which underlines a dependency the runtime resolves fine; and the default `lib` hands a script the browser's globals, whose declarations collide with the ones `gpui-kit.d.ts` makes, so the file describing the API is itself reported as the error.
 
-`node_modules` 和 `gpui-kit.d.ts` 一样属于生成物，两者都应加入忽略列表：
+`node_modules` is generated, like `gpui-kit.d.ts`. Ignore both:
 
 ```text
 gpui-kit.d.ts
 node_modules/
 ```
 
-这个目录之所以叫 `node_modules`，是因为所有编辑器只认这一个位置；这里没有包管理器参与，也没有任何东西来自 registry。这个名字还换来了安静：TypeScript 会把从这里解析到的内容视为 external library，于是依赖自身的 implicit-`any` 之类诊断不会混进你自己的诊断里。
+The directory is called `node_modules` because that is the one place every editor looks; no package manager is involved and nothing comes from a registry. It also buys quiet: TypeScript treats what it resolves there as an external library, so a dependency's own implicit-`any` diagnostics stay out of your own.
 
-## 抓取与链接何时发生
+## When fetching and linking happen
 
-| 调用                                            | 抓取并链接 | 失败时                               |
-| ----------------------------------------------- | ---------- | ------------------------------------ |
-| `gpui-shell <directory>`                        | 是         | 加载失败；仅链接这一步是 best-effort |
-| `gpui-shell check <directory>`                  | 是         | 作为 check 失败报告                  |
-| `gpui-shell types <directory>`                  | 是         | 报告错误，并带非零退出码             |
-| 嵌入式 Host 的 `ShellRuntime::load`             | 是         | 加载失败；仅链接这一步是 best-effort |
-| `gpui_kit::shell::write_dependency_links(root)` | 是         | 以 error 返回给调用方                |
+| Invocation                                      | Fetches and links | On failure                               |
+| ----------------------------------------------- | ----------------- | ---------------------------------------- |
+| `gpui-shell <directory>`                        | Yes               | Load fails; linking alone is best-effort |
+| `gpui-shell check <directory>`                  | Yes               | Reported as a check failure              |
+| `gpui-shell types <directory>`                  | Yes               | Reported, with an exit status            |
+| An embedded host's `ShellRuntime::load`         | Yes               | Load fails; linking alone is best-effort |
+| `gpui_kit::shell::write_dependency_links(root)` | Yes               | Returned as an error to the caller       |
 
-加载依赖抓取，所以无法 materialize 的依赖会让加载失败。写编辑器链接则不然：只读的应用目录是失去编辑器类型的理由，不是拒绝运行的理由。`gpui-shell types` 存在的意义正是这个差别——它做同样的事，并把没能完成的部分报出来。
+Fetching is what a load depends on, so a dependency that cannot be materialized fails the load. Writing the editor links is not: a read-only application directory is a reason to lose editor types, not a reason to refuse to run. `gpui-shell types` exists for exactly the case where that difference matters — it does the same work and reports what it could not do.
 
-hot-reload 对待 package 的方式与对待应用文件一致：每次加载都是一个新的 module generation，所以重启应用就足以让一个 branch 依赖前进到新的 commit。
+Hot-reload picks up a package the same way it picks up an application file: each load is a new module generation, so restarting the application is enough to move a branch dependency forward.
 
-## 可能的失败
+## What can fail
 
-以下每一种都在应用 JavaScript 求值之前报告：
+Every one of these is reported before the application's JavaScript is evaluated:
 
-| 信息                                                       | 原因                                               |
-| ---------------------------------------------------------- | -------------------------------------------------- |
-| `GitHub shorthand must contain exactly owner/repository …` | 简写里带了路径、scheme 或非法字符                  |
-| `a string dependency #Git ref must not be empty`           | 末尾多了一个 `#`                                   |
-| `could not clone Git dependency …`                         | Git 失败：remote 不存在、没有凭据、没有网络        |
-| `git timed out after 30 seconds …`                         | fetch 卡住，通常是弹出了交互式凭据提示             |
-| `Git dependency … cache origin is …, expected …`           | 两个 manifest 对同一条缓存记录不一致；删掉它再试   |
-| `Git dependency … package.json main must be a string`      | `main` 是对象，或是逃出 checkout 的路径            |
-| `Git dependency … has no entry …`                          | `main` 或 object 形式的 `entry` 指向不存在的东西   |
-| `cannot resolve module … from …`                           | subpath import 指向不存在的文件，或离开了 checkout |
+| Message                                                    | Cause                                                             |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| `GitHub shorthand must contain exactly owner/repository …` | A shorthand with a path, a scheme, or an invalid character        |
+| `a string dependency #Git ref must not be empty`           | A trailing `#`                                                    |
+| `could not clone Git dependency …`                         | Git failed: no such remote, no credentials, no network            |
+| `git timed out after 30 seconds …`                         | A hung fetch, usually an interactive credential prompt            |
+| `Git dependency … cache origin is …, expected …`           | Two manifests disagree about one cache entry; remove it and retry |
+| `Git dependency … package.json main must be a string`      | A `main` that is an object, or a path escaping the checkout       |
+| `Git dependency … has no entry …`                          | `main`, or an object form's `entry`, names nothing                |
+| `cannot resolve module … from …`                           | A subpath import with no such file, or one leaving the checkout   |
 
-## 发布一个 shell package
+## Publishing a shell package
 
-shell package 就是一个普通的 Git 仓库：`omarchy-ui` 没有构建产物、没有 lockfile，也没有发布步骤。在决定它是不是 shell package 的那五件事之外，让它用起来舒服的是这些：
+A shell package is a plain Git repository; `omarchy-ui` has no build output, no lockfile and no publish step. Beyond the five things that make it one, what makes it comfortable to depend on:
 
-- **根目录 `package.json` 里的 `main`**，使用方只写一行、不用写 `entry`。旁边的 `"type": "module"` 让编辑器和运行时对「源码是 ES module」保持一致。
-- **一个统一 re-export 公开面的 entry。** 由 `src/index.js` 决定使用方能叫出哪些名字；checkout 里的其余文件仍可通过 subpath 触达——那是有用的应急出口，却是糟糕的公开 API。
-- **类型放在源码旁边**，通过 `package.json` 的 `types` 指出。生成的 `.d.ts` 与 JSDoc 都可以，两者都会顺着链接抵达调用处——使用方的 `jsconfig.json` 不需要任何 `paths` 配置。
-- **为发布打 tag**，让使用方可以钉住 `#v1.2.0`，而不是跟着 `main` 走。
-- **在仓库上加 `gpui-shell` topic**，让想找 shell package 的人能找到它。
+- **A root `package.json` with `main`**, so consumers write one line and no `entry`. `"type": "module"` alongside it keeps the editor and the runtime agreeing that the source is ES modules.
+- **A single entry that re-exports the public surface.** `src/index.js` decides what a consumer can name; anything else in the checkout stays reachable by subpath, which is a useful escape hatch and a poor public API.
+- **Types beside the source**, through `types` in `package.json`. Generated `.d.ts` files or JSDoc both work, and both arrive at the call site through the link — a consumer's `jsconfig.json` needs no `paths` entry.
+- **Tags for releases**, so consumers can pin `#v1.2.0` instead of tracking `main`.
+- **A `gpui-shell` topic on the repository**, so someone looking for a shell package can find it.
 
-## 继续阅读
+## Read next
 
-| 页面                             | 内容                                                |
-| -------------------------------- | --------------------------------------------------- |
-| [能力](./capabilities.md)        | manifest 的其余部分：身份、版本，以及脚本能触达什么 |
-| [快速开始](./getting-started.md) | `gpui-shell types`、`check`，以及依赖加入的那份声明 |
-| [API 参考](./api.md)             | package 与你的代码一同 import 的内建模块            |
+| Page                                    | What it covers                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------- |
+| [Capabilities](./capabilities.md)       | The rest of the manifest: identity, versions, and what a script may reach |
+| [Getting Started](./getting-started.md) | `gpui-shell types`, `check`, and the declarations a dependency joins      |
+| [API Reference](./api.md)               | The built-in modules a package imports alongside yours                    |

@@ -1,16 +1,16 @@
 ---
 title: Getting Started
-description: 安装、初始化并渲染第一个 gpui-base 控件。
+description: Install, initialize, and render your first gpui-base control.
 order: 2
 ---
 
 # Getting Started
 
-应用统一通过 `gpui_kit::open_window(options, cx, build)` 创建窗口，它挂载 Base `Root`，返回窗口句柄和内容 Entity。Base 负责窗口结构和浮层承载，不依赖 Component。需要带样式的浮层时，在创建窗口前显式初始化 Component。
+Applications use `gpui_kit::open_window(options, cx, build)`, which creates a Base `Root` and returns the window handle and content entity. Base owns window structure and overlay hosting without depending on Component. Initialize Component explicitly before opening windows when styled overlays are needed.
 
-## 安装
+## Install
 
-使用与 `gpui-base` 匹配的 GPUI 仓库版本：
+Use the repository revision of GPUI that matches `gpui-base`:
 
 ```toml
 [dependencies]
@@ -19,9 +19,9 @@ gpui = { git = "https://github.com/zed-industries/zed" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit"] }
 ```
 
-## 初始化
+## Initialize
 
-打开窗口前调用一次 `gpui_kit::base::init`。若应用已调用 `gpui_kit::component::init`，其中已经包含 Base 初始化。
+Call `gpui_kit::base::init` once before opening windows. If the application already calls `gpui_kit::component::init`, base initialization is included.
 
 ```rust
 use gpui_kit::AppContext as _;
@@ -29,14 +29,14 @@ use gpui_kit::AppContext as _;
 fn main() {
     gpui_platform::application().run(|cx| {
         gpui_kit::base::init(cx);
-        // 在这里打开应用窗口。
+        // Open your application window here.
     });
 }
 ```
 
-## 渲染控件并设置样式
+## Render and style a control
 
-Base 控件刻意不提供产品专属的内边距、颜色或圆角，请用普通 GPUI 方法设置样式：
+Base controls intentionally have no product-specific padding, colors, or radius. Style them with ordinary GPUI methods:
 
 ```rust
 use gpui_kit::prelude::*;
@@ -44,22 +44,28 @@ use gpui_kit::{px, rgb};
 use gpui_kit::base::Button;
 
 Button::new("save")
-    .px_3().py_2().rounded(px(6.))
-    .bg(rgb(0x2563eb)).text_color(rgb(0xffffff))
+    .px_3()
+    .py_2()
+    .rounded(px(6.))
+    .bg(rgb(0x2563eb))
+    .text_color(rgb(0xffffff))
     .on_click(|_, _, _| println!("save"))
     .child("Save")
 ```
 
-跨渲染保持每个 `ElementId` 稳定，GPUI 才能保留元素和焦点状态。Checkbox、Switch、Radio、Toggle 等受控组件会通过回调报告下一个值；把它存进视图，并在下一次渲染时传回。
+Keep each `ElementId` stable across renders so GPUI can preserve element and focus state. Controlled components such as Checkbox, Switch, Radio, and Toggle report the next value through callbacks; store that value in your view and pass it back on the next render.
 
-## 默认颜色 Token
+## Default color tokens
 
-`gpui-base` 通过 `ColorTokens::light()` 和 `ColorTokens::dark()` 提供可直接使用的浅色、深色语义调色板。`ColorTokens::default()` 使用浅色调色板。两套颜色均使用 `Hsla`，并与 `gpui-component` 的默认浅色、深色主题保持相同的语义角色。
+`gpui-base` provides readable light and dark semantic palettes through
+`ColorTokens::light()` and `ColorTokens::dark()`. `ColorTokens::default()` uses
+the light palette. Both palettes use `Hsla` values and match the semantic roles
+of the default `gpui-component` themes.
 
 ```rust
 use gpui_kit::base::{ColorTokens, Theme};
 
-// 根据应用当前外观选择对应调色板。
+// Pick the palette that matches the application's current appearance.
 let colors = if is_dark {
     ColorTokens::dark()
 } else {
@@ -69,14 +75,25 @@ let colors = if is_dark {
 Theme::global_mut(cx).tokens.colors = colors;
 ```
 
-调色板描述的是语义角色，而不是某个组件的专用颜色：`background` 与 `foreground`、`surface` 与 `surface_foreground`、`primary`、`secondary`、`muted`、`accent`、`destructive`、`border`、`input`、`ring` 和 `selection`，以及对应的前景色。能从既有角色推导的细节，Base 组件就直接推导，例如链接颜色取自 `primary`，不再为它单独加 token。`selection` 之所以自成一个角色，是因为没有别的角色能替代：选区绘制在文字下方，必须保证文字依然清晰，而 `accent` 和 `ring` 都无法保证这一点。
+The palette contains semantic roles rather than component-specific colors:
+`background` and `foreground`, `surface` and `surface_foreground`, `primary`,
+`secondary`, `muted`, `accent`, `destructive`, `border`, `input`, `ring`, and
+`selection`, including the corresponding foreground roles. Base components
+derive what they can from these roles — a link takes `primary`, for instance —
+rather than adding a component-specific token for it. `selection` is its own
+role because no other one can stand in for it: it is painted under the glyphs
+and has to stay legible there, which neither `accent` nor `ring` guarantees.
 
-调用 `gpui_kit::component::init` 时，当前浅色或深色主题会自动映射到同一套 Base token。只使用 `gpui-base` 的应用应在外观模式变化时安装对应的调色板。
+Calling `gpui_kit::component::init` projects its active light or dark theme into the
+same Base tokens automatically. Applications that use only `gpui-base` should
+install the matching palette when their appearance mode changes.
 
-## 运行共享示例
+## Run the shared examples
+
+The examples used by this website also run as a native GPUI application:
 
 ```sh
 cargo run -p gpui-base-examples -- button
 ```
 
-将 `button` 替换为[原语目录](./primitives/index.md)中的 slug。网站会把同一份展示代码编译为 `wasm32-unknown-unknown` 并加载到各原语页面。
+Replace `button` with a primitive slug from the [primitive catalog](./primitives/index.md). The website compiles the same showcase for `wasm32-unknown-unknown` and loads it on each primitive page.

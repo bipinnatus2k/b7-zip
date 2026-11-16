@@ -1,50 +1,58 @@
 ---
 title: Select
-description: 由锚定、支持键盘导航的弹层驱动的选择控件。
+description: A button-like selection control backed by an anchored, keyboard-navigable popup.
 order: 25
 ---
 
 # Select
 
-由锚定、支持键盘导航的弹层驱动的选择控件。
+A button-like selection control backed by an anchored, keyboard-navigable popup.
 
-和所有 GPUI Base 原语一样，Select 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
+Like every `gpui-base` primitive, Select supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
 
-## 示例
+## Example
 
-原生示例和页面上方的 WASM 预览共用同一份实现：
+The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
 
 ```bash
 cargo run -p gpui-base-examples -- select
 ```
 
-## 导入
+## Import
 
 ```rust
 use gpui_kit::base::{Select};
 ```
 
-## 结构与 API
+## Anatomy and API
 
-示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/select.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/select.rs)，原生与浏览器预览编译的是同一文件。
+The example composes `Select`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
 
-## 状态与事件
+The authoritative module is [`components/select.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/select.rs). Native and browser previews compile this same file.
 
-应用保存当前值；打开状态、焦点项与选择行为由控件协调。
+## State and events
 
-受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
+The delegate/state owns items and selection; activation opens the list and selection closes it.
 
-## 完整 Rust 示例
+Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
 
-<<< ../../../../crates/base/examples/showcase/components/select.rs{rust}
+## Complete Rust example
 
-## 可访问性
+The complete implementation used by the runnable showcase is embedded directly from Rust source:
 
-在受控根节点上设置 `.accessibility_label(...)`，并把 `.accessibility_value(...)`
-设为已提交的选中项，而不是临时的搜索游标。根节点会暴露展开状态与可访问的激活操作。
-激活会请求切换展开状态，并在 trigger 与内容之间移动焦点。禁用的控件不暴露激活操作。
-带样式的 `Select` 会自动提供已提交的值，未选中时回退到 placeholder。
+<<< ../../../crates/base/examples/showcase/components/select.rs{rust}
 
-## 注意事项
+The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
 
-在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。
+## Accessibility
+
+Set `.accessibility_label(...)` on the controlled root and
+`.accessibility_value(...)` to its committed selection, not a temporary search
+cursor. The root exposes its expanded state and accessible activation. Activation
+requests an open-state change and moves focus between the trigger and content.
+Disabled controls do not expose activation. The styled `Select` supplies its
+committed value automatically, falling back to its placeholder when unselected.
+
+## Notes
+
+Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.

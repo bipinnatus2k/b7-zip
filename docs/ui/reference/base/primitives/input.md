@@ -1,22 +1,27 @@
 ---
 title: Input
-description: 支持掩码、验证和数字步进的无样式单行文本输入。
+description: An unstyled single-line text input with masking, validation, and number stepping.
 order: 14
 ---
 
 # Input
 
-`Input` 是 `gpui-base` 的单行文本控件。它负责编辑、焦点、选择、键盘输入、IME、掩码、验证与事件，表现由应用提供。普通多行文本使用 [Textarea](./textarea.md)，源代码使用 [Editor](./editor.md)。
+`Input` is the single-line text control in `gpui-base`. It owns editing behavior,
+focus, selection, keyboard input, IME, masking, validation, and events while the
+application supplies presentation.
 
-## 导入
+Use [Textarea](./textarea.md) for ordinary multi-line text and
+[Editor](./editor.md) for source code.
+
+## Import
 
 ```rust
 use gpui_kit::base::input::{Input, InputEvent, InputState};
 ```
 
-## 基本用法
+## Basic usage
 
-持久状态只创建一次，再用对应 entity 渲染 `Input`：
+Create the persistent state once, then render `Input` with that entity:
 
 ```rust
 let input = cx.new(|cx| {
@@ -28,14 +33,17 @@ let input = cx.new(|cx| {
 Input::new(&input)
 ```
 
-通过状态读取和更新值：
+Read and update the value through the state:
 
 ```rust
 let value = input.read(cx).value();
-input.update(cx, |state, cx| state.set_value("Grace", window, cx));
+
+input.update(cx, |state, cx| {
+    state.set_value("Grace", window, cx);
+});
 ```
 
-## 掩码与验证
+## Masking and validation
 
 ```rust
 let password = cx.new(|cx| {
@@ -46,19 +54,35 @@ let password = cx.new(|cx| {
 });
 ```
 
-格式化值可按需组合 `mask_pattern`、`pattern`、`min`、`max`、`step` 或 `step_by`。`unmask_value()` 返回掩码输入的底层值。
+For formatted values, combine `mask_pattern`, `pattern`, `min`, `max`, `step`,
+or `step_by` as appropriate. `unmask_value()` returns the underlying value of a
+masked input.
 
-## 事件
+## Events
 
-`InputState` 会发出 `InputEvent::Change`、`PressEnter`、`Focus` 和 `Blur`。订阅事件后读取新值，并在更新宿主状态后调用 `cx.notify()`。
+`InputState` emits `InputEvent::Change`, `PressEnter`, `Focus`, and `Blur`.
 
-## 表现
+```rust
+cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
+    if matches!(event, InputEvent::Change) {
+        this.value = state.read(cx).value();
+        cx.notify();
+    }
+});
+```
 
-`gpui-base` 不安装产品样式。向状态提供 `InputEditorStyle`，并把控件组合进自己的边框容器。若需要现成主题、尺寸、边框、前后缀槽位和清除按钮，请使用 [`gpui-component` Input](../../component/input.md)。
+## Presentation
 
-## 光标闪烁
+`gpui-base` does not install product styling. Supply `InputEditorStyle` to the
+state and compose the control inside your own frame. If you want the ready-made
+theme, sizing, borders, prefix/suffix slots, and clear button, use the styled
+[`gpui-component` Input](../../component/input.md).
 
-获得焦点的输入框中，文本光标每 500 ms 闪烁一次，用户输入或移动光标时保持显示。设置 `Theme::cursor_blink` 可为应用中所有 Input、Textarea、Editor 和 OTP 输入框统一设置光标策略：
+## Cursor blinking
+
+A focused input blinks its cursor every 500 ms and keeps it shown while the
+user types or moves it. Set `Theme::cursor_blink` to choose the policy for
+every Input, Textarea, Editor and OTP input in the application:
 
 ```rust
 use std::time::Duration;
@@ -68,30 +92,49 @@ Theme::global_mut(cx).cursor_blink = CursorBlink::blinking(Duration::from_millis
     .with_idle_timeout(Duration::from_secs(5));
 ```
 
-`blinking(interval)` 设置每个显示或隐藏阶段的时长；设为零时等同于 `CursorBlink::steady()`。不调用 `with_idle_timeout` 时，获得焦点期间持续闪烁。设置超时（包括零）后，光标会停止闪烁并保持显示，不再保留计时器。超时从最近一次获得焦点、编辑或移动光标开始计算，包含输入后的 300 ms 暂停。每次闪烁都会重绘输入框所在的视图；空闲光标超时后不再触发这些重绘，直到用户再次操作或策略发生变化。
+`blinking(interval)` sets the duration of each visible or hidden phase; a zero
+interval behaves as `CursorBlink::steady()`. Without `with_idle_timeout` the
+cursor blinks for as long as the input is focused. A timeout, including zero,
+stops blinking with the cursor visible and no pending timer. It measures
+elapsed time since the last focus, edit or cursor movement, including the
+300 ms pause after typing. Every blink repaints the input's view; an idle
+cursor with a timeout stops causing these repaints until the next activity or
+policy change.
 
-修改策略会同时更新已有光标：
+Changing the policy updates existing cursors:
 
 ```rust
 Theme::global_mut(cx).cursor_blink = CursorBlink::steady();
 Theme::global_mut(cx).cursor_blink = CursorBlink::default();
 ```
 
-`steady()` 会立即显示已获得焦点的光标，并取消待执行的闪烁和暂停任务。未获得焦点的光标保持隐藏，不会启动计时器。重复设置相同策略不会产生变化。切换闪烁策略时，光标从显示阶段开始，保留输入暂停的剩余时间，并仍从最近一次用户操作计算空闲超时。缩短超时可以立即停止闪烁；延长或取消超时可以让已停止的光标恢复闪烁，无需重新获得焦点。
+`steady()` immediately shows a focused cursor and cancels pending blink and
+pause tasks. Unfocused cursors remain hidden and do not start timers. Setting
+an unchanged policy does nothing. A changed blinking policy starts from a
+visible phase, preserves any remaining typing pause and measures its idle
+timeout from the last user activity. A shorter timeout can stop blinking
+immediately; extending or removing the timeout can resume an idle cursor
+without refocusing.
 
-`CursorBlink::default()` 恢复每 500 ms 闪烁且无空闲超时的默认行为。使用 `gpui-component` 的应用应改为通过 Component 主题的 `Theme::update` 设置策略，它会同步到 Base；直接写入 Base 主题的值会在下一次 Component 主题更新时被覆盖。见 [Component Input](../../component/input.md#光标闪烁)。
+`CursorBlink::default()` restores 500 ms blinking without an idle timeout.
+Applications that use `gpui-component` set the policy on the Component theme
+with `Theme::update` instead, which projects it onto Base; a value written
+directly to the Base theme is replaced by the next Component theme update. See
+[Component Input](../../component/input.md#cursor-blinking).
 
-## 可运行示例
+## Runnable example
 
 ```bash
 cargo run -p gpui-base-examples -- input
 ```
 
-实现位于 [`input.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/input.rs)。
+The implementation is in
+[`crates/base/examples/showcase/components/input.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/input.rs).
 
-## 原子行内 token
+## Atomic inline tokens
 
-需要让用户整块选中、删除人员提及或资源引用时，可以使用 token。通过已有的 InputState 插入：
+Use tokens for mentions or references that users select and delete as a whole.
+Insert one through the InputState you already use for this control:
 
 ```rust
 use gpui_kit::base::input::InlineToken;
@@ -101,10 +144,19 @@ input.update(cx, |state, cx| {
         InlineToken::new("person-1", "@alice").with_label("Alice"),
         window,
         cx,
-    ).expect("有效的引用");
+    ).expect("valid reference");
 });
 ```
 
-token 默认显示为无装饰标签。通过 `token` 槽位提供自己的单行元素，通过 `on_token_click` 打开引用。通过 `on_token_hover` 上报指针进入与离开（`InlineTokenHoverEvent::is_hovered`），不选中、不编辑，可用于提示或预览；禁用 token 从不上报悬停进入，但禁用正在悬停的 token 会发送其退出事件。复制和 `value()` 返回 `@alice` 这样的真实文本。用 `content()` 保存草稿、`set_value(content)` 恢复草稿，可以保留其中的引用。
+Tokens display as unstyled labels. Use the `token` slot to supply your own single-row
+element and `on_token_click` to open a reference. Use `on_token_hover` to report
+pointer entry and exit (`InlineTokenHoverEvent::is_hovered`) without selecting or
+editing, for tooltips or previews; disabled tokens never report hover entry, but
+disabling a hovered token sends its exit. Copy and `value()` return the
+real text, such as `@alice`. Save drafts with `content()` and restore them with
+`set_value(content)` to keep their references.
 
-自定义展示、草稿恢复和范围单位见 [Input 的 token 示例](../../component/input.md#原子行内-token)。数据类型从 `gpui_kit::base::input` 导入。JavaScript 使用 `gpui-base` 中的 `InputState.new()`，它提供相同的 token 方法。
+See [Input's token examples](../../component/input.md#atomic-inline-tokens) for
+custom rendering, draft restoration and range units. Import the data types from
+`gpui_kit::base::input`. In JavaScript, use `InputState.new()` from `gpui-base`;
+it provides the same token methods.

@@ -9,12 +9,13 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/sync-ui-docs.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts/sync-ui-docs.ps1 -Ref <tag-or-sha> [-Repo owner/repo]
 #
-# Default Repo is the tracking fork (holds the pinned dev commit); switch to
-# longbridge/gpui-kit once an official tag covers the desired ref.
+# Default Repo/Ref track the official longbridge/gpui-kit release the workspace
+# depends on (gpui-kit 0.9.1). The tracking fork bipinnatus2k/gpui-kit is only
+# needed when mirroring an unpublished dev commit.
 
 param(
-    [string]$Ref = "8d8cc6715e8f9f0765e8c1a0b005eb70f4c59b52",
-    [string]$Repo = "bipinnatus2k/gpui-kit"
+    [string]$Ref = "v0.9.1",
+    [string]$Repo = "longbridge/gpui-kit"
 )
 
 $ErrorActionPreference = "Stop"

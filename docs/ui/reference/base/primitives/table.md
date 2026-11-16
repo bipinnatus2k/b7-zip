@@ -1,47 +1,53 @@
 ---
 title: Table
-description: 用于组合表头、表体、行和单元格的语义表格原语。
+description: Semantic table primitives for composing headers, bodies, rows, and cells.
 order: 29
 ---
 
 # Table
 
-用于组合表头、表体、行和单元格的语义表格原语。
+Semantic table primitives for composing headers, bodies, rows, and cells.
 
-和所有 GPUI Base 原语一样，Table 只提供行为和语义结构，不规定产品视觉语言。请使用 GPUI 样式并组合导出的部件，使其符合你的设计系统。
+Like every `gpui-base` primitive, Table supplies behavior and semantic structure without imposing a product visual language. Apply GPUI styles and compose the exported parts to match your design system.
 
-## 示例
+## Example
 
-原生示例和页面上方的 WASM 预览共用同一份实现：
+The [single native Cargo entrypoint](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/native/src/bin/components.rs) selects this primitive from the [shared showcase implementation](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/mod.rs). The same showcase is compiled once for the WASM preview above.
 
 ```bash
 cargo run -p gpui-base-examples -- table
 ```
 
-## 导入
+## Import
 
 ```rust
 use gpui_kit::base::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 ```
 
-## 结构与 API
+## Anatomy and API
 
-示例组合上述公开类型。GPUI 的标准样式和事件 trait 负责表现，Base 类型负责交互结构。权威实现位于 [`components/table.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/table.rs)，原生与浏览器预览编译的是同一文件。
+The example composes `Table`, `TableBody`, `TableCell`, `TableHead`, `TableHeader`, `TableRow`. GPUI's standard styling and event traits provide presentation; these base types provide the interaction structure.
 
-## 状态与事件
+The authoritative module is [`components/table.rs`](https://github.com/longbridge/gpui-kit/blob/main/crates/base/examples/showcase/components/table.rs). Native and browser previews compile this same file.
 
-排序、选择和数据状态由应用持有，表格原语只表达结构。
+## State and events
 
-受控状态应保存在父渲染类型或 GPUI entity 中；在回调中更新并调用 `cx.notify()`，不要在每次渲染时重建持久 entity。
+Rows and cells are stateless composition; sorting, selection, and mutations remain in the parent.
 
-## 完整 Rust 示例
+Keep controlled state on the parent render type or in a GPUI entity. Update it in callbacks and call `cx.notify()`; do not recreate persistent entities during every render.
 
-<<< ../../../../crates/base/examples/showcase/components/table.rs{rust}
+## Complete Rust example
 
-## 可访问性
+The complete implementation used by the runnable showcase is embedded directly from Rust source:
 
-保留表头与单元格关系；交互式行或单元格必须有清晰焦点和名称。
+<<< ../../../crates/base/examples/showcase/components/table.rs{rust}
 
-## 注意事项
+The command above supplies application initialization, window creation, and shared `BaseShowcase` state.
 
-在支持的位置使用稳定元素 ID，并在消费端设计系统中验证焦点、悬停、按下、选中、禁用、减少动态效果和高对比度状态。
+## Accessibility
+
+Use headers, preserve reading order, and separately expose sort and selection controls.
+
+## Notes
+
+Use stable element IDs where accepted. Verify focus, hover, active, selected, disabled, reduced-motion, and high-contrast appearances in the consuming design system.
